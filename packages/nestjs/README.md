@@ -165,7 +165,9 @@ CanopyModule.forRoot<AuthedRequest>({
   apiKey: process.env.CANOPY_API_KEY,
   verify: {
     environmentId: process.env.CANOPY_ENVIRONMENT_ID,
-    audience: process.env.CANOPY_OAUTH_CLIENT_ID, // omit for Direct API
+    // Hosted Login: your OAuth client id. Direct API: your Environment id.
+    // Both: list them.
+    audience: process.env.CANOPY_OAUTH_CLIENT_ID,
   },
   resolveIdentity: (request) => request.canopyToken?.sub,
 });

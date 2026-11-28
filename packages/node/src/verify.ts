@@ -121,14 +121,17 @@ export interface TokenVerifierOptions {
   issuer?: string;
 
   /**
-   * Required audience, matched against `aud`.
+   * The audience, or audiences, a person's token must name in `aud`. A token
+   * is accepted when its `aud` includes any of them.
    *
-   * Hosted Login (OAuth) tokens carry `aud` — your client id — and Direct API
-   * identity tokens do not. Verifying an OAuth token without setting this
-   * throws rather than ignoring the claim, because `aud` is what stops a token
-   * minted for one client being replayed at another.
+   * A Hosted Login token names your OAuth client id, and a Direct API token
+   * the id of the Environment that issued it. A backend that accepts both
+   * lists both: `[clientId, environmentId]`. Verifying a token that carries
+   * `aud` without setting this throws rather than ignoring the claim, because
+   * `aud` is what stops a token minted for one client being replayed at
+   * another.
    */
-  audience?: string;
+  audience?: string | readonly string[];
 
   /**
    * The audience a machine client's token must name, `service` or
@@ -452,9 +455,22 @@ function decodeJsonSegment(segment: string, what: string): unknown {
   }
 }
 
+/** The configured audiences as a list; none configured is `undefined`. */
+function audienceList(
+  audience: string | readonly string[] | undefined,
+): readonly string[] | undefined {
+  if (audience === undefined) {
+    return undefined;
+  }
+
+  const list = typeof audience === "string" ? [audience] : [...audience];
+
+  return list.length > 0 ? list : undefined;
+}
+
 export class TokenVerifier {
   private readonly issuer: string;
-  private readonly audience: string | undefined;
+  private readonly audiences: readonly string[] | undefined;
   private readonly serviceAudience: string | undefined;
   private readonly jwksUri: string;
   private readonly jwksCacheMaxAgeMs: number;
@@ -476,7 +492,7 @@ export class TokenVerifier {
 
   constructor(options: TokenVerifierOptions = {}) {
     this.issuer = resolveIssuer(options);
-    this.audience = options.audience;
+    this.audiences = audienceList(options.audience);
     this.serviceAudience = options.serviceAudience;
     this.jwksUri = options.jwksUri ?? `${this.issuer}/.well-known/jwks.json`;
     this.jwksCacheMaxAgeMs =
@@ -720,22 +736,25 @@ export class TokenVerifier {
       return;
     }
 
-    if (this.audience === undefined) {
+    if (this.audiences === undefined) {
       if (audiences.length > 0) {
         throw new CanopyTokenError(
           "token.audience_unverified",
           "Token carries an `aud` claim but the verifier has no `audience` configured. " +
-            "Set `audience` to your OAuth client id; Direct API tokens carry no audience and need no option.",
+            "Set `audience` to your OAuth client id for Hosted Login tokens, to your Environment id for Direct API tokens, " +
+            "or to both, as a list, to accept either.",
         );
       }
 
       return;
     }
 
-    if (!audiences.includes(this.audience)) {
+    const expected = this.audiences;
+
+    if (!audiences.some((audience) => expected.includes(audience))) {
       throw new CanopyTokenError(
         "token.audience_mismatch",
-        `Token audience does not include "${this.audience}".`,
+        `Token audience does not include ${expected.map((audience) => `"${audience}"`).join(" or ")}.`,
       );
     }
   }

@@ -175,13 +175,28 @@ verifier keeps verifying with the keys it holds; only a verifier that has never
 loaded a key set, or a token signed by a key it has never seen, answers
 `token.jwks_unavailable`.
 
-Hosted Login tokens carry an audience, your `client_id`, so name your client.
-Direct API tokens carry none and need no option. A token that has an `aud` is
-refused rather than ignored when you have not said which client you are, so a
-token minted for another client is never accepted by accident:
+Every person's token carries an audience: a Hosted Login token your
+`client_id`, a Direct API token the id of the Environment that issued it. Name
+the one your sign-in issues, or both, as a list, when one backend accepts
+both; a token is accepted when its `aud` includes any of them. A token that
+has an `aud` is refused rather than ignored when you have not said which
+audience you are, so a token minted for another client is never accepted by
+accident:
 
 ```ts
+// Hosted Login
 new TokenVerifier({ audience: process.env.CANOPY_OAUTH_CLIENT_ID });
+
+// Direct API
+new TokenVerifier({ audience: process.env.CANOPY_ENVIRONMENT_ID });
+
+// Both
+new TokenVerifier({
+  audience: [
+    process.env.CANOPY_OAUTH_CLIENT_ID ?? "",
+    process.env.CANOPY_ENVIRONMENT_ID ?? "",
+  ],
+});
 ```
 
 Every Environment is its own issuer, so name yours:
