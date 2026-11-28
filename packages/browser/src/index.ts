@@ -1,5 +1,5 @@
+export type { AccessTokenClaims } from "./access-token.js";
 export {
-  type AccessTokenClaims,
   CanopyBrowserClient,
   createCanopyBrowserClient,
   type CanopyBrowserClientOptions,
@@ -9,6 +9,29 @@ export {
   type SignInResult,
   type StartOptions,
 } from "./client.js";
+export {
+  CanopyDirectClient,
+  createCanopyDirectClient,
+  type CanopyDirectClientOptions,
+  type DirectAuthConfig,
+  type DirectAuthCss,
+  type DirectAuthText,
+  type DirectIdentity,
+  type DirectSessionSnapshot,
+  type DirectSignInResult,
+  type MfaEnrollmentFactor,
+  type MfaFactor,
+  type SignInStep,
+  type SsoRoute,
+} from "./direct.js";
+export { CROSS_SITE_COOKIE } from "./site.js";
+export type {
+  AuthenticationResponseJSON,
+  CreationOptionsJSON,
+  RegistrationResponseJSON,
+  RequestOptionsJSON,
+  WebAuthnCredentials,
+} from "./webauthn.js";
 export {
   CanopyAuthError,
   CanopyConnectionError,
