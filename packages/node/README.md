@@ -1,8 +1,13 @@
 # @canopy-io/node
 
-Official TypeScript SDK for [Canopy](https://canopy-io.com) — hierarchical identity and access management for B2B SaaS.
+Call [Canopy](https://canopy-io.com)'s API from your server, verify the access tokens Canopy issues, and answer permission checks in your own process.
 
-This package is the client. It calls Canopy's API, and it verifies the access tokens Canopy issues.
+## Which package
+
+- **A server in Node.js, or anywhere `fetch` runs:** this package.
+- **A NestJS app:** [`@canopy-io/nestjs`](https://www.npmjs.com/package/@canopy-io/nestjs), which installs this one and turns a permission check into a decorator on the route.
+- **A Next.js app:** [`@canopy-io/nextjs`](https://www.npmjs.com/package/@canopy-io/nextjs), which installs this one and signs people in on your server.
+- **A single-page app with no backend:** [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), or its React and Angular packages.
 
 ## Install
 
@@ -667,11 +672,12 @@ Writing a `fetch` call against a documented REST API is easy, and an LLM will do
 **Zero runtime dependencies.**
 The client is `fetch` and nothing else, so it runs unchanged on Node, in browsers, on Cloudflare Workers, and on Deno — and it adds no supply-chain surface to anything that installs it. CI fails if a runtime dependency appears.
 
-## Changelog
+## Learn more
 
-[CHANGELOG.md](./CHANGELOG.md) records every published version. The package is
-pre-1.0: while the surface is still settling, a minor bump may carry a breaking
-change, so read the entry before taking one.
+- [SDKs and Libraries](https://canopy-io.com/docs/sdks-and-libraries)
+- [Authorization caching](https://canopy-io.com/docs/authorization-caching)
+- [API reference](https://canopy-io.com/docs/api-reference)
+- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 

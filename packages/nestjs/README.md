@@ -1,8 +1,11 @@
 # @canopy-io/nestjs
 
-Official NestJS integration for [Canopy](https://canopy-io.com) — hierarchical identity and access management for B2B SaaS.
+Authorize a NestJS app's routes with [Canopy](https://canopy-io.com): a permission check becomes a decorator on the route instead of a call in every handler.
 
-Turns a permission check into a decorator on the route instead of a call in every handler.
+## Which package
+
+- **A NestJS app:** this package. It installs [`@canopy-io/node`](https://www.npmjs.com/package/@canopy-io/node) and hands you its client for everything the guard does not cover.
+- **Any other server:** [`@canopy-io/node`](https://www.npmjs.com/package/@canopy-io/node).
 
 ## Install
 
@@ -392,11 +395,11 @@ A hit costs nothing. A miss reads from Canopy on the request path and holds an i
 
 The read itself is deliberately **not** cancelled: it may be shared with other requests that are still waiting on it, and it warms the cache either way.
 
-## Changelog
+## Learn more
 
-[CHANGELOG.md](./CHANGELOG.md) records every published version. The package is
-pre-1.0: while the surface is still settling, a minor bump may carry a breaking
-change, so read the entry before taking one.
+- [SDKs and Libraries](https://canopy-io.com/docs/sdks-and-libraries)
+- [Authorization caching](https://canopy-io.com/docs/authorization-caching)
+- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 

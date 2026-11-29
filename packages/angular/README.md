@@ -1,8 +1,11 @@
 # @canopy-io/angular
 
-Sign an Angular single-page app in through [Canopy](https://canopy-io.com)'s hosted login, and decide what it shows from the person's permissions.
+Sign people in to an Angular single-page app with [Canopy](https://canopy-io.com), through Canopy's hosted login or through Canopy's sign-in form drawn inside your own page, and decide what each page shows from the person's permissions.
 
-Providers, signals, a route guard, an HTTP interceptor and structural directives over [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), which does the work: the sign-in as a public OAuth client, tokens in memory, refresh, and the permission checks with their batching and held answers. This package only maps that client into Angular. Canopy's hosted pages show sign-in, second factors, SSO and passkeys; `<canopy-sign-in-form>` draws the same screens inside your own page instead, if you want them there.
+## Which package
+
+- **An Angular single-page app with no backend:** this package. It is providers, signals, a route guard, an HTTP interceptor, directives and a component over [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), which does the work: the sign-in, the tokens in memory, refresh, and the permission checks.
+- **Any app with a backend:** [`@canopy-io/node`](https://www.npmjs.com/package/@canopy-io/node) on the server.
 
 ## Install
 
@@ -12,12 +15,16 @@ npm install @canopy-io/angular
 
 Angular 20, 21 or 22, standalone APIs. `@canopy-io/browser` comes with it, and everything it exports is exported from here too.
 
-## Before the first sign-in
+## Hosted Login
 
-1. Register an OAuth client in the Developer Console (Integrations → OAuth Clients) with **Client Type** set to **Public**, your callback URL as a redirect URI, and the page `signOut()` lands on as a post-logout redirect URL.
-2. Add your app's origin, such as `https://app.example.com`, to the Environment's **Allowed web origins** (Tenant → Authentication → Sign-in methods). Without it the browser cannot read Canopy's token responses.
+The person signs in on Canopy's hosted pages and comes back to your app, which is a **public** OAuth client with no secret.
 
-## Use
+**Setup**
+
+1. In the Developer Console, open **Access Control → Integrations → OAuth Clients** and register a client with **Client Type** set to **Public**, your callback URL as a redirect URI, and the page `signOut()` lands on as a post-logout redirect URL.
+2. Add your app's origin, such as `https://app.example.com`, to the Environment's **Allowed web origins** (**Tenant → Authentication → Allowed URLs**). Without it the browser cannot read Canopy's token responses.
+
+**Example**
 
 ```ts
 // app.config.ts
@@ -32,7 +39,7 @@ export const appConfig: ApplicationConfig = {
   providers: [
     provideRouter(routes),
     provideCanopy({
-      issuer: "https://canopy-io.com/environments/<environment_id>",
+      issuer: "https://auth.canopy-io.com/environments/<environment_id>",
       clientId: "<public client_id>",
       redirectUri: `${location.origin}/callback`,
       postLogoutRedirectUri: `${location.origin}/`,
@@ -90,31 +97,18 @@ export class DealComponent {
 }
 ```
 
-- `provideCanopy(options)` takes the browser client's options, or `client` with one you created to share with code outside Angular. Before the first navigation it starts the client once: it finishes a sign-in Canopy has just answered, or resumes the session silently with `prompt=none`, and puts the page the sign-in started on in the address bar, so the router's first navigation lands there. `resume: false` finishes a sign-in but never sends a visitor to Canopy, for public apps. On the server it does nothing.
-- `canopyAuthGuard` admits a signed-in person and sends anyone else to Canopy's sign-in, coming back to the page they were opening.
-- `canopyAuthInterceptor` attaches `Authorization: Bearer` to requests for the origins in `apiOrigins`, refreshing the token first when it is about to expire, and to no other origin. A request that already carries `Authorization` is left as it is.
-
-## Signals
-
-`CanopyAuth`, injectable anywhere:
-
-- `status()`: `loading` until the session is known, then `signed-in` or `signed-out`; `isLoading()` and `isSignedIn()`.
-- `user()`: the ID token's claims, or `null`. Show them; never authorize from them.
-- `organization()`: `{ orgId, orgRoles, orgScope }` from the access token; `accessTokenClaims()` for the rest.
-- `error()`: Canopy's last refusal (`CanopyAuthError`; `error.needsSignIn` means show the sign-in button), or a `CanopyConnectionError` when Canopy could not be reached at all. A browser reports a cross-origin refusal the same way as a network failure; on a page that has never signed in, check **Allowed web origins**.
-- `signIn()`, `signOut()`, `getAccessToken()`, and `switchOrganization(id)`, a sign-in round trip into that organization that comes back to the current page.
-- `organizationList()`: a signal of `{ organizations, isLoading, error }`, the organizations the person belongs to, by name, for a switcher.
-
-`CanopyPermissions.can(permission, { nodeId })` returns a signal of `{ allowed, isLoading, error }`: whether the person holds `permission` at `nodeId` (walking its ancestors), or anywhere in the Environment without one. The same check returns the same signal.
-
-## Directives
-
-- `*canopyCan="'deals.write'; nodeId: id; else other"` renders its content when the person holds the permission, and the `else` template otherwise.
-- `*canopySignedIn` (with an optional `else`) and `*canopySignedOut`. Neither renders while the session loads, so a sign-in button does not flash.
-
 ## Embedded sign-in form
 
-`<canopy-sign-in-form>` (`CanopySignInFormComponent`, standalone) draws Canopy's sign-in and sign-up screens inside your own page through the Direct API, with `mountSignIn` from `@canopy-io/browser`. It does not need `provideCanopy`, which holds the redirect client.
+`<canopy-sign-in-form>` draws Canopy's sign-in and sign-up screens inside your page, through the Direct API: the hosted pages' screens, in the Environment's words, languages and styles, with no redirect.
+
+**Setup**
+
+1. In the Developer Console, open **Access Control → Integrations → Publishable Keys** and create a **Web** key. It is not a secret.
+2. Reach the Direct API on your page's own site: a [custom auth domain](https://canopy-io.com/docs/authentication/custom-auth-domain) such as `https://auth.example.com`, or a same-site proxy. The session cookie refreshes only there.
+3. Add your app's origin to the Environment's **Allowed web origins** (**Tenant → Authentication → Allowed URLs**).
+4. If you offer social or SSO sign-in, add the page that holds the form to the Environment's **Redirect URLs**, on the same tab.
+
+**Example**
 
 ```ts
 import { Component } from "@angular/core";
@@ -145,22 +139,54 @@ export class SignInPage {
 }
 ```
 
-- `client`: the `CanopyDirectClient` the rest of the app reads the session from, created once. Or `publishableKey` and `baseUrl`, from which the form creates its own.
-- `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens) and `returnUrl`, as `mountSignIn` takes them.
-- `(signedIn)` with the finished sign-in step, and `(screenChange)` with the screen shown. Both run change detection in a zoneless app and in one with zone.js.
+The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session, and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
 
-It mounts after the first render in a browser and unmounts when destroyed, and adds no request, timer or storage of its own: change detection with the same inputs sends nothing, and a new `appearance` object with the same tokens changes nothing. A new `language` or `initialScreen` is shown where the form stands; a new client, `publishableKey`, `baseUrl`, `appearance` or `returnUrl` mounts it again. On the server it renders the empty element. The Direct API's session cookie refreshes only when Canopy is on your page's own site, so `baseUrl` is your custom auth domain or a same-site proxy.
+## API
 
-## What a permission check costs
+**Providers**
 
-The checks are the browser client's: an Environment-wide check is answered from the token's `permissions` claim, and a check at the session's organization from `org_permissions`, with no request, whenever the token carries them. That needs the `permissions` scope, which works only on an OAuth client registered with it: a client with the default scopes refuses it with `invalid_scope`. Other checks go to Canopy, all those made together in one request. Answers are held until the access token is refreshed (about 15 minutes), the organization changes or the person signs out; reading a signal again or running change detection asks nothing new.
+- `provideCanopy(options)` takes the browser client's options, or `client` with one you created to share with code outside Angular. Before the first navigation it finishes a sign-in Canopy has just answered, or resumes the session silently, and puts the page the sign-in started on in the address bar, so the router lands there. `resume: false` never sends a visitor to Canopy, for public apps. On the server it does nothing.
+- `CANOPY_CLIENT` injects the browser client it holds, for anything the services do not cover.
+- `canopyAuthGuard` admits a signed-in person and sends anyone else to Canopy's sign-in, coming back to the page they were opening.
+- `canopyAuthInterceptor` attaches `Authorization: Bearer` to requests for the origins in `apiOrigins`, refreshing the token first when it is about to expire, and to no other origin. A request that already carries `Authorization` is left as it is.
 
-`allowed` is `false` until the answer arrives and on an error, so nothing appears that the person cannot use. A failed check is held for 30 seconds, or as long as `Retry-After` says, before it is asked again.
+**Signals** (`CanopyAuth`, injectable anywhere)
 
-These checks decide what a page shows. A permission removed meanwhile can leave a control showing until the token is refreshed; your API still verifies the access token (`TokenVerifier` in `@canopy-io/node`, with `audience` set to the public `client_id`) and authorizes every request it receives.
+- `status()`, `isLoading()` and `isSignedIn()`.
+- `user()`: the ID token's claims, or `null`, for display. `accessTokenClaims()`: the access token's.
+- `organization()`: `{ orgId, orgRoles, orgScope }`. `organizationList()` returns a signal of `{ organizations, isLoading, error }`, for a switcher.
+- `error()`: Canopy's last refusal, or a connection failure.
+- `signIn()`, `signOut()`, `getAccessToken()` and `switchOrganization(id)`.
 
-Full guide: [Hosted Login, single-page and mobile apps](https://canopy-io.com/docs/authentication/hosted-login#single-page-and-mobile-apps).
+`CanopyPermissions.can(permission, { nodeId })` returns a signal of `{ allowed, isLoading, error }`; the same check returns the same signal.
+
+**Directives**
+
+- `*canopyCan="'deals.update'; nodeId: id; else: other"` renders its content when the person holds the permission, and the `else` template otherwise.
+- `*canopySignedIn` (with an optional `else`) and `*canopySignedOut`. Neither renders while the session loads, so a sign-in button does not flash.
+
+**Component**
+
+- `<canopy-sign-in-form>` (`CanopySignInFormComponent`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
+
+## Permissions
+
+`*canopyCan` and `CanopyPermissions.can` answer whether the person holds `permission` at `nodeId` (walking its ancestors), or anywhere in the Environment without one. `allowed` is `false` until the answer arrives and on an error, so nothing appears that the person cannot use.
+
+The checks are `@canopy-io/browser`'s: those made together go in one request, the commonest are answered from the token with no request, and answers are held until the token changes, so change detection asks nothing new. [What a check costs](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#permissions) has the detail, including the `permissions` scope that lets the token answer.
+
+These checks decide what a page shows. Your API still verifies the access token and authorizes every request it receives.
+
+## Errors
+
+`CanopyAuth.error()` is Canopy's last refusal (`CanopyAuthError`; `error.needsSignIn` means show the sign-in button), or a `CanopyConnectionError` when Canopy could not be reached, which a browser also reports for a cross-origin refusal: check **Allowed web origins**. A permission check's error is on its own signal. The codes are listed under [Errors](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#errors) in `@canopy-io/browser`.
+
+## Learn more
+
+- [Hosted Login for single-page apps](https://canopy-io.com/docs/authentication/hosted-login#single-page-and-mobile-apps)
+- [Direct API](https://canopy-io.com/docs/authentication/direct-api)
+- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 
-MIT
+MIT © Canopy Identity Inc.

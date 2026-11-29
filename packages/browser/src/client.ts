@@ -23,7 +23,7 @@ export type PendingStorage = Pick<
 
 export interface CanopyBrowserClientOptions {
   /**
-   * The Environment's issuer: `https://canopy-io.com/environments/<id>`, or
+   * The Environment's issuer: `https://auth.canopy-io.com/environments/<id>`, or
    * your custom auth domain. Endpoints are read from its discovery document.
    */
   issuer: string;
