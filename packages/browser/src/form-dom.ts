@@ -3,7 +3,9 @@
  * and accessibility attributes as the hosted pages' own (`hp-*`), so a
  * stylesheet written for the hosted pages styles the form too. Every text is
  * set as text, never as markup; the only markup parsed is this file's own
- * icons and the QR code the package draws.
+ * icons, the QR code the package draws, and the customer's own content
+ * around the card, which the API serves already cleaned to the markup the
+ * hosted pages allow.
  */
 
 type Attributes = Record<string, string | boolean | null | undefined>;
@@ -68,6 +70,7 @@ const ICONS = {
   lock: `<svg ${STROKE}><rect x="4" y="8.5" width="12" height="9" rx="2"/><path d="M6.8 8.5V6.3a3.2 3.2 0 016.4 0v2.2"/></svg>`,
   copy: `<svg ${STROKE}><rect x="7" y="7" width="9.5" height="9.5" rx="1.8"/><path d="M13 7V5.3A1.8 1.8 0 0011.2 3.5H5.3A1.8 1.8 0 003.5 5.3v5.9A1.8 1.8 0 005.3 13H7"/></svg>`,
   download: `<svg ${STROKE}><path d="M10 3.5v9M6.3 9l3.7 3.7L13.7 9M4 16.5h12"/></svg>`,
+  canopy: `<svg viewBox="0 0 28 28" fill="none" ${MARK}><circle cx="14" cy="8.5" r="2.6" fill="currentColor"/><circle cx="8.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><circle cx="19.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><path d="M14 11v3M14 14H8.5v2.6M14 14h5.5v2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/></svg>`,
 } as const;
 
 export type FormIcon = keyof typeof ICONS;
@@ -83,6 +86,26 @@ export function icon(name: FormIcon): Element {
   }
 
   return svg;
+}
+
+/**
+ * The customer's own content for a place around the card, as the hosted
+ * pages draw it: the cleaned markup the API serves, inserted as markup.
+ * Nothing when there is none.
+ */
+export function customContent(
+  place: "notice" | "footer",
+  html: unknown,
+): HTMLElement | null {
+  if (typeof html !== "string" || html === "") {
+    return null;
+  }
+
+  const element = h("div", { class: `hp-custom hp-custom-${place}` });
+
+  element.innerHTML = html;
+
+  return element;
 }
 
 /** The social providers' marks; a custom provider shows the sign-in arrow. */

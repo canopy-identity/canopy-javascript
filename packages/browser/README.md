@@ -81,7 +81,7 @@ A public client's session ends a fixed time after sign-in, however often it refr
 
 ## A Direct API session your server holds
 
-`createCanopyDirectClient` signs a person in through a form your own page draws, and `mountSignIn` draws that form. By default the client holds the access token in memory and the API keeps the refresh token in its own cookie. A page whose server keeps the session instead creates the client with `session: "server"`:
+`createCanopyDirectClient` signs a person in through a form your own page draws, and `mountSignIn` draws that form. The form is the hosted sign-in column with the hosted pages' `hp-*` markup, so their stylesheet and the Environment's custom CSS apply unchanged: the branding's notice above the card, and under it the branding's footer content, its support, terms and privacy links, and the Canopy attribution mark unless the plan removes it. The notice and footer content arrive from the API already cleaned to the markup the hosted pages allow, and the form inserts them as markup. By default the client holds the access token in memory and the API keeps the refresh token in its own cookie. A page whose server keeps the session instead creates the client with `session: "server"`:
 
 ```ts
 const direct = createCanopyDirectClient({

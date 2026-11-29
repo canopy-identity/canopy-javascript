@@ -188,7 +188,11 @@ export interface DirectAuthConfig {
     require_special_char: boolean;
     breach_check: boolean;
   };
-  /** The hosted pages' branding: colors, logo, layout, fonts and links. */
+  /**
+   * The hosted pages' branding: colors, logo, layout, fonts and links, and
+   * the notice and footer content (`notice_html`, `footer_html`), already
+   * cleaned to the markup the hosted pages allow.
+   */
   branding: Record<string, unknown>;
   product_display_name: string;
   languages: string[];

@@ -19,6 +19,7 @@ import {
   codeGrid,
   copyBox,
   copyButton,
+  customContent,
   divider,
   downloadLink,
   type Field,
@@ -278,11 +279,92 @@ export function mountSignIn(
   return new SignInForm(element, options).handle();
 }
 
+/** Hyphenated words, each kept on one line in a heading. */
+const HYPHENATED = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+/gu;
+
+/**
+ * A heading's text with each hyphenated word kept on one line, as the
+ * hosted pages draw it. Balanced wrapping still breaks at a hyphen, which
+ * on a narrow card leaves "two-" on one line and "factor" on the next.
+ */
+function headingNodes(heading: string): (Node | string)[] {
+  const nodes: (Node | string)[] = [];
+
+  let at = 0;
+
+  for (const match of heading.matchAll(HYPHENATED)) {
+    const start = match.index;
+
+    if (start > at) {
+      nodes.push(heading.slice(at, start));
+    }
+
+    nodes.push(h("span", { class: "hp-nowrap" }, match[0]));
+    at = start + match[0].length;
+  }
+
+  if (at < heading.length) {
+    nodes.push(heading.slice(at));
+  }
+
+  return nodes;
+}
+
+/**
+ * The support, terms and privacy links the branding sets, and the
+ * attribution mark while it stays, as the hosted pages' footer draws them.
+ * Nothing when there are none.
+ */
+function footerLinks(
+  branding: Record<string, unknown>,
+  words: Words,
+): HTMLElement | null {
+  const items: HTMLElement[] = [];
+  const entries: [unknown, string][] = [
+    [branding["support_url"], "authHosted.shell.needHelp"],
+    [branding["terms_url"], "authHosted.shell.terms"],
+    [branding["privacy_url"], "authHosted.shell.privacy"],
+  ];
+
+  for (const [href, key] of entries) {
+    if (typeof href === "string" && href !== "") {
+      items.push(
+        h("a", { href, target: "_blank", rel: "noopener" }, words.get(key)),
+      );
+    }
+  }
+
+  if (branding["attribution"] === true) {
+    const label = words.get("authHosted.shell.attribution");
+
+    items.push(
+      h(
+        "span",
+        {
+          class: "hp-attribution",
+          role: "img",
+          "aria-label": label,
+          title: label,
+        },
+        icon("canopy"),
+      ),
+    );
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return h("footer", { class: "hp-footer" }, ...items);
+}
+
 class SignInForm {
   readonly #client: CanopyDirectClient;
   readonly #options: MountSignInOptions;
   readonly #root: HTMLDivElement;
   readonly #col: HTMLDivElement;
+  /** The card the screens are drawn on, in the branding's own surface. */
+  readonly #card: HTMLDivElement;
   readonly #ids: string;
   readonly #values = new Map<string, string>();
   readonly #ready: Promise<void>;
@@ -327,7 +409,8 @@ class SignInForm {
         publishableKey: options.publishableKey as string,
         baseUrl: options.baseUrl as string,
       });
-    this.#col = h("div", { class: "hp-col" });
+    this.#card = h("div", { class: "hp-card" });
+    this.#col = h("div", { class: "hp-col" }, this.#card);
     this.#root = h("div", { "aria-busy": "true" }, this.#col);
 
     for (const [name, value] of Object.entries(options.appearance ?? {})) {
@@ -483,7 +566,7 @@ class SignInForm {
     );
 
     retry.addEventListener("click", () => {
-      this.#col.replaceChildren();
+      this.#card.replaceChildren();
       this.#root.setAttribute("aria-busy", "true");
       void this.#load();
     });
@@ -494,7 +577,7 @@ class SignInForm {
     this.#root.lang = held?.language ?? FALLBACK_WORDS.language;
     this.#root.dir = held?.direction ?? "ltr";
     this.#col.removeAttribute("data-page");
-    this.#col.replaceChildren(
+    this.#card.replaceChildren(
       h(
         "p",
         { class: "hp-p", role: "alert" },
@@ -504,6 +587,7 @@ class SignInForm {
       ),
       h("div", { class: "hp-body" }, retry),
     );
+    this.#frame(words);
   }
 
   async #setLanguage(language: string): Promise<void> {
@@ -576,7 +660,7 @@ class SignInForm {
             icon(drawn.mark.icon),
           )
         : null,
-      h("h1", { tabindex: "-1" }, drawn.heading),
+      h("h1", { tabindex: "-1" }, ...headingNodes(drawn.heading)),
       drawn.subtitle ? h("p", { class: "hp-sub" }, drawn.subtitle) : null,
     );
     const message = drawn.alert;
@@ -584,7 +668,7 @@ class SignInForm {
     this.#root.removeAttribute("aria-busy");
     this.#root.dataset["page"] = state.page;
     this.#col.dataset["page"] = state.page;
-    this.#col.replaceChildren(
+    this.#card.replaceChildren(
       ...[
         this.#brand(),
         head,
@@ -598,6 +682,7 @@ class SignInForm {
         ...drawn.body,
       ].filter((node): node is Node => node !== null),
     );
+    this.#frame(this.#words);
 
     if (this.#shown !== state.page) {
       this.#shown = state.page;
@@ -607,6 +692,32 @@ class SignInForm {
     if (moveFocus) {
       (drawn.focus ?? (head.querySelector("h1") as HTMLElement)).focus();
     }
+  }
+
+  /**
+   * The column around the card, as the hosted pages draw it: the
+   * customer's notice above the card, and under it their footer content
+   * and then the support, terms and privacy links and the attribution mark.
+   * All of it comes from the config, so without one the card stands alone;
+   * the links and the mark also need the words.
+   */
+  #frame(words: Words | null | undefined): void {
+    const branding = this.#config?.branding;
+
+    if (!branding) {
+      this.#col.replaceChildren(this.#card);
+
+      return;
+    }
+
+    this.#col.replaceChildren(
+      ...[
+        customContent("notice", branding["notice_html"]),
+        this.#card,
+        customContent("footer", branding["footer_html"]),
+        words ? footerLinks(branding, words) : null,
+      ].filter((node): node is HTMLElement => node !== null),
+    );
   }
 
   /** The logo or the product's name above the heading, as the hosted card draws it. */

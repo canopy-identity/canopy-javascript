@@ -317,13 +317,13 @@ describe("drawing", () => {
     ).toThrow(TypeError);
   });
 
-  it("draws the product name above the heading, and no card", async () => {
+  it("draws the product name above the heading, on the card", async () => {
     await mount(fakeClient());
 
-    expect(root().querySelector(".hp-brand .hp-wordmark")?.textContent).toBe(
-      "Acme",
-    );
-    expect(root().querySelector(".hp-card")).toBeNull();
+    expect(
+      root().querySelector(".hp-col > .hp-card > .hp-brand .hp-wordmark")
+        ?.textContent,
+    ).toBe("Acme");
   });
 
   it("shows one message and a retry in English when nothing could be read", async () => {
@@ -358,6 +358,186 @@ describe("drawing", () => {
       "Something went wrong. Please try again.",
     );
     expect(root().querySelector("button")?.textContent).toBe("Reload");
+  });
+});
+
+describe("around the card", () => {
+  const LINKS = {
+    support_url: "mailto:help@acme.test",
+    terms_url: "https://acme.test/terms",
+    privacy_url: "https://acme.test/privacy",
+  };
+
+  /** The column's children by class, in order. */
+  function column(): string[] {
+    return Array.from(root().querySelector(".hp-col")?.children ?? []).map(
+      (each) => each.className,
+    );
+  }
+
+  it("draws the support, terms and privacy links and the attribution mark under the card", async () => {
+    await mount(
+      fakeClient({
+        branding: { product_name: "Acme", ...LINKS, attribution: true },
+      }),
+    );
+
+    const footer = root().querySelector(".hp-col > footer.hp-footer");
+    const anchors = Array.from(footer?.querySelectorAll("a") ?? []);
+    const mark = footer?.querySelector(".hp-attribution");
+
+    expect(column()).toEqual(["hp-card", "hp-footer"]);
+    expect(
+      anchors.map((each) => [
+        each.getAttribute("href"),
+        each.textContent,
+        each.getAttribute("target"),
+        each.getAttribute("rel"),
+      ]),
+    ).toEqual([
+      [LINKS.support_url, "T(authHosted.shell.needHelp)", "_blank", "noopener"],
+      [LINKS.terms_url, "T(authHosted.shell.terms)", "_blank", "noopener"],
+      [LINKS.privacy_url, "T(authHosted.shell.privacy)", "_blank", "noopener"],
+    ]);
+    expect(footer?.lastElementChild).toBe(mark);
+    expect(mark?.tagName).toBe("SPAN");
+    expect(mark?.getAttribute("role")).toBe("img");
+    expect(mark?.getAttribute("aria-label")).toBe(
+      "T(authHosted.shell.attribution)",
+    );
+    expect(mark?.getAttribute("title")).toBe("T(authHosted.shell.attribution)");
+    expect(mark?.querySelector("svg")?.getAttribute("aria-hidden")).toBe(
+      "true",
+    );
+  });
+
+  it("draws only the links when the plan removes the attribution", async () => {
+    await mount(
+      fakeClient({
+        branding: { terms_url: LINKS.terms_url, attribution: false },
+      }),
+    );
+
+    const footer = root().querySelector(".hp-footer");
+
+    expect(footer?.querySelectorAll("a")).toHaveLength(1);
+    expect(footer?.querySelector(".hp-attribution")).toBeNull();
+  });
+
+  it("draws only the attribution mark when no link is set", async () => {
+    await mount(fakeClient({ branding: { attribution: true } }));
+
+    const footer = root().querySelector(".hp-footer");
+
+    expect(footer?.querySelectorAll("a")).toHaveLength(0);
+    expect(footer?.querySelector(".hp-attribution")).not.toBeNull();
+  });
+
+  it("draws no footer when there is nothing to put in it", async () => {
+    await mount(fakeClient({ branding: { attribution: false } }));
+
+    expect(root().querySelector(".hp-footer")).toBeNull();
+    expect(column()).toEqual(["hp-card"]);
+  });
+
+  it("inserts the notice above the card and the footer content under it, as markup", async () => {
+    await mount(
+      fakeClient({
+        branding: {
+          notice_html: "<p>Closed on <strong>Sunday</strong>.</p>",
+          footer_html: '<a href="https://acme.test/status">Status</a>',
+          ...LINKS,
+          attribution: true,
+        },
+      }),
+    );
+
+    const notice = root().querySelector(".hp-custom-notice");
+    const footer = root().querySelector(".hp-custom-footer");
+
+    expect(column()).toEqual([
+      "hp-custom hp-custom-notice",
+      "hp-card",
+      "hp-custom hp-custom-footer",
+      "hp-footer",
+    ]);
+    expect(notice?.tagName).toBe("DIV");
+    expect(notice?.querySelector("strong")?.textContent).toBe("Sunday");
+    expect(footer?.tagName).toBe("DIV");
+    expect(footer?.querySelector("a")?.getAttribute("href")).toBe(
+      "https://acme.test/status",
+    );
+  });
+
+  it("draws no notice or footer content when the branding carries none", async () => {
+    await mount(
+      fakeClient({ branding: { notice_html: null, footer_html: "" } }),
+    );
+
+    expect(root().querySelector(".hp-custom")).toBeNull();
+  });
+
+  it("keeps the column around the card across screens", async () => {
+    const handle = await mount(
+      fakeClient({ branding: { notice_html: "<p>Hi</p>", ...LINKS } }),
+    );
+
+    handle.showScreen("sign-up");
+
+    expect(page()).toBe("register");
+    expect(column()).toEqual([
+      "hp-custom hp-custom-notice",
+      "hp-card",
+      "hp-footer",
+    ]);
+  });
+
+  it("draws none of it on the failure screen when the configuration never loaded", async () => {
+    const client = { ...fakeClient(), publishableKey: "pk_never_framed" };
+
+    client.getConfig.mockRejectedValueOnce(
+      new CanopyConnectionError("https://auth.acme.test", new Error("down")),
+    );
+    await mount(client);
+
+    expect(root().querySelector("[role=alert]")).not.toBeNull();
+    expect(column()).toEqual(["hp-card"]);
+  });
+
+  it("keeps each hyphenated word of the heading on one line", async () => {
+    const client = fakeClient();
+
+    client.getText.mockResolvedValue({
+      ...text(),
+      texts: {
+        ...WORDING,
+        "authHosted.login.signInHeading": "Re-enter your e-mail address",
+      },
+    });
+    await mount(client);
+
+    const h1 = root().querySelector("h1") as HTMLElement;
+
+    expect(h1.innerHTML).toBe(
+      '<span class="hp-nowrap">Re-enter</span> your <span class="hp-nowrap">e-mail</span> address',
+    );
+    expect(heading()).toBe("Re-enter your e-mail address");
+  });
+
+  it("sets a heading's words as text, never as markup", async () => {
+    const client = fakeClient();
+
+    client.getText.mockResolvedValue({
+      ...text(),
+      texts: {
+        ...WORDING,
+        "authHosted.login.signInHeading": "<b>Sign</b>-in",
+      },
+    });
+    await mount(client);
+
+    expect(root().querySelector("h1 b")).toBeNull();
+    expect(heading()).toBe("<b>Sign</b>-in");
   });
 });
 
