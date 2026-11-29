@@ -50,19 +50,30 @@ export async function apiRequest(
   const parsed: unknown = text ? JSON.parse(text) : {};
 
   if (!response.ok) {
-    const failure = (parsed as { error?: { code?: string; message?: string } })
-      .error;
-    const retryAfter = Number(response.headers.get("retry-after"));
-
-    throw new CanopyAuthError(
-      failure?.code ?? "server_error",
-      failure?.message,
-      response.status,
-      Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
-    );
+    throw refusalOf(response, parsed);
   }
 
   return parsed;
+}
+
+/**
+ * The API's refusal as a `CanopyAuthError`: its `{ error: { code, message } }`
+ * envelope, the status, and any `Retry-After`.
+ */
+export function refusalOf(
+  response: Response,
+  parsed: unknown,
+): CanopyAuthError {
+  const failure = (parsed as { error?: { code?: string; message?: string } })
+    .error;
+  const retryAfter = Number(response.headers.get("retry-after"));
+
+  return new CanopyAuthError(
+    failure?.code ?? "server_error",
+    failure?.message,
+    response.status,
+    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+  );
 }
 
 /** Any failure as one of the package's two errors. */
@@ -86,4 +97,19 @@ export function retryAtFor(
       : 0;
 
   return now + Math.max(FAILED_CHECK_RETRY_MS, retryAfterMs);
+}
+
+/**
+ * The value with any trailing slashes removed, so `…/env-1/` and `…/env-1`
+ * name the same place. A loop rather than a regular expression: the value is
+ * the caller's, and an anchored `/+$` backtracks on a long run of slashes.
+ */
+export function withoutTrailingSlashes(value: string): string {
+  let end = value.length;
+
+  while (end > 0 && value[end - 1] === "/") {
+    end -= 1;
+  }
+
+  return value.slice(0, end);
 }

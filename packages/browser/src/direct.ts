@@ -1,0 +1,1512 @@
+import { type AccessTokenClaims, accessClaimsOf } from "./access-token.js";
+import { refusalOf, withoutTrailingSlashes } from "./api.js";
+import type { PendingStorage } from "./client.js";
+import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
+import {
+  OrganizationList,
+  type Organization,
+  type OrganizationsState,
+} from "./organizations.js";
+import {
+  checkOf,
+  type PermissionCheck,
+  PermissionChecks,
+  type PermissionState,
+} from "./permissions.js";
+import { randomString } from "./pkce.js";
+import { CROSS_SITE_COOKIE, crossSiteRefusal } from "./site.js";
+import {
+  type CreationOptionsJSON,
+  createAttestation,
+  getAssertion,
+  type RequestOptionsJSON,
+  type WebAuthnCredentials,
+} from "./webauthn.js";
+
+export interface CanopyDirectClientOptions {
+  /** The Environment's `web` publishable key (`pk_…`). It is not a secret. */
+  publishableKey: string;
+  /**
+   * Where the Direct API is: your custom auth domain's origin
+   * (`https://auth.acme.com`), or the path of a same-site proxy that forwards
+   * to it (`/api/canopy`). The session cookie works only when this is on
+   * the page's own site.
+   */
+  baseUrl: string;
+  /**
+   * Where the browser reaches Canopy itself: the reads anyone may make (the
+   * configuration, the form's words and its custom CSS) and the social and
+   * SSO starts it navigates to. Defaults to `baseUrl`. Every other call goes
+   * to `baseUrl`.
+   */
+  publicBaseUrl?: string;
+  /**
+   * Who keeps the session. `"browser"`, the default: this object holds the
+   * access token and the API's cookie holds the refresh token. `"server"`:
+   * the page's own server, behind `baseUrl`, signs in on the person's behalf
+   * and keeps both tokens. A signed-in answer then carries no token, this
+   * object knows only who signed in, and it never refreshes; anything that
+   * would need the access token throws `CanopyAuthError` with the code
+   * `server_held_session`.
+   */
+  session?: "browser" | "server";
+  /** Refresh the access token this many seconds before it expires. Default 60. */
+  refreshLeewaySeconds?: number;
+  /** Called once when the session ends on its own: its lifetime ran out, or it was revoked. */
+  onSessionEnd?: (error: CanopyAuthError) => void;
+  /**
+   * Defaults to `sessionStorage`, read on first use. Holds only the `state`
+   * of a social or SSO sign-in across its redirect, never a token.
+   */
+  storage?: PendingStorage;
+  /** Defaults to `location.assign`. Where social and SSO sign-in send the browser. */
+  navigate?: (url: string) => void;
+  /** Defaults to removing the return parameters with `history.replaceState`. */
+  replaceUrl?: (url: string) => void;
+  /** Defaults to `navigator.credentials`, read on first use. */
+  webAuthn?: WebAuthnCredentials;
+  /** Defaults to the global `fetch`. */
+  fetch?: typeof globalThis.fetch;
+  /** Defaults to `Date.now`. */
+  now?: () => number;
+}
+
+/** The signed-in person, as the API names them. */
+export interface DirectIdentity {
+  id: string;
+  email: string;
+  first_name: string;
+  last_name: string;
+}
+
+/** A second factor the API may accept for a challenge. */
+export type MfaFactor = "totp" | "webauthn" | "email_otp" | "recovery_code";
+
+/** A first factor the API may enroll during sign-in. */
+export type MfaEnrollmentFactor = "totp" | "webauthn";
+
+/**
+ * What a sign-in step answered, so a form can draw the next screen from the
+ * result alone.
+ */
+export type SignInStep =
+  /** Signed in: the access token is in memory, the refresh token in the API's cookie. */
+  | {
+      status: "signed-in";
+      identity: DirectIdentity;
+      /**
+       * The Environment requires a second factor the person has not enrolled
+       * yet, and its grace period ends at `graceExpiresAt`. Nudge them to
+       * enroll before then.
+       */
+      mfaEnrollmentPending: { graceExpiresAt: string } | null;
+      /**
+       * The one-time recovery codes, when this step enrolled a first factor.
+       * Show them once for the person to save; nothing else returns them.
+       */
+      recoveryCodes: string[] | null;
+      /** Whether the device is now remembered, when the challenge asked to remember it. */
+      deviceRemembered: boolean | null;
+    }
+  /**
+   * The credentials were right and a second factor is due: answer the
+   * challenge with one of `factors` before `expiresAt`.
+   */
+  | {
+      status: "mfa-required";
+      challengeToken: string;
+      factors: MfaFactor[];
+      expiresAt: string;
+      identity: DirectIdentity;
+    }
+  /**
+   * A second factor is required and the person has none: enroll one of
+   * `factors` to finish signing in. `totp` carries the authenticator app's
+   * secret when `totp` is on offer.
+   */
+  | {
+      status: "mfa-enrollment-required";
+      enrollmentToken: string;
+      factors: MfaEnrollmentFactor[];
+      totp: { otpauthUri: string; manualEntryKey: string } | null;
+      identity: DirectIdentity;
+    }
+  /**
+   * The address is not verified yet: a sign-up just sent the email, or a
+   * sign-in was refused until it is verified. `email` is the address, when
+   * the step knew it.
+   */
+  | { status: "verify-email"; email: string | null };
+
+/** What `start()` and `handleRedirect()` found. */
+export type DirectSignInResult =
+  /** A social or SSO return redeemed (or a session restored), and what came next. */
+  | (SignInStep & { returnTo: string | undefined })
+  /** The provider or Canopy refused the social or SSO sign-in. */
+  | { status: "error"; error: CanopyAuthError; returnTo: string | undefined }
+  /** Nobody is signed in. */
+  | { status: "signed-out" };
+
+/**
+ * The session as a page renders it, the same object until something changes.
+ * Shaped like the redirect client's, with the access token's claims where
+ * that one has the ID token's, and the identity the API returned.
+ */
+export interface DirectSessionSnapshot {
+  status: "loading" | "signed-in" | "signed-out";
+  /** The access token's claims while signed in, else `null`. */
+  claims: AccessTokenClaims | null;
+  /** The signed-in person while signed in, else `null`. */
+  identity: DirectIdentity | null;
+  /** Why the last attempt failed, when it did. */
+  error: CanopyAuthError | null;
+}
+
+/** The Environment's sign-in configuration, from `GET config`. */
+export interface DirectAuthConfig {
+  environment_id: string;
+  password_login_enabled: boolean;
+  email_otp_login_enabled: boolean;
+  passkey_login_enabled: boolean;
+  sso_login_enabled: boolean;
+  social_providers: { slug: string; kind: string; display_name: string }[];
+  allow_self_signup: boolean;
+  organizations_create_on_signup: boolean;
+  organizations_membership_required: boolean;
+  /** When true, sign-in and the emailed code take the token `<canopy-captcha>` produces. */
+  require_captcha_login: boolean;
+  /** When true, sign-up takes the token `<canopy-captcha flow="signup">` produces. */
+  require_captcha_signup: boolean;
+  auth_links_base_url: string | null;
+  mfa_trusted_device_days: number;
+  password_policy: {
+    min_length: number;
+    max_length: number;
+    require_uppercase: boolean;
+    require_lowercase: boolean;
+    require_numbers: boolean;
+    require_special_char: boolean;
+    breach_check: boolean;
+  };
+  /**
+   * The hosted pages' branding: colors, logo, layout, fonts and links, and
+   * the notice and footer content (`notice_html`, `footer_html`), already
+   * cleaned to the markup the hosted pages allow.
+   */
+  branding: Record<string, unknown>;
+  product_display_name: string;
+  languages: string[];
+  default_language: string;
+}
+
+/** The sign-in form's words in one language, from `GET config/text`. */
+export interface DirectAuthText {
+  language: string;
+  direction: "ltr" | "rtl";
+  texts: Record<string, string>;
+  refusals: Record<string, string>;
+}
+
+/** The Environment's custom CSS for an embedded form, from `GET config/css`. */
+export interface DirectAuthCss {
+  root_class: string;
+  css: string | null;
+}
+
+/** Whether an email's domain routes to SSO, from `POST sso/resolve`. */
+export interface SsoRoute {
+  sso_available: boolean;
+  connection_id?: string;
+  type?: "saml" | "oidc";
+  allowed_methods?: string[];
+}
+
+interface LoginAnswer {
+  requires_mfa_challenge: boolean;
+  expires_in: number;
+  identity: DirectIdentity;
+  access_token?: string;
+  device_remembered?: boolean;
+  mfa_challenge?: {
+    challenge_token: string;
+    available_factors: MfaFactor[];
+    expires_at: string;
+  };
+  mfa_enrollment_pending?: boolean;
+  grace_expires_at?: string;
+  requires_mfa_enrollment?: boolean;
+  mfa_enrollment?: {
+    enrollment_token: string;
+    available_factors: MfaEnrollmentFactor[];
+    totp?: { otpauth_uri: string; manual_entry_key: string };
+  };
+  recovery_codes?: string[] | null;
+}
+
+interface SessionAnswer {
+  access_token: string;
+  expires_in: number;
+  identity: DirectIdentity;
+}
+
+interface Session {
+  /** `null` when the page's server holds the session. */
+  accessToken: string | null;
+  accessClaims: AccessTokenClaims | null;
+  /** Epoch milliseconds. */
+  expiresAt: number;
+  identity: DirectIdentity;
+}
+
+interface Pending {
+  returnTo?: string;
+}
+
+interface Call {
+  method?: "GET" | "POST";
+  query?: Record<string, string | undefined>;
+  body?: Record<string, unknown>;
+  /** The call sets or reads the refresh cookie, so it is sent with credentials. */
+  cookie?: boolean;
+  /** A read anyone may make, sent to the public base. */
+  public?: boolean;
+  token?: string;
+  etag?: string;
+}
+
+interface Answer {
+  data: unknown;
+  etag: string | null;
+  notModified: boolean;
+}
+
+interface Held<T> {
+  etag: string;
+  value: T;
+}
+
+const AUTH_PATH = "/v1/identity/auth";
+const EMAIL_NOT_VERIFIED = "auth.email_not_verified";
+const RETURN_PARAMS = ["sso_token", "error", "state"];
+
+/** The code of the refusal for a call that needs a token the page's server keeps. */
+export const SERVER_HELD_SESSION = "server_held_session";
+
+/**
+ * Create a client for a sign-in form your own page draws, through Canopy's
+ * Direct API with a `web` publishable key.
+ *
+ * The access token lives in this object's memory and nowhere else: not in
+ * storage, not on `window`. The refresh token never reaches the page at all;
+ * the API keeps it in an HttpOnly cookie on its own host, which is why that
+ * host must be on the page's site. A reload loses the access token;
+ * `start()` gets it back with one refresh.
+ */
+export function createCanopyDirectClient(
+  options: CanopyDirectClientOptions,
+): CanopyDirectClient {
+  return new CanopyDirectClient(options);
+}
+
+export class CanopyDirectClient {
+  readonly #publishableKey: string;
+  readonly #baseUrl: string;
+  readonly #publicBaseUrl: string;
+  readonly #serverHeld: boolean;
+  readonly #leewayMs: number;
+  readonly #onSessionEnd: ((error: CanopyAuthError) => void) | undefined;
+  readonly #storageOption: PendingStorage | undefined;
+  readonly #webAuthnOption: WebAuthnCredentials | undefined;
+  readonly #navigate: (url: string) => void;
+  readonly #replaceUrl: (url: string) => void;
+  readonly #fetch: typeof globalThis.fetch;
+  readonly #now: () => number;
+
+  readonly #listeners = new Set<() => void>();
+  readonly #permissions: PermissionChecks;
+  readonly #organizations: OrganizationList;
+  readonly #texts = new Map<string, Held<DirectAuthText>>();
+
+  #css: Held<DirectAuthCss> | undefined;
+  #config: Promise<DirectAuthConfig> | undefined;
+  #crossSite: CanopyAuthError | null | undefined;
+  #session: Session | undefined;
+  /** Moves on whenever the session ends, so an answer that was on its way when it did is dropped. */
+  #generation = 0;
+  #refreshing: Promise<void> | undefined;
+  #starting: Promise<DirectSignInResult> | undefined;
+  #snapshot: DirectSessionSnapshot = Object.freeze({
+    status: "loading",
+    claims: null,
+    identity: null,
+    error: null,
+  });
+
+  constructor(options: CanopyDirectClientOptions) {
+    if (!options.publishableKey || !options.baseUrl) {
+      throw new TypeError(
+        "createCanopyDirectClient needs a publishableKey and a baseUrl.",
+      );
+    }
+
+    this.#publishableKey = options.publishableKey;
+    this.#baseUrl = withoutTrailingSlashes(options.baseUrl);
+    this.#publicBaseUrl = withoutTrailingSlashes(
+      options.publicBaseUrl ?? options.baseUrl,
+    );
+    this.#serverHeld = options.session === "server";
+    this.#leewayMs = (options.refreshLeewaySeconds ?? 60) * 1000;
+    this.#onSessionEnd = options.onSessionEnd;
+    this.#storageOption = options.storage;
+    this.#webAuthnOption = options.webAuthn;
+    this.#navigate = options.navigate ?? ((url) => location.assign(url));
+    this.#replaceUrl =
+      options.replaceUrl ??
+      ((url) => history.replaceState(history.state, "", url));
+    this.#fetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+    this.#now = options.now ?? Date.now;
+    const api = {
+      apiOrigin: () => this.#baseUrl,
+      accessToken: () => this.getAccessToken(),
+      fetch: this.#fetch,
+      now: this.#now,
+      changed: () => this.#emit(),
+    };
+
+    this.#permissions = new PermissionChecks({
+      ...api,
+      claims: () => this.#session?.accessClaims ?? null,
+    });
+    this.#organizations = new OrganizationList(api);
+  }
+
+  /** The Environment's publishable key this client was created with. */
+  get publishableKey(): string {
+    return this.#publishableKey;
+  }
+
+  /** Where this client finds the Direct API, without a trailing slash. */
+  get baseUrl(): string {
+    return this.#baseUrl;
+  }
+
+  /** Where the browser reaches Canopy itself, without a trailing slash. */
+  get publicBaseUrl(): string {
+    return this.#publicBaseUrl;
+  }
+
+  /**
+   * Run when the app loads. Redeems a social or SSO sign-in the browser has
+   * just come back from; otherwise restores the session with one refresh,
+   * which the API answers from its cookie. Settles to signed in or signed
+   * out: no cookie, or a refused one, is an ordinary signed-out. A session
+   * the page's server holds is never refreshed here: with no return to
+   * redeem, this settles on what the client already knows.
+   *
+   * Calls share one run, so a framework that runs its effects twice
+   * refreshes once.
+   */
+  start(options: { url?: string } = {}): Promise<DirectSignInResult> {
+    // A run that could not reach the API settles nothing, so the next call
+    // tries again.
+    this.#starting ??= this.#start(options).catch((caught: unknown) => {
+      this.#starting = undefined;
+
+      throw caught;
+    });
+
+    return this.#starting;
+  }
+
+  async #start(options: { url?: string }): Promise<DirectSignInResult> {
+    const url = options.url ?? location.href;
+
+    if (hasReturn(new URL(url))) {
+      return this.handleRedirect(url);
+    }
+
+    if (this.#serverHeld) {
+      if (!this.#session) {
+        this.#setSnapshot("signed-out", null);
+
+        return { status: "signed-out" };
+      }
+
+      return { ...signedIn(this.#session.identity), returnTo: undefined };
+    }
+
+    if (!this.#session) {
+      try {
+        await this.refresh();
+      } catch (caught) {
+        if (
+          caught instanceof CanopyAuthError &&
+          caught.code !== CROSS_SITE_COOKIE
+        ) {
+          this.#setSnapshot("signed-out", null);
+
+          return { status: "signed-out" };
+        }
+
+        if (caught instanceof CanopyAuthError) {
+          this.#setSnapshot("signed-out", caught);
+        }
+
+        throw caught;
+      }
+    }
+
+    const session = this.#session;
+
+    if (!session) {
+      return { status: "signed-out" };
+    }
+
+    return { ...signedIn(session.identity), returnTo: undefined };
+  }
+
+  /** The Environment's sign-in methods, branding and languages. Read once and held. */
+  getConfig(): Promise<DirectAuthConfig> {
+    this.#config ??= this.#call("config", {
+      query: { publishable_key: this.#publishableKey },
+      public: true,
+    })
+      .then((answer) => answer.data as DirectAuthConfig)
+      .catch((caught: unknown) => {
+        this.#config = undefined;
+
+        throw caught;
+      });
+
+    return this.#config;
+  }
+
+  /**
+   * The sign-in form's words in `language` (the Environment's default
+   * without one). A copy already held is asked for with its tag, and kept
+   * when the API answers that it has not changed.
+   */
+  async getText(language?: string): Promise<DirectAuthText> {
+    const key = language ?? "";
+    const held = await this.#conditional(
+      "config/text",
+      { publishable_key: this.#publishableKey, language },
+      this.#texts.get(key),
+    );
+
+    this.#texts.set(key, held);
+
+    return held.value;
+  }
+
+  /** The Environment's custom CSS for an embedded form, asked for with its tag like the words. */
+  async getCss(): Promise<DirectAuthCss> {
+    this.#css = await this.#conditional(
+      "config/css",
+      { publishable_key: this.#publishableKey },
+      this.#css,
+    );
+
+    return this.#css.value;
+  }
+
+  /** Sign in with an email address and password. */
+  signInWithPassword(credentials: {
+    email: string;
+    password: string;
+    /** When the configuration requires a CAPTCHA: the token `<canopy-captcha>` produced. */
+    captchaToken?: string;
+    /** Sign straight into this organization (its id). */
+    organization?: string;
+  }): Promise<SignInStep> {
+    return this.#signIn(
+      "login",
+      {
+        email: credentials.email,
+        password: credentials.password,
+        captcha_token: credentials.captchaToken,
+        organization: credentials.organization,
+      },
+      credentials.email,
+    );
+  }
+
+  /**
+   * Sign an organization administrator in with one of the organization's
+   * SSO recovery codes, while its identity provider is unavailable.
+   */
+  signInWithSsoRecoveryCode(credentials: {
+    email: string;
+    code: string;
+  }): Promise<SignInStep> {
+    return this.#signIn(
+      "login/sso-recovery",
+      { email: credentials.email, code: credentials.code },
+      credentials.email,
+    );
+  }
+
+  /**
+   * Register a new person. The API answers the same whether or not the
+   * address already had an account, so the next step is always the email.
+   */
+  async signUp(details: {
+    email: string;
+    password: string;
+    firstName?: string;
+    lastName?: string;
+    /** When the configuration requires a CAPTCHA for sign-up: the token `<canopy-captcha flow="signup">` produced. */
+    captchaToken?: string;
+  }): Promise<SignInStep & { status: "verify-email" }> {
+    await this.#call("register", {
+      body: {
+        publishable_key: this.#publishableKey,
+        email: details.email,
+        password: details.password,
+        first_name: details.firstName,
+        last_name: details.lastName,
+        captcha_token: details.captchaToken,
+      },
+    });
+
+    return { status: "verify-email", email: details.email };
+  }
+
+  /** Email a sign-in code to `email`; finish with `signInWithEmailCode`. */
+  async requestEmailCode(request: {
+    email: string;
+    /** When the configuration requires a CAPTCHA: the token `<canopy-captcha>` produced. */
+    captchaToken?: string;
+  }): Promise<void> {
+    await this.#call("login/email-otp/start", {
+      body: {
+        publishable_key: this.#publishableKey,
+        email: request.email,
+        captcha_token: request.captchaToken,
+      },
+    });
+  }
+
+  /** Sign in with the six-digit code `requestEmailCode` sent. */
+  signInWithEmailCode(credentials: {
+    email: string;
+    code: string;
+  }): Promise<SignInStep> {
+    return this.#signIn(
+      "login/email-otp/verify",
+      { email: credentials.email, code: credentials.code },
+      credentials.email,
+    );
+  }
+
+  /**
+   * Sign in with a passkey: the browser offers the passkeys it holds for the
+   * Environment, and the one the person picks signs Canopy's challenge.
+   */
+  async signInWithPasskey(
+    options: { organization?: string } = {},
+  ): Promise<SignInStep> {
+    const { data } = await this.#call("login/passkey/options", {
+      body: { publishable_key: this.#publishableKey },
+    });
+    const { passkey_token, options: request } = data as {
+      passkey_token: string;
+      options: RequestOptionsJSON;
+    };
+    const response = await getAssertion(this.#webAuthn(), request);
+
+    return this.#signIn(
+      "login/passkey/verify",
+      { passkey_token, response, organization: options.organization },
+      null,
+    );
+  }
+
+  /**
+   * Answer a second-factor challenge with a code: from the authenticator app
+   * (`totp`), a recovery code, or the code `sendMfaEmailCode` sent
+   * (`email_otp`). `rememberDevice` skips the second factor on this device
+   * for the Environment's `mfa_trusted_device_days`.
+   */
+  verifyMfaCode(answer: {
+    challengeToken: string;
+    factor: "totp" | "recovery_code" | "email_otp";
+    code: string;
+    rememberDevice?: boolean;
+  }): Promise<SignInStep> {
+    const route = {
+      totp: "mfa/challenge/totp",
+      recovery_code: "mfa/challenge/recovery-code",
+      email_otp: "mfa/challenge/email-otp/verify",
+    }[answer.factor];
+
+    return this.#signIn(
+      route,
+      {
+        challenge_token: answer.challengeToken,
+        code: answer.code,
+        remember_device: answer.rememberDevice,
+      },
+      null,
+      false,
+    );
+  }
+
+  /** Email the person a code for a challenge that offers `email_otp`. */
+  async sendMfaEmailCode(challengeToken: string): Promise<void> {
+    await this.#call("mfa/challenge/email-otp/send", {
+      body: { challenge_token: challengeToken },
+    });
+  }
+
+  /** Answer a second-factor challenge with a security key or passkey (`webauthn`). */
+  async verifyMfaWebAuthn(answer: {
+    challengeToken: string;
+    rememberDevice?: boolean;
+  }): Promise<SignInStep> {
+    const { data } = await this.#call("mfa/challenge/webauthn/options", {
+      body: { challenge_token: answer.challengeToken },
+    });
+    const response = await getAssertion(
+      this.#webAuthn(),
+      data as RequestOptionsJSON,
+    );
+
+    return this.#signIn(
+      "mfa/challenge/webauthn/verify",
+      {
+        challenge_token: answer.challengeToken,
+        response,
+        remember_device: answer.rememberDevice,
+      },
+      null,
+      false,
+    );
+  }
+
+  /**
+   * Finish an `mfa-enrollment-required` step with the authenticator app: the
+   * code it shows for the step's `totp` secret. Signed in on success, with
+   * the recovery codes to show once.
+   */
+  enrollTotp(enrollment: {
+    enrollmentToken: string;
+    code: string;
+    /** The factor's name in the person's list (default "Authenticator app"). */
+    label?: string;
+  }): Promise<SignInStep> {
+    return this.#signIn(
+      "login/mfa-enroll/totp/verify",
+      {
+        enrollment_token: enrollment.enrollmentToken,
+        code: enrollment.code,
+        label: enrollment.label,
+      },
+      null,
+    );
+  }
+
+  /**
+   * Finish an `mfa-enrollment-required` step with a new security key: the
+   * browser creates the credential. Signed in on success, with the recovery
+   * codes to show once.
+   */
+  async enrollWebAuthn(enrollment: {
+    enrollmentToken: string;
+    /** The factor's name in the person's list (default "Security key"). */
+    label?: string;
+  }): Promise<SignInStep> {
+    const { data } = await this.#call("login/mfa-enroll/webauthn/options", {
+      body: {
+        publishable_key: this.#publishableKey,
+        enrollment_token: enrollment.enrollmentToken,
+      },
+    });
+    const { enrollment_token, options } = data as {
+      enrollment_token: string;
+      options: CreationOptionsJSON;
+    };
+    const response = await createAttestation(this.#webAuthn(), options);
+
+    return this.#signIn(
+      "login/mfa-enroll/webauthn/verify",
+      { enrollment_token, response, label: enrollment.label },
+      null,
+    );
+  }
+
+  /** Verify the address with the token from the verification email's link. */
+  async verifyEmail(token: string): Promise<void> {
+    await this.#call("verify-email", { body: { token } });
+  }
+
+  /** Verify the address with the six-digit code from the verification email. */
+  async verifyEmailCode(verification: {
+    email: string;
+    code: string;
+  }): Promise<void> {
+    await this.#call("verify-email-code", {
+      body: {
+        publishable_key: this.#publishableKey,
+        email: verification.email,
+        code: verification.code,
+      },
+    });
+  }
+
+  /** Send the verification email again. */
+  async resendVerificationEmail(email: string): Promise<void> {
+    await this.#call("resend-verification", {
+      body: { publishable_key: this.#publishableKey, email },
+    });
+  }
+
+  /** Email a password reset link; finish with `resetPassword`. */
+  async requestPasswordReset(email: string): Promise<void> {
+    await this.#call("forgot-password", {
+      body: { publishable_key: this.#publishableKey, email },
+    });
+  }
+
+  /** Email a six-digit password reset code; finish with `resetPasswordWithCode`. */
+  async requestPasswordResetCode(email: string): Promise<void> {
+    await this.#call("forgot-password-code", {
+      body: { publishable_key: this.#publishableKey, email },
+    });
+  }
+
+  /** Set a new password with the token from the reset link. */
+  async resetPassword(reset: {
+    token: string;
+    password: string;
+  }): Promise<void> {
+    await this.#call("reset-password", {
+      body: { token: reset.token, password: reset.password },
+    });
+  }
+
+  /** Set a new password with the code `requestPasswordResetCode` sent. */
+  async resetPasswordWithCode(reset: {
+    email: string;
+    code: string;
+    password: string;
+  }): Promise<void> {
+    await this.#call("reset-password-code", {
+      body: {
+        publishable_key: this.#publishableKey,
+        email: reset.email,
+        code: reset.code,
+        password: reset.password,
+      },
+    });
+  }
+
+  /** Whether `email`'s domain signs in through SSO, and the methods it may use. */
+  async resolveSso(email: string): Promise<SsoRoute> {
+    const { data } = await this.#call("sso/resolve", {
+      body: { publishable_key: this.#publishableKey, email },
+    });
+
+    return data as SsoRoute;
+  }
+
+  /**
+   * Send the browser to a social provider (a `slug` from the configuration's
+   * `social_providers`). It comes back to `returnUrl`, which must be one of
+   * the Environment's SSO return URLs; call `handleRedirect()` (or `start()`)
+   * there. `returnTo` comes back on that result.
+   */
+  signInWithSocial(
+    provider: string,
+    options: { returnUrl: string; returnTo?: string },
+  ): void {
+    this.#leave(
+      `social/${encodeURIComponent(provider)}/start`,
+      options.returnUrl,
+      options.returnTo,
+    );
+  }
+
+  /**
+   * Send the browser to an organization's identity provider, by the
+   * connection `resolveSso` returned. Comes back like `signInWithSocial`.
+   */
+  signInWithSso(options: {
+    connectionId: string;
+    type: "saml" | "oidc";
+    returnUrl: string;
+    returnTo?: string;
+  }): void {
+    this.#leave(
+      `sso/${options.type}/${encodeURIComponent(options.connectionId)}/start`,
+      options.returnUrl,
+      options.returnTo,
+    );
+  }
+
+  /**
+   * Finish the social or SSO sign-in the browser just came back from: check
+   * `state` against this browser's own request, then redeem the `sso_token`
+   * (or report the `error` the URL carries), and take them out of the URL.
+   * Redeeming can still ask for a second factor, like any sign-in.
+   */
+  async handleRedirect(
+    url: string = location.href,
+  ): Promise<DirectSignInResult> {
+    const current = new URL(url);
+    const params = current.searchParams;
+
+    if (!hasReturn(current)) {
+      if (!this.#session) {
+        this.#setSnapshot("signed-out", null);
+      }
+
+      return { status: "signed-out" };
+    }
+
+    this.#replaceUrl(withoutReturn(current));
+
+    const pending = this.#takePending(params.get("state") ?? "");
+
+    if (!pending) {
+      return this.#failed(
+        new CanopyAuthError(
+          "state_mismatch",
+          "The return does not answer a sign-in this browser started.",
+        ),
+        undefined,
+      );
+    }
+
+    const error = params.get("error");
+
+    if (error) {
+      return this.#failed(new CanopyAuthError(error), pending.returnTo);
+    }
+
+    try {
+      const step = await this.#signIn(
+        "sso/authenticate",
+        { sso_token: params.get("sso_token") ?? "" },
+        null,
+      );
+
+      return { ...step, returnTo: pending.returnTo };
+    } catch (caught) {
+      if (caught instanceof CanopyAuthError) {
+        return this.#failed(caught, pending.returnTo);
+      }
+
+      throw caught;
+    }
+  }
+
+  /**
+   * Listen for the session changing, a permission answer or the
+   * organizations arriving. Returns the function that stops listening.
+   */
+  subscribe(listener: () => void): () => void {
+    this.#listeners.add(listener);
+
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  /** The session now. The same object until it changes; see `subscribe`. */
+  getSnapshot(): DirectSessionSnapshot {
+    return this.#snapshot;
+  }
+
+  /** Whether an access token is in memory. */
+  isSignedIn(): boolean {
+    return this.#session !== undefined;
+  }
+
+  /**
+   * A current access token for `Authorization: Bearer`, refreshed first when
+   * it is within the leeway of expiring; concurrent callers share one
+   * refresh. `null` when nobody is signed in or the session has ended.
+   */
+  async getAccessToken(): Promise<string | null> {
+    this.#assertTokenHere();
+
+    if (!this.#session) {
+      return null;
+    }
+
+    if (this.#session.expiresAt - this.#leewayMs <= this.#now()) {
+      try {
+        await this.refresh();
+      } catch (caught) {
+        if (caught instanceof CanopyAuthError) {
+          return null;
+        }
+
+        throw caught;
+      }
+    }
+
+    return this.#session?.accessToken ?? null;
+  }
+
+  /**
+   * Renew the access token from the API's cookie now. Concurrent calls share
+   * one request. A refused refresh ends the session in memory and calls
+   * `onSessionEnd`.
+   */
+  refresh(): Promise<void> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
+    this.#refreshing ??= this.#refresh().finally(() => {
+      this.#refreshing = undefined;
+    });
+
+    return this.#refreshing;
+  }
+
+  /**
+   * The access token's claims, or `null`: the same as
+   * `getAccessTokenClaims()`, as a Direct API sign-in has no ID token.
+   */
+  getClaims<TCustom extends object = object>():
+    (AccessTokenClaims & TCustom) | null {
+    return this.getAccessTokenClaims<TCustom>();
+  }
+
+  /**
+   * The current access token's claims, or `null`: its `permissions`,
+   * `org_id`, `org_roles`, `org_permissions` and custom claims. For display
+   * and gating only; the browser cannot check the token's signature.
+   */
+  getAccessTokenClaims<TCustom extends object = object>():
+    (AccessTokenClaims & TCustom) | null {
+    this.#assertTokenHere();
+
+    return (
+      (this.#session?.accessClaims as
+        (AccessTokenClaims & TCustom) | undefined) ?? null
+    );
+  }
+
+  /** The signed-in person as the API returned them, or `null`. */
+  getIdentity(): DirectIdentity | null {
+    return this.#session?.identity ?? null;
+  }
+
+  /**
+   * Whether the signed-in person holds `permission`, at `nodeId` or anywhere
+   * in the Environment, answered from the token when it carries the
+   * permission claims and else by the API, exactly as the redirect client
+   * answers it.
+   */
+  checkPermission(
+    permission: string,
+    options: { nodeId?: string } = {},
+  ): Promise<boolean> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
+    return this.#permissions.check(checkOf(permission, options.nodeId));
+  }
+
+  /** `checkPermission` for several checks at once, answered in their order. */
+  checkPermissions(checks: readonly PermissionCheck[]): Promise<boolean[]> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
+    return Promise.all(
+      checks.map((check) =>
+        this.#permissions.check(checkOf(check.permission, check.nodeId)),
+      ),
+    );
+  }
+
+  /** What is known about a check now, without asking for it. */
+  getPermissionState(
+    permission: string,
+    options: { nodeId?: string } = {},
+  ): PermissionState {
+    this.#assertTokenHere();
+
+    return this.#permissions.state(checkOf(permission, options.nodeId));
+  }
+
+  /** Every permission key the signed-in person holds anywhere in the Environment. */
+  listPermissions(): Promise<string[]> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
+    return this.#permissions.list();
+  }
+
+  /** The organizations the signed-in person belongs to, read once and held. */
+  listOrganizations(): Promise<Organization[]> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
+    return this.#organizations.list();
+  }
+
+  /** What is known about the person's organizations now, without asking. */
+  getOrganizationsState(): OrganizationsState {
+    this.#assertTokenHere();
+
+    return this.#organizations.state();
+  }
+
+  /**
+   * Sign out: forget the session in memory, then ask the API to end it and
+   * clear its cookie. Memory is cleared whatever the API answers. A refusal
+   * means there was no session left to end, so it is not thrown; a call
+   * that got no answer is, as the session may still stand there. A session
+   * the page's server holds is ended there, never here.
+   */
+  async signOut(): Promise<void> {
+    this.#assertTokenHere();
+
+    const token = this.#session?.accessToken;
+
+    this.#ended(null);
+
+    try {
+      await this.#call("logout", {
+        body: {},
+        cookie: true,
+        ...(token ? { token } : {}),
+      });
+    } catch (caught) {
+      if (
+        caught instanceof CanopyAuthError &&
+        caught.code !== CROSS_SITE_COOKIE
+      ) {
+        return;
+      }
+
+      throw caught;
+    }
+  }
+
+  async #refresh(): Promise<void> {
+    const previous = this.#session;
+    const generation = this.#generation;
+
+    try {
+      const { data } = await this.#call("refresh", { body: {}, cookie: true });
+
+      if (generation === this.#generation) {
+        this.#keep(data as SessionAnswer);
+      }
+    } catch (caught) {
+      if (
+        caught instanceof CanopyAuthError &&
+        caught.code !== CROSS_SITE_COOKIE &&
+        previous &&
+        generation === this.#generation
+      ) {
+        this.#ended(caught);
+        this.#onSessionEnd?.(caught);
+      }
+
+      throw caught;
+    }
+  }
+
+  /**
+   * One step of a sign-in: every route that can answer with a session sets
+   * or reads the cookie (the refresh token, a remembered device), so each is
+   * sent with credentials. A refusal because the address is unverified is
+   * the next step, not a failure.
+   */
+  async #signIn(
+    route: string,
+    body: Record<string, unknown>,
+    email: string | null,
+    withKey = true,
+  ): Promise<SignInStep> {
+    let answer: LoginAnswer;
+
+    try {
+      const { data } = await this.#call(route, {
+        body: withKey
+          ? { publishable_key: this.#publishableKey, ...body }
+          : body,
+        cookie: true,
+      });
+
+      answer = data as LoginAnswer;
+    } catch (caught) {
+      if (
+        caught instanceof CanopyAuthError &&
+        caught.code === EMAIL_NOT_VERIFIED
+      ) {
+        return { status: "verify-email", email };
+      }
+
+      throw caught;
+    }
+
+    return this.#stepOf(answer);
+  }
+
+  #stepOf(answer: LoginAnswer): SignInStep {
+    if (answer.requires_mfa_challenge && answer.mfa_challenge) {
+      return {
+        status: "mfa-required",
+        challengeToken: answer.mfa_challenge.challenge_token,
+        factors: answer.mfa_challenge.available_factors,
+        expiresAt: answer.mfa_challenge.expires_at,
+        identity: answer.identity,
+      };
+    }
+
+    if (answer.requires_mfa_enrollment && answer.mfa_enrollment) {
+      const totp = answer.mfa_enrollment.totp;
+
+      return {
+        status: "mfa-enrollment-required",
+        enrollmentToken: answer.mfa_enrollment.enrollment_token,
+        factors: answer.mfa_enrollment.available_factors,
+        totp: totp
+          ? {
+              otpauthUri: totp.otpauth_uri,
+              manualEntryKey: totp.manual_entry_key,
+            }
+          : null,
+        identity: answer.identity,
+      };
+    }
+
+    if (this.#serverHeld) {
+      // The page's server keeps the tokens: one that reached the page means
+      // that server is passing on what it should hold.
+      if (answer.access_token !== undefined) {
+        throw new CanopyAuthError(
+          "server_error",
+          "The sign-in answer carried an access token, which the page's server should keep.",
+        );
+      }
+
+      this.#keepIdentity(answer.identity);
+    } else if (!answer.access_token) {
+      throw new CanopyAuthError(
+        "server_error",
+        "The sign-in answer carried neither a session nor a next step.",
+      );
+    } else {
+      this.#keep({
+        access_token: answer.access_token,
+        expires_in: answer.expires_in,
+        identity: answer.identity,
+      });
+    }
+
+    return {
+      ...signedIn(answer.identity),
+      mfaEnrollmentPending:
+        answer.mfa_enrollment_pending && answer.grace_expires_at
+          ? { graceExpiresAt: answer.grace_expires_at }
+          : null,
+      recoveryCodes: answer.recovery_codes ?? null,
+      deviceRemembered: answer.device_remembered ?? null,
+    };
+  }
+
+  #keep(answer: SessionAnswer): void {
+    this.#session = {
+      accessToken: answer.access_token,
+      accessClaims: accessClaimsOf(answer.access_token),
+      expiresAt: this.#now() + answer.expires_in * 1000,
+      identity: answer.identity,
+    };
+
+    // A new token can carry other permissions and memberships: answers held
+    // for the old one no longer stand.
+    this.#permissions.clear();
+    this.#organizations.clear();
+    this.#setSnapshot("signed-in", null);
+  }
+
+  /** Signed in on the page's server: who it is, and no token. */
+  #keepIdentity(identity: DirectIdentity): void {
+    this.#session = {
+      accessToken: null,
+      accessClaims: null,
+      expiresAt: 0,
+      identity,
+    };
+    this.#setSnapshot("signed-in", null);
+  }
+
+  /** Throws when the page's server holds the session, so the token is not here. */
+  #assertTokenHere(): void {
+    if (this.#serverHeld) {
+      throw this.#heldByServer();
+    }
+  }
+
+  #heldByServer(): CanopyAuthError {
+    return new CanopyAuthError(
+      SERVER_HELD_SESSION,
+      "The page's own server holds this session and its tokens; ask it, not the browser.",
+    );
+  }
+
+  /** The session is over: nobody is signed in, and nothing held stands. */
+  #ended(error: CanopyAuthError | null): void {
+    this.#generation += 1;
+    this.#session = undefined;
+    this.#starting = undefined;
+    this.#permissions.clear();
+    this.#organizations.clear();
+    this.#setSnapshot("signed-out", error);
+  }
+
+  #failed(
+    error: CanopyAuthError,
+    returnTo: string | undefined,
+  ): DirectSignInResult {
+    this.#setSnapshot(this.#session ? "signed-in" : "signed-out", error);
+
+    return { status: "error", error, returnTo };
+  }
+
+  #setSnapshot(
+    status: DirectSessionSnapshot["status"],
+    error: CanopyAuthError | null,
+  ): void {
+    const session = status === "signed-in" ? this.#session : undefined;
+
+    this.#snapshot = Object.freeze({
+      status,
+      claims: session?.accessClaims ?? null,
+      identity: session?.identity ?? null,
+      error,
+    });
+    this.#emit();
+  }
+
+  #emit(): void {
+    for (const listener of [...this.#listeners]) {
+      listener();
+    }
+  }
+
+  /** Send the browser to a social or SSO start, holding `state` for its return. */
+  #leave(route: string, returnUrl: string, returnTo: string | undefined): void {
+    const state = randomString();
+    const pending: Pending = returnTo === undefined ? {} : { returnTo };
+
+    this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
+    this.#navigate(
+      this.#url(
+        route,
+        {
+          publishable_key: this.#publishableKey,
+          return_url: returnUrl,
+          state,
+        },
+        true,
+      ),
+    );
+  }
+
+  /**
+   * A read that answers `304` when the copy held is current: sent with the
+   * held copy's tag, and the held copy kept when the API says it still is.
+   */
+  async #conditional<T>(
+    route: string,
+    query: Record<string, string | undefined>,
+    held: Held<T> | undefined,
+  ): Promise<Held<T>> {
+    const answer = await this.#call(route, {
+      query,
+      public: true,
+      ...(held ? { etag: held.etag } : {}),
+    });
+
+    if (answer.notModified) {
+      if (!held) {
+        throw new CanopyAuthError(
+          "server_error",
+          "The API answered 304 to a read that sent no tag.",
+          304,
+        );
+      }
+
+      return held;
+    }
+
+    return { etag: answer.etag ?? "", value: answer.data as T };
+  }
+
+  /**
+   * One call to the Direct API. Only a call that sets or reads the refresh
+   * cookie is sent with credentials, and only after the page and the API are
+   * known not to be plainly on different sites.
+   */
+  async #call(route: string, call: Call = {}): Promise<Answer> {
+    if (call.cookie) {
+      this.#assertSameSite();
+    }
+
+    const url = this.#url(route, call.query, call.public);
+    const headers: Record<string, string> = {};
+
+    if (call.body) {
+      headers["Content-Type"] = "application/json";
+    }
+
+    if (call.token) {
+      headers["Authorization"] = `Bearer ${call.token}`;
+    }
+
+    if (call.etag) {
+      headers["If-None-Match"] = call.etag;
+    }
+
+    let response: Response;
+
+    try {
+      response = await this.#fetch(url, {
+        method: call.method ?? (call.body ? "POST" : "GET"),
+        headers,
+        ...(call.body ? { body: JSON.stringify(call.body) } : {}),
+        ...(call.cookie ? { credentials: "include" as const } : {}),
+      });
+    } catch (caught) {
+      throw new CanopyConnectionError(url, caught);
+    }
+
+    if (response.status === 304) {
+      return { data: undefined, etag: call.etag ?? null, notModified: true };
+    }
+
+    const parsed = await jsonOf(response);
+
+    if (!response.ok) {
+      throw refusalOf(response, parsed ?? {});
+    }
+
+    if (parsed === undefined && response.status !== 204) {
+      throw new CanopyAuthError(
+        "server_error",
+        `${url} answered with something other than JSON.`,
+        response.status,
+      );
+    }
+
+    return {
+      data: (parsed as { data?: unknown } | undefined)?.data,
+      etag: response.headers.get("etag"),
+      notModified: false,
+    };
+  }
+
+  #assertSameSite(): void {
+    // Server rendering has no page to compare with, and sends no cookie.
+    if (typeof location === "undefined") {
+      return;
+    }
+
+    this.#crossSite ??= crossSiteRefusal(location.href, this.#baseUrl);
+
+    if (this.#crossSite) {
+      throw this.#crossSite;
+    }
+  }
+
+  #url(
+    route: string,
+    query?: Record<string, string | undefined>,
+    toPublic = false,
+  ): string {
+    const params = new URLSearchParams();
+
+    for (const [name, value] of Object.entries(query ?? {})) {
+      if (value !== undefined) {
+        params.set(name, value);
+      }
+    }
+
+    const search = params.toString();
+
+    const base = toPublic ? this.#publicBaseUrl : this.#baseUrl;
+
+    return `${base}${AUTH_PATH}/${route}${search ? `?${search}` : ""}`;
+  }
+
+  #webAuthn(): WebAuthnCredentials {
+    return this.#webAuthnOption ?? navigator.credentials;
+  }
+
+  #storage(): PendingStorage {
+    return this.#storageOption ?? sessionStorage;
+  }
+
+  #pendingKey(state: string): string {
+    return `canopy.direct.${this.#publishableKey}.${state}`;
+  }
+
+  #takePending(state: string): Pending | undefined {
+    const key = this.#pendingKey(state);
+    const storage = this.#storage();
+    const raw = storage.getItem(key);
+
+    storage.removeItem(key);
+
+    return raw ? (JSON.parse(raw) as Pending) : undefined;
+  }
+}
+
+function signedIn(identity: DirectIdentity): SignInStep & {
+  status: "signed-in";
+} {
+  return {
+    status: "signed-in",
+    identity,
+    mfaEnrollmentPending: null,
+    recoveryCodes: null,
+    deviceRemembered: null,
+  };
+}
+
+/** The body as JSON; `{}` when empty, `undefined` when it is not JSON. */
+async function jsonOf(response: Response): Promise<unknown> {
+  const text = await response.text();
+
+  if (!text) {
+    return {};
+  }
+
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+function hasReturn(url: URL): boolean {
+  const params = url.searchParams;
+
+  return (
+    params.has("state") && (params.has("sso_token") || params.has("error"))
+  );
+}
+
+function withoutReturn(url: URL): string {
+  const clean = new URL(url.toString());
+
+  for (const name of RETURN_PARAMS) {
+    clean.searchParams.delete(name);
+  }
+
+  return clean.toString();
+}

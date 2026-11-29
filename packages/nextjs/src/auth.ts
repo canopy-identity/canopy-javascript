@@ -9,14 +9,20 @@ import { cache } from "react";
 
 import {
   CanopyConfigError,
+  environmentId,
+  oidcClient,
   resolveConfig,
   type CanopyNextConfig,
   type CanopyNextOptions,
 } from "./config";
 import { decodeClaims } from "./oidc";
-import { readSession } from "./session";
+import { readSession, type StoredSession } from "./session";
 
-/** The ID token's claims: the person, for display. Never authorize from them. */
+/**
+ * The person, for display: the ID token's claims after a Hosted Login
+ * sign-in, and `sub`, `email` and `name` after one through the embedded
+ * form. Never authorize from them.
+ */
 export interface CanopyUser {
   sub: string;
   name?: string;
@@ -101,21 +107,29 @@ export const auth: (options?: CanopyNextOptions) => Promise<CanopyAuth> = cache(
       return SIGNED_OUT;
     }
 
+    // A Direct API token names the Environment as its audience, a Hosted
+    // Login one the OAuth client: each session is held to its own, so a
+    // token of one kind never passes as the other.
+    const verifier = verifierFor(config, audienceOf(config, session));
+
     let claims: CanopyTokenClaims;
 
     try {
-      claims = await verifierFor(config).verify(session.at);
+      claims = await verifier.verify(session.at);
     } catch {
       // Expired (the proxy did not refresh it) or not Canopy's: signed out.
       return SIGNED_OUT;
     }
 
-    const idClaims = session.it ? decodeClaims(session.it) : null;
+    // The identity kept beside a Direct API token is the token's own.
+    if (session.via === "direct" && session.who.id !== claims.sub) {
+      return SIGNED_OUT;
+    }
 
     return {
       isSignedIn: true,
       userId: claims.sub,
-      user: idClaims ? userOf(idClaims) : { sub: claims.sub },
+      user: displayedUser(session, claims.sub),
       claims,
       organization: {
         orgId: claims.org_id ?? null,
@@ -180,14 +194,40 @@ function fromList(
   return overflow ? undefined : false;
 }
 
-function verifierFor(config: CanopyNextConfig): TokenVerifier {
-  const key = `${config.issuer}\u0000${config.clientId}`;
+function audienceOf(config: CanopyNextConfig, session: StoredSession): string {
+  return session.via === "direct"
+    ? environmentId(config)
+    : oidcClient(config).clientId;
+}
+
+function displayedUser(session: StoredSession, sub: string): CanopyUser {
+  if (session.via === "direct") {
+    const { who } = session;
+    const name = `${who.first_name} ${who.last_name}`.trim();
+
+    return {
+      sub,
+      ...(who.email ? { email: who.email } : {}),
+      ...(name ? { name } : {}),
+    };
+  }
+
+  const idClaims = session.it ? decodeClaims(session.it) : null;
+
+  return idClaims ? userOf(idClaims) : { sub };
+}
+
+function verifierFor(
+  config: CanopyNextConfig,
+  audience: string,
+): TokenVerifier {
+  const key = `${config.issuer}\u0000${audience}`;
   let verifier = shared.verifiers.get(key);
 
   if (!verifier) {
     verifier = new TokenVerifier({
       issuer: config.issuer,
-      audience: config.clientId,
+      audience,
     });
     shared.verifiers.set(key, verifier);
   }

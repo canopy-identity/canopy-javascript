@@ -1,14 +1,29 @@
 /**
  * A stand-in for Canopy, answering every request the package makes through a
  * replaced `fetch`: discovery, the signing keys, the token and revocation
- * endpoints, an identity's grants and the hierarchy. Tokens are really
+ * endpoints, the Direct API, an identity's grants and the hierarchy. Tokens are really
  * signed, so `auth()` verifies them exactly as it would in production. Every
  * request is recorded, so a test can say how many reached Canopy.
  */
 
 export const BASE = "https://canopy.test";
-export const ISSUER = `${BASE}/environments/env_1`;
+export const ENVIRONMENT_ID = "3f0c7a52-8a4e-4f61-9d3b-2c1e5f6a7b80";
+export const ISSUER = `${BASE}/environments/${ENVIRONMENT_ID}`;
+/**
+ * The same Environment's issuer on its custom auth domain, which names no
+ * Environment and serves its signing keys at its root.
+ */
+export const CUSTOM_DOMAIN_ISSUER = "https://auth.acme.test";
 export const CLIENT_ID = "client_1";
+export const PUBLISHABLE_KEY = "pk_test_1";
+
+/** The person the Direct API signs in, as it names them. */
+export const IDENTITY = {
+  id: "identity_1",
+  email: "maya@acme.io",
+  first_name: "Maya",
+  last_name: "Chen",
+};
 export const APP_URL = "https://app.example.com";
 
 export interface Recorded {
@@ -16,6 +31,8 @@ export interface Recorded {
   url: URL;
   headers: Headers;
   body: URLSearchParams | null;
+  /** The body as JSON, for a Direct API call. */
+  json: Record<string, unknown> | null;
 }
 
 interface Signer {
@@ -103,6 +120,19 @@ export interface FakeCanopy {
   /** What the next token request answers; a function sees the request. */
   tokenAnswer: (body: URLSearchParams) => Promise<Response>;
   refreshTokens: string[];
+  /** The `iss` every token carries: `ISSUER` unless a test moves it. */
+  issuer: string;
+  /**
+   * What a Direct API call answers, by its path under `/v1/identity/auth/`.
+   * By default a sign-in and a refresh answer a session delivered in the
+   * body, as Canopy does for a caller with the Environment's secret key.
+   */
+  directAnswer: (
+    route: string,
+    body: Record<string, unknown>,
+  ) => Promise<Response>;
+  /** A Direct API session, delivered in the body: what `login` answers by default. */
+  directSession(extra?: Record<string, unknown>): Promise<Response>;
 }
 
 export async function fakeCanopy(): Promise<FakeCanopy> {
@@ -114,11 +144,11 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
     const now = Math.floor(Date.now() / 1000);
 
     return signer.sign({
-      iss: ISSUER,
+      iss: fake.issuer,
       aud: CLIENT_ID,
       sub: "identity_1",
       type: "identity",
-      environment_id: "env_1",
+      environment_id: ENVIRONMENT_ID,
       iat: now,
       exp: now + 900,
       ...overrides,
@@ -132,7 +162,7 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
     accessToken,
     idToken: (nonce) =>
       signer.sign({
-        iss: ISSUER,
+        iss: fake.issuer,
         aud: CLIENT_ID,
         sub: "identity_1",
         nonce,
@@ -142,6 +172,7 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
         exp: Math.floor(Date.now() / 1000) + 900,
       }),
     refreshTokens: [],
+    issuer: ISSUER,
     nonce: "",
     tokenAnswer: async (body) => {
       issued += 1;
@@ -160,6 +191,38 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
           : {}),
       });
     },
+    directSession: async (extra = {}) => {
+      issued += 1;
+
+      const refreshToken = `drt_${issued}`;
+
+      fake.refreshTokens.push(refreshToken);
+
+      return json({
+        data: {
+          requires_mfa_challenge: false,
+          expires_in: 900,
+          identity: IDENTITY,
+          access_token: await accessToken({ aud: ENVIRONMENT_ID }),
+          token_type: "Bearer",
+          refresh_token: refreshToken,
+          ...extra,
+        },
+      });
+    },
+    directAnswer: (route) => {
+      switch (route) {
+        case "login":
+        case "refresh":
+          return fake.directSession();
+        case "logout":
+          return Promise.resolve(json({ data: { message: "Logged out" } }));
+        default:
+          return Promise.resolve(
+            json({ error: { code: "not_found", message: "Not found" } }, 404),
+          );
+      }
+    },
     fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(input instanceof Request ? input.url : String(input));
       const headers = new Headers(
@@ -172,16 +235,36 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
             ? new URLSearchParams(init.body)
             : null;
 
+      const directRoute = url.pathname.startsWith("/v1/identity/auth/")
+        ? url.pathname.slice("/v1/identity/auth/".length)
+        : null;
+      const sentJson =
+        directRoute !== null && typeof init?.body === "string"
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : null;
+
       requests.push({
         method:
           (input instanceof Request ? input.method : init?.method) ?? "GET",
         url,
         headers,
-        body,
+        body: directRoute === null ? body : null,
+        json: sentJson,
       });
 
+      if (directRoute !== null) {
+        return fake.directAnswer(directRoute, sentJson ?? {});
+      }
+
+      if (
+        url.origin === CUSTOM_DOMAIN_ISSUER &&
+        url.pathname === "/.well-known/jwks.json"
+      ) {
+        return json({ keys: [signer.jwk] });
+      }
+
       switch (url.pathname) {
-        case "/environments/env_1/.well-known/openid-configuration":
+        case `/environments/${ENVIRONMENT_ID}/.well-known/openid-configuration`:
           return json({
             issuer: ISSUER,
             authorization_endpoint: `${BASE}/oauth/authorize`,
@@ -189,7 +272,7 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
             revocation_endpoint: `${BASE}/oauth/revoke`,
             end_session_endpoint: `${BASE}/auth/logout`,
           });
-        case "/environments/env_1/.well-known/jwks.json":
+        case `/environments/${ENVIRONMENT_ID}/.well-known/jwks.json`:
           return json({ keys: [signer.jwk] });
         case "/oauth/token":
           return fake.tokenAnswer(body ?? new URLSearchParams());

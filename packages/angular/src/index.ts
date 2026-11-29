@@ -17,5 +17,6 @@ export {
   CanopySignedInDirective,
   CanopySignedOutDirective,
 } from "./directives";
+export { CanopySignInFormComponent } from "./sign-in-form";
 // The browser client and its errors and types, so an app imports one package.
 export * from "@canopy-io/browser";

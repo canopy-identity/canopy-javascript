@@ -1,5 +1,5 @@
-import type { CanopyNextConfig } from "./config";
-import type { StoredSession } from "./session";
+import { oidcClient, type CanopyNextConfig } from "./config";
+import type { HostedLoginSession } from "./session";
 import { toBase64Url } from "./seal";
 
 interface Discovery {
@@ -86,7 +86,7 @@ export async function exchangeCode(
   config: CanopyNextConfig,
   code: string,
   verifier: string,
-): Promise<StoredSession> {
+): Promise<HostedLoginSession> {
   return tokenRequest(config, {
     grant_type: "authorization_code",
     code,
@@ -95,7 +95,7 @@ export async function exchangeCode(
   });
 }
 
-const refreshes = new Map<string, Promise<StoredSession>>();
+const refreshes = new Map<string, Promise<HostedLoginSession>>();
 
 /**
  * A new access token for the session. Requests in this process that refresh
@@ -104,8 +104,8 @@ const refreshes = new Map<string, Promise<StoredSession>>();
  */
 export function refreshSession(
   config: CanopyNextConfig,
-  session: StoredSession,
-): Promise<StoredSession> {
+  session: HostedLoginSession,
+): Promise<HostedLoginSession> {
   const refreshToken = session.rt;
 
   if (!refreshToken) {
@@ -146,6 +146,8 @@ export async function revoke(
   config: CanopyNextConfig,
   refreshToken: string,
 ): Promise<void> {
+  const { clientId, clientSecret } = oidcClient(config);
+
   try {
     const { revocation_endpoint } = await discover(config);
 
@@ -159,8 +161,8 @@ export async function revoke(
       body: new URLSearchParams({
         token: refreshToken,
         token_type_hint: "refresh_token",
-        client_id: config.clientId,
-        client_secret: config.clientSecret,
+        client_id: clientId,
+        client_secret: clientSecret,
       }),
     });
   } catch {
@@ -194,7 +196,8 @@ export function decodeClaims(token: string): Record<string, unknown> | null {
 async function tokenRequest(
   config: CanopyNextConfig,
   params: Record<string, string>,
-): Promise<StoredSession> {
+): Promise<HostedLoginSession> {
+  const { clientId, clientSecret } = oidcClient(config);
   const { token_endpoint } = await discover(config);
   const response = await request(token_endpoint, {
     method: "POST",
@@ -204,8 +207,8 @@ async function tokenRequest(
     },
     body: new URLSearchParams({
       ...params,
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
+      client_id: clientId,
+      client_secret: clientSecret,
     }),
   });
   const body = (await response.json().catch(() => null)) as
@@ -220,6 +223,7 @@ async function tokenRequest(
   }
 
   return {
+    via: "oidc",
     at: body.access_token,
     ...(body.refresh_token ? { rt: body.refresh_token } : {}),
     ...(body.id_token ? { it: body.id_token } : {}),
@@ -227,7 +231,11 @@ async function tokenRequest(
   };
 }
 
-function expiryOf(body: TokenResponse): number {
+/** When `body.access_token` expires: its `exp`, else `expires_in` from now. */
+export function expiryOf(body: {
+  access_token: string;
+  expires_in?: number;
+}): number {
   const exp = decodeClaims(body.access_token)?.["exp"];
 
   if (typeof exp === "number") {

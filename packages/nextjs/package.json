@@ -1,7 +1,7 @@
 {
   "name": "@canopy-io/nextjs",
   "version": "0.1.0",
-  "description": "Official Next.js SDK for Canopy: sign in on the server through Canopy's hosted login, keep the session in an encrypted cookie, and check permissions in server components, route handlers and server actions.",
+  "description": "Official Next.js SDK for Canopy: sign in on the server through Canopy's hosted login or its embedded form, keep the session in an encrypted cookie, and check permissions in server components, route handlers and server actions.",
   "license": "MIT",
   "author": "Canopy Identity Inc.",
   "homepage": "https://github.com/canopy-identity/canopy-javascript#readme",
@@ -67,14 +67,18 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@canopy-io/node": "^0.26.0"
+    "@canopy-io/browser": "^0.5.0",
+    "@canopy-io/node": "^0.26.0",
+    "@canopy-io/react": "^0.1.0"
   },
   "peerDependencies": {
     "next": "^15.5.0 || ^16.0.0",
     "react": "^19.0.0"
   },
   "devDependencies": {
+    "@testing-library/react": "16.3.3",
     "@types/react": "19.3.0",
+    "jsdom": "30.1.3",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1"

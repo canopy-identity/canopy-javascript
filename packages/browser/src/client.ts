@@ -1,13 +1,11 @@
+import { type AccessTokenClaims, accessClaimsOf } from "./access-token.js";
+import { withoutTrailingSlashes } from "./api.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
+import { checkIdToken, type IdTokenClaims } from "./id-token.js";
 import {
-  checkIdToken,
-  decodeJwtPayload,
-  type IdTokenClaims,
-} from "./id-token.js";
-import {
+  checkOf,
   type PermissionCheck,
   PermissionChecks,
-  type PermissionClaims,
   type PermissionState,
 } from "./permissions.js";
 import {
@@ -25,7 +23,7 @@ export type PendingStorage = Pick<
 
 export interface CanopyBrowserClientOptions {
   /**
-   * The Environment's issuer: `https://canopy-io.com/environments/<id>`, or
+   * The Environment's issuer: `https://auth.canopy-io.com/environments/<id>`, or
    * your custom auth domain. Endpoints are read from its discovery document.
    */
   issuer: string;
@@ -101,27 +99,6 @@ export interface SessionSnapshot {
   claims: IdTokenClaims | null;
   /** Why the last sign-in failed, when it did. `error.needsSignIn` means show your sign-in button. */
   error: CanopyAuthError | null;
-}
-
-/**
- * The claims of the current access token, read for display and gating only:
- * the browser cannot check the token's signature, and your API must verify
- * every token it receives (`@canopy-io/node`).
- */
-export interface AccessTokenClaims extends PermissionClaims {
-  sub: string;
-  iss: string;
-  exp: number;
-  /** With the `permissions` scope. */
-  permissions?: string[];
-  permissions_overflow?: boolean;
-  /** When the session is inside an organization. */
-  org_id?: string;
-  org_roles?: string[];
-  /** With the `permissions` scope, inside an organization: what the person holds there. */
-  org_permissions?: string[];
-  org_permissions_overflow?: boolean;
-  [claim: string]: unknown;
 }
 
 /** What `handleRedirect()` and `start()` found. */
@@ -787,41 +764,6 @@ export class CanopyBrowserClient {
     storage.removeItem(key);
 
     return raw ? (JSON.parse(raw) as Pending) : undefined;
-  }
-}
-
-/**
- * The issuer with any trailing slashes removed, so `…/env-1/` and `…/env-1`
- * name the same issuer. A loop rather than a regular expression: the value
- * is the caller's, and an anchored `/+$` backtracks on a long run of slashes.
- */
-function withoutTrailingSlashes(value: string): string {
-  let end = value.length;
-
-  while (end > 0 && value[end - 1] === "/") {
-    end -= 1;
-  }
-
-  return value.slice(0, end);
-}
-
-function checkOf(
-  permission: string,
-  nodeId: string | undefined,
-): PermissionCheck {
-  return nodeId === undefined ? { permission } : { permission, nodeId };
-}
-
-/**
- * The access token's claims, or null when it is not a JWT this client can
- * read. Read for gating only, so a token it cannot read is not an error:
- * checks are then asked of the API.
- */
-function accessClaimsOf(token: string): AccessTokenClaims | null {
-  try {
-    return decodeJwtPayload(token) as AccessTokenClaims;
-  } catch {
-    return null;
   }
 }
 

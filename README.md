@@ -1,21 +1,21 @@
 # Canopy SDKs for JavaScript
 
-The official JavaScript and TypeScript client libraries for [Canopy](https://canopy-io.com) — hierarchical identity and access management for B2B SaaS.
+The official JavaScript and TypeScript client libraries for [Canopy](https://canopy-io.com), hierarchical identity and access management for B2B SaaS.
 
 This repository is the whole family. Each package is published independently to npm under the `@canopy-io` scope, and each has its own README describing what it does.
 
 ## Packages
 
-| Package                                      | What it is                                                                                                                                                                                                         |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **[`@canopy-io/node`](packages/node)**       | The server client. Calls the API, verifies access tokens, and has zero runtime dependencies.                                                                                                                       |
-| **[`@canopy-io/nestjs`](packages/nestjs)**   | The NestJS integration. Wraps the client in a module and turns an authorization check into a decorator on the route.                                                                                               |
-| **[`@canopy-io/browser`](packages/browser)** | The browser client. Signs a single-page app in through Canopy's hosted login as a public OAuth client, with PKCE and tokens kept in memory.                                                                        |
-| **[`@canopy-io/react`](packages/react)**     | The React SDK. A provider, hooks and components over `@canopy-io/browser`: the session, the access token, the organization, and permission checks that decide what renders.                                        |
-| **[`@canopy-io/angular`](packages/angular)** | The Angular SDK. Providers, signals, a route guard, an HTTP interceptor and directives over `@canopy-io/browser`: the session, the access token, the organization, and permission checks that decide what renders. |
-| **[`@canopy-io/nextjs`](packages/nextjs)**   | The Next.js SDK. Signs an App Router app in on the server as a confidential client, keeps the session in an encrypted cookie, and checks permissions in server components with `auth()`, over `@canopy-io/node`.   |
+| Package                                      | What it is                                                                                                                                                                                                                                                  |
+| -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **[`@canopy-io/node`](packages/node)**       | The server client. Calls the API, verifies access tokens, and has zero runtime dependencies.                                                                                                                                                                |
+| **[`@canopy-io/nestjs`](packages/nestjs)**   | The NestJS integration. Wraps the client in a module and turns an authorization check into a decorator on the route.                                                                                                                                        |
+| **[`@canopy-io/browser`](packages/browser)** | The browser client. Signs a single-page app in through Canopy's hosted login as a public OAuth client, or through Canopy's sign-in form drawn in your own page, with tokens kept in memory.                                                                 |
+| **[`@canopy-io/react`](packages/react)**     | The React SDK. A provider, hooks and components over `@canopy-io/browser`: the session, the access token, the organization, permission checks that decide what renders, and the sign-in form as a component.                                                |
+| **[`@canopy-io/angular`](packages/angular)** | The Angular SDK. Providers, signals, a route guard, an HTTP interceptor, directives and a component over `@canopy-io/browser`: the session, the access token, the organization, permission checks that decide what renders, and the sign-in form.           |
+| **[`@canopy-io/nextjs`](packages/nextjs)**   | The Next.js SDK. Signs an App Router app in on the server, through Canopy's hosted login or its sign-in form in your own page, keeps the session in an encrypted cookie, and checks permissions in server components with `auth()`, over `@canopy-io/node`. |
 
-`@canopy-io/nestjs` and `@canopy-io/nextjs` depend on `@canopy-io/node` and install it for you. A NestJS or Next.js application needs only its integration package; anything else on a server needs the client.
+`@canopy-io/nestjs` and `@canopy-io/nextjs` depend on `@canopy-io/node` and install it for you; `@canopy-io/nextjs` also installs the React and browser packages for its sign-in form. A NestJS or Next.js application needs only its integration package; anything else on a server needs the client.
 
 ## What they have in common
 

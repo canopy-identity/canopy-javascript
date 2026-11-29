@@ -18,11 +18,15 @@ export function base64UrlEncode(bytes: Uint8Array): string {
 }
 
 export function base64UrlDecode(value: string): string {
+  return new TextDecoder().decode(base64UrlToBytes(value));
+}
+
+/** The bytes a URL-safe base64 value encodes, padded or not. */
+export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replace(/-/g, "+").replace(/_/g, "/");
   const binary = atob(padded + "=".repeat((4 - (padded.length % 4)) % 4));
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
 
-  return new TextDecoder().decode(bytes);
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
 /** A high-entropy random string: 32 bytes, 43 characters once encoded. */

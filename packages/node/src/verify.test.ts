@@ -351,13 +351,41 @@ describe("TokenVerifier — refusing what it should", () => {
 });
 
 describe("TokenVerifier — audience", () => {
-  it("accepts a Direct API token, which carries no audience", async () => {
+  it("accepts a token with no aud when no audience is configured", async () => {
     const { fetch } = jwksFetch([signer]);
     const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
 
     await expect(
       verifier.verify(await signer.sign(validClaims())),
     ).resolves.toBeDefined();
+  });
+
+  it("accepts a Direct API token when the audience is its Environment", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({
+      issuer: ISSUER,
+      audience: "env_1",
+      fetch,
+    });
+
+    await expect(
+      verifier.verify(await signer.sign(validClaims({ aud: "env_1" }))),
+    ).resolves.toBeDefined();
+  });
+
+  it("refuses a token with no aud when an audience is configured", async () => {
+    const { fetch } = jwksFetch([signer]);
+
+    for (const audience of ["client_abc", ["client_abc", "env_1"]]) {
+      const verifier = new TokenVerifier({ issuer: ISSUER, audience, fetch });
+
+      await expect(
+        verifier.verify(await signer.sign(validClaims())),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          isCanopyTokenError(e) && e.code === "token.audience_mismatch",
+      );
+    }
   });
 
   it("accepts a Hosted Login token when the audience matches", async () => {
@@ -389,6 +417,69 @@ describe("TokenVerifier — audience", () => {
     );
   });
 
+  describe("with a list, for a backend that accepts both sign-in kinds", () => {
+    const both = (fetch: typeof globalThis.fetch) =>
+      new TokenVerifier({
+        issuer: ISSUER,
+        audience: ["client_abc", "env_1"],
+        fetch,
+      });
+
+    it("accepts a Hosted Login token and a Direct API token of the same Environment", async () => {
+      const { fetch } = jwksFetch([signer]);
+      const verifier = both(fetch);
+
+      await expect(
+        verifier.verify(await signer.sign(validClaims({ aud: "client_abc" }))),
+      ).resolves.toMatchObject({ aud: "client_abc" });
+      await expect(
+        verifier.verify(await signer.sign(validClaims({ aud: "env_1" }))),
+      ).resolves.toMatchObject({ aud: "env_1" });
+    });
+
+    it("accepts a token whose aud list includes one of them", async () => {
+      const { fetch } = jwksFetch([signer]);
+
+      await expect(
+        both(fetch).verify(
+          await signer.sign(validClaims({ aud: ["other", "env_1"] })),
+        ),
+      ).resolves.toBeDefined();
+    });
+
+    it("refuses a token for another client, and one for another Environment", async () => {
+      const { fetch } = jwksFetch([signer]);
+      const verifier = both(fetch);
+
+      for (const aud of ["client_xyz", "env_2"]) {
+        await expect(
+          verifier.verify(await signer.sign(validClaims({ aud }))),
+        ).rejects.toSatisfy(
+          (e: unknown) =>
+            isCanopyTokenError(e) &&
+            e.code === "token.audience_mismatch" &&
+            e.message.includes('"client_abc" or "env_1"'),
+        );
+      }
+    });
+
+    it("treats an empty list as no audience configured", async () => {
+      const { fetch } = jwksFetch([signer]);
+      const verifier = new TokenVerifier({
+        issuer: ISSUER,
+        audience: [],
+        fetch,
+      });
+
+      await expect(
+        verifier.verify(await signer.sign(validClaims({ aud: "env_1" }))),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          isCanopyTokenError(e) && e.code === "token.audience_unverified",
+      );
+    });
+  });
+
   /**
    * The quiet one. A token carries `aud` and the verifier was never told which
    * client it is — ignoring the claim would accept a token minted for someone
@@ -402,7 +493,9 @@ describe("TokenVerifier — audience", () => {
       verifier.verify(await signer.sign(validClaims({ aud: "client_abc" }))),
     ).rejects.toSatisfy(
       (e: unknown) =>
-        isCanopyTokenError(e) && e.code === "token.audience_unverified",
+        isCanopyTokenError(e) &&
+        e.code === "token.audience_unverified" &&
+        e.message.includes("your Environment id for Direct API tokens"),
     );
   });
 });
