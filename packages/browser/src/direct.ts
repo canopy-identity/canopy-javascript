@@ -347,6 +347,16 @@ export class CanopyDirectClient {
     this.#organizations = new OrganizationList(api);
   }
 
+  /** The Environment's publishable key this client was created with. */
+  get publishableKey(): string {
+    return this.#publishableKey;
+  }
+
+  /** Where this client finds the Direct API, without a trailing slash. */
+  get baseUrl(): string {
+    return this.#baseUrl;
+  }
+
   /**
    * Run when the app loads. Redeems a social or SSO sign-in the browser has
    * just come back from; otherwise restores the session with one refresh,
