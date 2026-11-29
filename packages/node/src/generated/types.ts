@@ -2759,7 +2759,7 @@ export interface paths {
         };
         /**
          * List the hosted pages and emails a preview can render
-         * @description Lists every hosted page and every customer email the branding preview can render, in the order to show them: each with its `id`, its `kind` (`page` or `email`), the `group` it sits in, its `title`, and its states. Each state has an `id`, a `label` and `sample`: `false` for `YourPage`, the first state of the sign-in and sign-up pages, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names, and `true` for every other state, which shows sample data, the same in every Environment. An email has one state, `default`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
+         * @description Lists every hosted page, the embedded sign-in form's email verification code screen (`form-verify`, which no route serves), and every customer email the branding preview can render, in the order to show them: each with its `id`, its `kind` (`page` or `email`), the `group` it sits in, its `title`, and its states. Each state has an `id`, a `label` and `sample`: `false` for `YourPage`, the first state of the sign-in and sign-up pages, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names, and `true` for every other state, which shows sample data, the same in every Environment. An email has one state, `default`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
          */
         get: operations["ApiBrandingController_getPreviewPages"];
         put?: never;
@@ -2799,7 +2799,7 @@ export interface paths {
         };
         /**
          * List the hosted page and email texts whose wording can be changed
-         * @description Lists the texts on hosted pages and in emails that `text_overrides` can reword: the headings, labels, button labels and helper text of the sign-in, sign-up, account recovery, email verification, invitation, multi-factor challenge and sign-out pages, and the subject, heading, main sentence and button of the verification, password reset, sign-in code, two-step verification code, change confirmation and invitation emails. Each entry has the `key` an override names it by, its `locale`, the `page` or email it shows on, by the preview list's `id`, with its title and a `preview_state` that shows it, a plain `name`, its `kind`, its `default` wording, the `placeholders` an override must keep, and its `max_length`. Wording that tells a person what happened to their account (errors, refusals, expiry notices, warnings, and the security notice emails) is not listed and cannot be changed. Read this list before writing `text_overrides`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
+         * @description Lists the texts on hosted pages and in emails that `text_overrides` can reword: the headings, labels, button labels and helper text of the sign-in, sign-up, account recovery, email verification, invitation, multi-factor challenge and sign-out pages and of the embedded sign-in form's email verification code screen, and the subject, heading, main sentence and button of the verification, password reset, sign-in code, two-step verification code, change confirmation and invitation emails. Each entry has the `key` an override names it by, its `locale`, the `page` or email it shows on, by the preview list's `id`, with its title and a `preview_state` that shows it, a plain `name`, its `kind`, its `default` wording, the `placeholders` an override must keep, and its `max_length`. Wording that tells a person what happened to their account (errors, refusals, expiry notices, warnings, and the security notice emails) is not listed and cannot be changed. Read this list before writing `text_overrides`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
          */
         get: operations["ApiBrandingController_getTextKeys"];
         put?: never;
@@ -3057,7 +3057,7 @@ export interface paths {
         head?: never;
         /**
          * Change an Environment's sign-in settings
-         * @description Updates the sign-in settings of the request's Environment, applying any supplied fields (`mfa`, `allow_self_signup`, `self_signup_require_captcha`, `login_require_captcha`, `password_login_enabled`, `email_otp_login_enabled`, `passkey_login_enabled`, `languages`, `default_language`, `self_signup_daily_cap`, `access_token_ttl_seconds`, `refresh_token_ttl_days`, `public_refresh_token_ttl_days`, `allowed_web_origins`, `sso_return_urls`, `auth_links_base_url`); omitted fields are left unchanged, `allowed_web_origins` are normalized and de-duplicated on save, and `auth_links_base_url` is canonicalized to a bare origin (send `null` to clear it). While `auth_links_base_url` is set, verification, password-reset and invitation emails link to that origin at `/verify-email`, `/reset-password` and `/accept-invite` instead of Canopy's hosted pages. Send the Environment's `version` (returned by the GET) in `If-Match` to refuse a stale save: a mismatch answers `409 version_mismatch`, and without the header the check is skipped. Emits an `environment.auth_settings_updated` audit event naming the settings whose value changed.
+         * @description Updates the sign-in settings of the request's Environment, applying any supplied fields (`mfa`, `allow_self_signup`, `self_signup_require_captcha`, `login_require_captcha`, `password_login_enabled`, `email_otp_login_enabled`, `passkey_login_enabled`, `languages`, `default_language`, `self_signup_daily_cap`, `access_token_ttl_seconds`, `refresh_token_ttl_days`, `public_refresh_token_ttl_days`, `direct_api_permissions_claim_enabled`, `allowed_web_origins`, `sso_return_urls`, `auth_links_base_url`); omitted fields are left unchanged, `allowed_web_origins` are normalized and de-duplicated on save, and `auth_links_base_url` is canonicalized to a bare origin (send `null` to clear it). While `auth_links_base_url` is set, verification, password-reset and invitation emails link to that origin at `/verify-email`, `/reset-password` and `/accept-invite` instead of Canopy's hosted pages. Send the Environment's `version` (returned by the GET) in `If-Match` to refuse a stale save: a mismatch answers `409 version_mismatch`, and without the header the check is skipped. Emits an `environment.auth_settings_updated` audit event naming the settings whose value changed.
          */
         patch: operations["ApiAuthSettingsController_update"];
         trace?: never;
@@ -3427,7 +3427,7 @@ export interface paths {
         };
         /**
          * List Environments reachable by SSO
-         * @description Returns the distinct Environment ids that have a usable end-user SSO sign-in path — every Environment owning an active OAuth client that is linked to an `active`, `end_user` SSO connection in the Account. Drives the dashboard "no usable sign-in method" banner, so active-but-unlinked connections and inactive clients do not count. The response is an unpaginated `{ items }` array of id strings.
+         * @description Returns every Environment with a usable end-user SSO sign-in path: one owning an active OAuth client linked to an `active`, `end_user` SSO connection in the Account (the hosted sign-in), or one bound to such a connection itself (a sign-in by publishable key). Active-but-unlinked connections and inactive clients make nothing reachable. Each item carries `environment_id` and `apps_without_sso`, the Environment's active web clients (`id`, `client_id`, `name`, oldest first) with no active end-user connection linked: the hosted sign-in offers SSO only through the client's own links, so with password, emailed code, passkey and social sign-in all off nobody can sign in through those apps. Machine clients are never listed. Drives the dashboard "no usable sign-in method" warning. The response is an unpaginated `{ items }` array.
          */
         get: operations["ApiSsoController_signInCoverage"];
         put?: never;
@@ -6997,6 +6997,10 @@ export interface components {
             logo_dark_url: string | null;
             /** @enum {string|null} */
             logo_kind: "full" | "icon" | null;
+            /** @enum {string|null} */
+            hosted_product_name: "show" | "hide" | null;
+            /** @enum {string|null} */
+            hosted_logo: "show" | "hide" | null;
             favicon_url: string | null;
             /** @enum {string|null} */
             color_scheme: "light" | "dark" | "system" | null;
@@ -7072,6 +7076,16 @@ export interface components {
              * @enum {string}
              */
             logo_kind: "full" | "icon";
+            /**
+             * @description Whether the hosted pages show the product name above the heading: `show` or `hide`. Hidden there, the name still shows in the browser tab, the organization admin portal and the emails.
+             * @enum {string}
+             */
+            hosted_product_name: "show" | "hide";
+            /**
+             * @description Whether the hosted pages show the logo above the heading: `show` or `hide`. Hidden there, the logo still shows in the organization admin portal and the emails.
+             * @enum {string}
+             */
+            hosted_logo: "show" | "hide";
             favicon_url: string | null;
             /**
              * @description Which look hosted pages wear: `light`, `dark`, or `system` for whichever the visitor's device asks for. `light` when unset, and on a plan without hosted page customization.
@@ -7216,6 +7230,16 @@ export interface components {
              * @enum {string|null}
              */
             logo_kind?: "full" | "icon" | null;
+            /**
+             * @description Whether hosted pages show the product name above the heading. `hide` leaves it off the pages and keeps it set: the browser tab, the organization admin portal and the emails still show it. Null returns to `show`.
+             * @enum {string|null}
+             */
+            hosted_product_name?: "show" | "hide" | null;
+            /**
+             * @description Whether hosted pages show the logo above the heading. `hide` leaves it off the pages and keeps it set: the organization admin portal and the emails still show it. Null returns to `show`.
+             * @enum {string|null}
+             */
+            hosted_logo?: "show" | "hide" | null;
             /**
              * @description The browser-tab icon on hosted pages. The address `POST /api/v1/branding/images` answered for an image with `slot` `favicon`; any other value is refused. Null clears it.
              * @example https://auth.canopy-io.com/branding-images/3f9a1c0e8b7d6a5f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f-64x64.png
@@ -7782,6 +7806,8 @@ export interface components {
             refresh_token_ttl_days?: number;
             /** @description Lifetime in days of a public client's session (a single-page or mobile app with no client secret), counted from sign-in and never extended by a refresh: when it ends the person signs in again. Defaults to 30. Confidential clients keep `refresh_token_ttl_days`, which slides forward on each refresh. Persisted under `env.settings.public_refresh_token_ttl_days`; applies to sessions signed in after the change. */
             public_refresh_token_ttl_days?: number;
+            /** @description Put what the person holds on every Direct API access token this Environment issues, at sign-in and on each refresh: `permissions` (the Environment-wide keys) and, for a session in an organization, `org_permissions` (the keys held at it), each capped at 200 with `permissions_overflow` or `org_permissions_overflow` set past the cap, as on a Hosted Login token minted with the `permissions` scope. Off by default; persisted under `env.settings.direct_api_permissions_claim_enabled`. Each sign-in and refresh then resolves them afresh; applies to tokens minted after the change. */
+            direct_api_permissions_claim_enabled?: boolean;
             /** @description Lifetime in seconds of the access tokens a machine client obtains with `client_credentials`. Defaults to 300 (5 minutes). A machine token has no refresh, so this is how long a client keeps acting after its secret is rotated or it is disabled. Persisted under `env.settings.m2m_access_token_ttl_seconds`; applies to tokens minted after the change. */
             m2m_access_token_ttl_seconds?: number;
             /** @description Create an organization for every self-signup through `POST /v1/identity/auth/register` and add the new identity as its first member. Off by default; persisted under `env.settings.organizations_create_on_signup`. The organization starts with roles copied from the Environment's organization role templates, and the new identity holds its copy of the default admin template. Requires the organizations container and a default admin template; refused with `400 role_template.default_admin_missing` while there is none. */
@@ -7885,6 +7911,8 @@ export interface components {
             refresh_token_ttl_days?: number;
             /** @description Lifetime in days of a public client's session, fixed from sign-in. Absent when unset (the default is 30). */
             public_refresh_token_ttl_days?: number;
+            /** @description Whether the Direct API access tokens this Environment issues carry `permissions` and, in an organization, `org_permissions`. */
+            direct_api_permissions_claim_enabled: boolean;
             /** @description Lifetime in seconds of a machine client's `client_credentials` token. Absent when unset (the default is 300). */
             m2m_access_token_ttl_seconds?: number;
             /** @description The audience a machine client's token names when its request names none. Absent when unset. */
@@ -7979,6 +8007,8 @@ export interface components {
             refresh_token_ttl_days?: number;
             /** @description Lifetime in days of a public client's session (a single-page or mobile app with no client secret), counted from sign-in and never extended by a refresh: when it ends the person signs in again. Defaults to 30. Confidential clients keep `refresh_token_ttl_days`, which slides forward on each refresh. Persisted under `env.settings.public_refresh_token_ttl_days`; applies to sessions signed in after the change. */
             public_refresh_token_ttl_days?: number;
+            /** @description Put what the person holds on every Direct API access token this Environment issues, at sign-in and on each refresh: `permissions` (the Environment-wide keys) and, for a session in an organization, `org_permissions` (the keys held at it), each capped at 200 with `permissions_overflow` or `org_permissions_overflow` set past the cap, as on a Hosted Login token minted with the `permissions` scope. Off by default; persisted under `env.settings.direct_api_permissions_claim_enabled`. Each sign-in and refresh then resolves them afresh; applies to tokens minted after the change. */
+            direct_api_permissions_claim_enabled?: boolean;
             /** @description Lifetime in seconds of the access tokens a machine client obtains with `client_credentials`. Defaults to 300 (5 minutes). A machine token has no refresh, so this is how long a client keeps acting after its secret is rotated or it is disabled. Persisted under `env.settings.m2m_access_token_ttl_seconds`; applies to tokens minted after the change. */
             m2m_access_token_ttl_seconds?: number;
             /**
@@ -8273,6 +8303,19 @@ export interface components {
             claim_node_mapping?: components["schemas"]["ClaimNodeRuleDto"][] | null;
             /** @description Role assigned to a JIT'd identity at the resolved node. */
             default_role_id?: string | null;
+        };
+        SsoSignInCoverageAppResponseDto: {
+            /** @description The OAuth client's row id. */
+            id: string;
+            /** @description The OAuth client's public `client_id`. */
+            client_id: string;
+            /** @description The OAuth client's name. */
+            name: string;
+        };
+        SsoSignInCoverageResponseDto: {
+            environment_id: string;
+            /** @description The Environment's active web clients with no active end-user SSO connection linked to them, oldest first. Their hosted sign-in offers no SSO, so with every other sign-in method off nobody can sign in through them. Machine clients are never listed. */
+            apps_without_sso: components["schemas"]["SsoSignInCoverageAppResponseDto"][];
         };
         EnvironmentSsoLinkResponseDto: {
             environment_id: string;
@@ -38159,14 +38202,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The ids of every Environment that has at least one OAuth client linked to an active end-user SSO connection. Lets the dashboard tell, per Environment, whether SSO is a usable sign-in method when password and email-OTP login are both off. */
+            /** @description Every Environment people can sign in to through SSO (one with an active OAuth client linked to an active end-user SSO connection, or one bound to such a connection itself), each with `apps_without_sso`: its active web clients with no active end-user connection linked, whose hosted sign-in offers no SSO. Lets the dashboard tell, per Environment and per app, whether SSO is a usable sign-in method when every other method is off. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": {
-                        items: string[];
+                        items: components["schemas"]["SsoSignInCoverageResponseDto"][];
                     };
                 };
             };
