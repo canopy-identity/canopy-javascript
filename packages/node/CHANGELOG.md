@@ -1,5 +1,12 @@
 # @canopy-io/node
 
+## 0.27.0
+
+### Minor Changes
+
+- f1fca62: Types for the API as deployed with the embedded sign-in form: `direct_api_permissions_claim_enabled` on the sign-in settings, `hosted_product_name` and `hosted_logo` on the branding, and the embedded form's verification code screen in the branding preview. The SSO sign-in coverage list's `items` change shape, from Environment id strings to objects with `environment_id` and `apps_without_sso`; a caller reading the ids reads `item.environment_id` instead.
+- eaee2f6: Follows Canopy's release that gives Direct API tokens an audience: a Direct API access token names the id of the Environment that issued it in `aud`, as a Hosted Login token names its OAuth client. `TokenVerifier`'s `audience` (and `verify.audience` in `CanopyModule`) now takes a list as well as one value, and accepts a token whose `aud` includes any of them, so one verifier with `[clientId, environmentId]` accepts both sign-in kinds of one Environment and refuses a token for another client. A verifier with no `audience` still refuses a token that carries `aud` (`token.audience_unverified`), and its message now names what to set for each sign-in kind; a token with no `aud` is still refused when an audience is set. Machine tokens are still held to `serviceAudience` alone.
+
 ## 0.26.2
 
 ### Patch Changes
