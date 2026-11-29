@@ -26,7 +26,9 @@ type Vars = Record<string, string | number>;
 
 function plurals(text: string, vars: Vars): string {
   return text.replace(
-    /\{(\w+),\s*plural,\s*((?:[^{}]+|\{[^{}]*\})*)\}/g,
+    // One character or one braced case at a time: a repeat inside the repeat
+    // would let a crafted string take exponential time to refuse.
+    /\{(\w+),\s*plural,\s*((?:[^{}]|\{[^{}]*\})*)\}/g,
     (match, name: string, cases: string) => {
       if (!(name in vars)) {
         return match;
