@@ -1,7 +1,15 @@
 /** What the package reads from the environment, and the defaults beside it. */
 export interface CanopyNextConfig {
-  /** The Environment's issuer, `https://auth.canopy-io.com/environments/<id>`. */
+  /**
+   * The Environment's issuer: `https://auth.canopy-io.com/environments/<id>`,
+   * or `https://<domain>` on its custom auth domain.
+   */
   issuer: string;
+  /**
+   * The Environment's id, for an issuer on a custom auth domain, which names
+   * none. Unset, it is read from the issuer.
+   */
+  environmentId: string | undefined;
   /** Hosted Login's OAuth client. Required once a Hosted Login route or session needs it. */
   clientId: string | undefined;
   clientSecret: string | undefined;
@@ -39,6 +47,7 @@ export interface CanopyRoutes {
 /** What `canopyProxy` and `auth()` may be given in code instead of the env. */
 export interface CanopyNextOptions {
   issuer?: string;
+  environmentId?: string;
   clientId?: string;
   clientSecret?: string;
   publishableKey?: string;
@@ -93,8 +102,24 @@ export function resolveConfig(
     );
   }
 
+  const configuredEnvironmentId = optional(
+    options.environmentId ?? env["CANOPY_ENVIRONMENT_ID"],
+  );
+
+  if (
+    configuredEnvironmentId !== undefined &&
+    !ENVIRONMENT_ID.test(configuredEnvironmentId)
+  ) {
+    throw new CanopyConfigError(
+      `CANOPY_ENVIRONMENT_ID must be the Environment's id, a UUID; ${configuredEnvironmentId} is not one.`,
+    );
+  }
+
   return {
     issuer,
+    // Canopy writes the id in lowercase, and a token's audience is compared
+    // exactly.
+    environmentId: configuredEnvironmentId?.toLowerCase(),
     clientId: optional(options.clientId ?? env["CANOPY_CLIENT_ID"]),
     clientSecret: optional(options.clientSecret ?? env["CANOPY_CLIENT_SECRET"]),
     publishableKey: optional(
@@ -162,13 +187,40 @@ export function canopyOrigin(config: CanopyNextConfig): string {
 }
 
 /**
- * The Environment's id, read from an issuer of the form
- * `https://<host>/environments/<id>`. A Direct API access token names it as
- * its audience. An issuer on a custom auth domain (`https://auth.acme.com`)
- * names no Environment, so it cannot be read there.
+ * The Environment's id, which a Direct API access token names as its
+ * audience: `CANOPY_ENVIRONMENT_ID` when set, else read from an issuer of the
+ * form `https://<host>/environments/<id>`. An issuer on a custom auth domain
+ * (`https://auth.acme.com`) names no Environment, so there the setting is
+ * the only source.
  */
 export function environmentId(config: CanopyNextConfig): string {
-  const { pathname } = new URL(config.issuer);
+  const fromIssuer = environmentIdOfIssuer(config.issuer);
+
+  if (config.environmentId === undefined) {
+    if (fromIssuer === undefined) {
+      throw new CanopyConfigError(
+        `A Direct API session needs the Environment's id, which its access token names as its audience; ${config.issuer} names none. Set CANOPY_ENVIRONMENT_ID to it when CANOPY_ISSUER is a custom auth domain, or set CANOPY_ISSUER to https://<host>/environments/<environment_id>.`,
+      );
+    }
+
+    return fromIssuer;
+  }
+
+  if (
+    fromIssuer !== undefined &&
+    fromIssuer.toLowerCase() !== config.environmentId.toLowerCase()
+  ) {
+    throw new CanopyConfigError(
+      `CANOPY_ENVIRONMENT_ID (${config.environmentId}) and CANOPY_ISSUER (${config.issuer}) name different Environments.`,
+    );
+  }
+
+  return config.environmentId;
+}
+
+/** The id in an issuer of the form `https://<host>/environments/<id>`, if it is one. */
+function environmentIdOfIssuer(issuer: string): string | undefined {
+  const { pathname } = new URL(issuer);
   const [first, id, ...rest] = pathname.split("/").slice(1);
 
   if (
@@ -177,9 +229,7 @@ export function environmentId(config: CanopyNextConfig): string {
     rest.length > 0 ||
     !ENVIRONMENT_ID.test(id)
   ) {
-    throw new CanopyConfigError(
-      `CANOPY_ISSUER must be https://<host>/environments/<environment_id> for a Direct API session, whose access token names the Environment as its audience; ${config.issuer} names none.`,
-    );
+    return undefined;
   }
 
   return id;

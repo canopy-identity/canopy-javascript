@@ -1,8 +1,10 @@
+import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { auth } from "./auth";
 import { clientSession } from "./client-session";
 import { CanopyConfigError, resolveConfig } from "./config";
+import { canopyProxy } from "./proxy";
 import {
   sessionWrites,
   type HostedLoginSession,
@@ -12,10 +14,12 @@ import {
   APP_URL,
   BASE,
   CLIENT_ID,
+  CUSTOM_DOMAIN_ISSUER,
   ENVIRONMENT_ID,
   fakeCanopy,
   IDENTITY,
   ISSUER,
+  PUBLISHABLE_KEY,
   type FakeCanopy,
 } from "./testing/fake-canopy";
 
@@ -302,6 +306,52 @@ describe("auth() for a session the embedded form opened", () => {
 
     await keep({ via: "oidc", at: hosted, exp: inAnHour() });
     expect((await auth()).isSignedIn).toBe(true);
+  });
+
+  it("verifies a session the form opened on a custom auth domain against that domain's issuer and keys", async () => {
+    vi.stubEnv("CANOPY_ISSUER", CUSTOM_DOMAIN_ISSUER);
+    vi.stubEnv("CANOPY_ENVIRONMENT_ID", ENVIRONMENT_ID);
+    vi.stubEnv("CANOPY_PUBLISHABLE_KEY", PUBLISHABLE_KEY);
+    canopy.issuer = CUSTOM_DOMAIN_ISSUER;
+
+    const response = await canopyProxy()(
+      new NextRequest(`${APP_URL}/auth/direct/v1/identity/auth/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "sec-fetch-site": "same-origin",
+          origin: APP_URL,
+        },
+        body: JSON.stringify({ email: IDENTITY.email, password: "pw" }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    jar = response.headers.getSetCookie().map((raw) => {
+      const [pair = ""] = raw.split(";");
+      const [name = "", ...rest] = pair.split("=");
+
+      return { name, value: rest.join("=") };
+    });
+
+    const session = await auth();
+
+    expect(session.isSignedIn).toBe(true);
+    expect(session.userId).toBe("identity_1");
+    expect(canopy.requests.map((r) => r.url.href)).toEqual([
+      `${CUSTOM_DOMAIN_ISSUER}/v1/identity/auth/login`,
+      `${CUSTOM_DOMAIN_ISSUER}/.well-known/jwks.json`,
+    ]);
+
+    // A token from the platform issuer is not this configuration's.
+    await keep({
+      via: "direct",
+      at: await canopy.accessToken({ aud: ENVIRONMENT_ID, iss: ISSUER }),
+      rt: "drt_live",
+      exp: inAnHour(),
+      who: IDENTITY,
+    });
+    expect((await auth()).isSignedIn).toBe(false);
   });
 
   it("is signed out when the identity kept beside the token is someone else", async () => {

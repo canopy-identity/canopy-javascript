@@ -144,8 +144,8 @@ export async function direct(
   const { publishableKey, apiKey } = directKeys(config);
 
   // A session this route opens is verified with the Environment as its
-  // audience, so an issuer that names no Environment fails here, before
-  // anyone signs in.
+  // audience, so a configuration that names no Environment fails here,
+  // before anyone signs in.
   environmentId(config);
 
   const body: Record<string, unknown> = { ...sent };

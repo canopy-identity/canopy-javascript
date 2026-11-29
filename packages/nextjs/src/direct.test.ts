@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CanopyConfigError, resolveConfig } from "./config";
+import { CanopyConfigError, environmentId, resolveConfig } from "./config";
 import { canopyProxy } from "./proxy";
 import {
   DEVICE_COOKIE,
@@ -16,6 +16,7 @@ import {
   APP_URL,
   BASE,
   CLIENT_ID,
+  CUSTOM_DOMAIN_ISSUER,
   ENVIRONMENT_ID,
   fakeCanopy,
   IDENTITY,
@@ -898,14 +899,60 @@ describe("configuration", () => {
     expect(canopy.requests).toHaveLength(0);
   });
 
-  it("asks for an issuer that names the Environment when a Direct API session needs its id", async () => {
-    vi.stubEnv("CANOPY_ISSUER", "https://auth.acme.com");
+  it("asks for the Environment's id when a Direct API session needs it and the issuer is a custom auth domain", async () => {
+    vi.stubEnv("CANOPY_ISSUER", CUSTOM_DOMAIN_ISSUER);
 
     await expect(
       canopyProxy()(post("/auth/direct/v1/identity/auth/login")),
-    ).rejects.toThrow(/CANOPY_ISSUER must be/);
-    expect(() => signInFormProps()).toThrow(/CANOPY_ISSUER must be/);
+    ).rejects.toThrow(/Set CANOPY_ENVIRONMENT_ID/);
+    expect(() => signInFormProps()).toThrow(
+      /Set CANOPY_ENVIRONMENT_ID to it when CANOPY_ISSUER is a custom auth domain/,
+    );
     expect(canopy.requests).toHaveLength(0);
+  });
+
+  it("takes the Environment's id from CANOPY_ENVIRONMENT_ID on a custom auth domain, and calls Canopy there", async () => {
+    vi.stubEnv("CANOPY_ISSUER", CUSTOM_DOMAIN_ISSUER);
+    vi.stubEnv("CANOPY_ENVIRONMENT_ID", ENVIRONMENT_ID.toUpperCase());
+
+    expect(environmentId(resolveConfig())).toBe(ENVIRONMENT_ID);
+    expect(signInFormProps().canopyOrigin).toBe(CUSTOM_DOMAIN_ISSUER);
+
+    const response = await canopyProxy()(
+      post("/auth/direct/v1/identity/auth/login", {
+        email: IDENTITY.email,
+        password: "pw",
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(directCalls().map((r) => r.url.href)).toEqual([
+      `${CUSTOM_DOMAIN_ISSUER}/v1/identity/auth/login`,
+    ]);
+  });
+
+  it("refuses a CANOPY_ENVIRONMENT_ID that is not an Environment's id", () => {
+    vi.stubEnv("CANOPY_ENVIRONMENT_ID", "production");
+
+    expect(() => resolveConfig()).toThrow(
+      /CANOPY_ENVIRONMENT_ID must be the Environment's id, a UUID/,
+    );
+    expect(() => signInFormProps()).toThrow(CanopyConfigError);
+  });
+
+  it("refuses a CANOPY_ENVIRONMENT_ID that names another Environment than the issuer", async () => {
+    vi.stubEnv("CANOPY_ENVIRONMENT_ID", "00000000-0000-4000-8000-000000000000");
+
+    expect(() => signInFormProps()).toThrow(
+      /CANOPY_ENVIRONMENT_ID .* and CANOPY_ISSUER .* name different Environments/,
+    );
+    await expect(
+      canopyProxy()(post("/auth/direct/v1/identity/auth/login")),
+    ).rejects.toThrow(/name different Environments/);
+    expect(canopy.requests).toHaveLength(0);
+
+    vi.stubEnv("CANOPY_ENVIRONMENT_ID", ENVIRONMENT_ID);
+    expect(environmentId(resolveConfig())).toBe(ENVIRONMENT_ID);
   });
 
   it("refuses a sign-in page that is not a path on this site", () => {

@@ -82,6 +82,8 @@ export default async function ReportsPage({ team }: { team: { id: string } }) {
 ```bash
 # The Environment's web publishable key (pk_…). Not a secret.
 CANOPY_PUBLISHABLE_KEY=<publishable key>
+# Only when CANOPY_ISSUER is a custom auth domain (https://auth.acme.com): the Environment's id.
+CANOPY_ENVIRONMENT_ID=<environment_id>
 ```
 
 2. Send signed-out visitors to your page, and render the form there:
@@ -114,7 +116,7 @@ export default async function SignInPage({
 - The form reads the Environment's configuration, words and CSS from Canopy directly, and social and SSO sign-in send the browser to Canopy and back to this page. Add the page's URL to the Environment's SSO return URLs.
 - A remembered device (the second-factor challenge's **Remember this device**) is kept in its own encrypted cookie and offered on this browser's next sign-in.
 - Canopy records and rate-limits each sign-in by the browser's address, which the proxy reads from the first entry of `X-Forwarded-For`. When your host does not set that header itself, a browser can send any value in it: pass `clientAddress: (request) => …` to `canopyProxy` with the address your host does provide.
-- `CANOPY_ISSUER` must be `https://<host>/environments/<environment_id>`: a Direct API access token names the Environment as its audience, and `auth()` reads its id from there. On a custom auth domain the issuer names no Environment, so the form cannot be used with it yet.
+- A Direct API access token names the Environment's id as its audience. With `CANOPY_ISSUER=https://<host>/environments/<environment_id>` the id is read from the issuer. On a custom auth domain (`CANOPY_ISSUER=https://auth.acme.com`) the issuer names no Environment: set `CANOPY_ENVIRONMENT_ID` (or the `environmentId` option) to its id. It must be a UUID, and when the issuer names an Environment too, the same one. Without either, the direct route and `signInFormProps()` throw `CanopyConfigError`.
 
 `auth()` and `clientSession()` work the same after either sign-in. A session from the form is verified with the Environment's id as its audience; `user` holds `sub`, `email` and `name`, from the identity Canopy returned at sign-in. Sign-out ends the session at Canopy and lands on `afterSignOutPath`: there is no hosted session to end.
 
