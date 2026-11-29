@@ -69,6 +69,7 @@ function coldStart(): void {
 async function page(): Promise<void> {
   const writes = await sessionWrites(
     {
+      via: "oidc",
       at: await canopy.accessToken(),
       rt: "rt_live",
       exp: Math.floor(Date.now() / 1000) + 900,

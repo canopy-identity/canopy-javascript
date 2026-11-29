@@ -22,5 +22,6 @@ export {
   type CanProps,
   type RequireAuthProps,
 } from "./components.js";
+export { SignInForm, type SignInFormProps } from "./sign-in-form.js";
 // The browser client and its errors and types, so an app imports one package.
 export * from "@canopy-io/browser";

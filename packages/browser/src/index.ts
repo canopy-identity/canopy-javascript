@@ -12,6 +12,7 @@ export {
 export {
   CanopyDirectClient,
   createCanopyDirectClient,
+  SERVER_HELD_SESSION,
   type CanopyDirectClientOptions,
   type DirectAuthConfig,
   type DirectAuthCss,

@@ -33,6 +33,23 @@ export interface CanopyDirectClientOptions {
    * the page's own site.
    */
   baseUrl: string;
+  /**
+   * Where the browser reaches Canopy itself: the reads anyone may make (the
+   * configuration, the form's words and its custom CSS) and the social and
+   * SSO starts it navigates to. Defaults to `baseUrl`. Every other call goes
+   * to `baseUrl`.
+   */
+  publicBaseUrl?: string;
+  /**
+   * Who keeps the session. `"browser"`, the default: this object holds the
+   * access token and the API's cookie holds the refresh token. `"server"`:
+   * the page's own server, behind `baseUrl`, signs in on the person's behalf
+   * and keeps both tokens. A signed-in answer then carries no token, this
+   * object knows only who signed in, and it never refreshes; anything that
+   * would need the access token throws `CanopyAuthError` with the code
+   * `server_held_session`.
+   */
+  session?: "browser" | "server";
   /** Refresh the access token this many seconds before it expires. Default 60. */
   refreshLeewaySeconds?: number;
   /** Called once when the session ends on its own: its lifetime ran out, or it was revoked. */
@@ -229,7 +246,8 @@ interface SessionAnswer {
 }
 
 interface Session {
-  accessToken: string;
+  /** `null` when the page's server holds the session. */
+  accessToken: string | null;
   accessClaims: AccessTokenClaims | null;
   /** Epoch milliseconds. */
   expiresAt: number;
@@ -246,6 +264,8 @@ interface Call {
   body?: Record<string, unknown>;
   /** The call sets or reads the refresh cookie, so it is sent with credentials. */
   cookie?: boolean;
+  /** A read anyone may make, sent to the public base. */
+  public?: boolean;
   token?: string;
   etag?: string;
 }
@@ -264,6 +284,9 @@ interface Held<T> {
 const AUTH_PATH = "/v1/identity/auth";
 const EMAIL_NOT_VERIFIED = "auth.email_not_verified";
 const RETURN_PARAMS = ["sso_token", "error", "state"];
+
+/** The code of the refusal for a call that needs a token the page's server keeps. */
+export const SERVER_HELD_SESSION = "server_held_session";
 
 /**
  * Create a client for a sign-in form your own page draws, through Canopy's
@@ -284,6 +307,8 @@ export function createCanopyDirectClient(
 export class CanopyDirectClient {
   readonly #publishableKey: string;
   readonly #baseUrl: string;
+  readonly #publicBaseUrl: string;
+  readonly #serverHeld: boolean;
   readonly #leewayMs: number;
   readonly #onSessionEnd: ((error: CanopyAuthError) => void) | undefined;
   readonly #storageOption: PendingStorage | undefined;
@@ -322,6 +347,10 @@ export class CanopyDirectClient {
 
     this.#publishableKey = options.publishableKey;
     this.#baseUrl = withoutTrailingSlashes(options.baseUrl);
+    this.#publicBaseUrl = withoutTrailingSlashes(
+      options.publicBaseUrl ?? options.baseUrl,
+    );
+    this.#serverHeld = options.session === "server";
     this.#leewayMs = (options.refreshLeewaySeconds ?? 60) * 1000;
     this.#onSessionEnd = options.onSessionEnd;
     this.#storageOption = options.storage;
@@ -357,11 +386,18 @@ export class CanopyDirectClient {
     return this.#baseUrl;
   }
 
+  /** Where the browser reaches Canopy itself, without a trailing slash. */
+  get publicBaseUrl(): string {
+    return this.#publicBaseUrl;
+  }
+
   /**
    * Run when the app loads. Redeems a social or SSO sign-in the browser has
    * just come back from; otherwise restores the session with one refresh,
    * which the API answers from its cookie. Settles to signed in or signed
-   * out: no cookie, or a refused one, is an ordinary signed-out.
+   * out: no cookie, or a refused one, is an ordinary signed-out. A session
+   * the page's server holds is never refreshed here: with no return to
+   * redeem, this settles on what the client already knows.
    *
    * Calls share one run, so a framework that runs its effects twice
    * refreshes once.
@@ -383,6 +419,16 @@ export class CanopyDirectClient {
 
     if (hasReturn(new URL(url))) {
       return this.handleRedirect(url);
+    }
+
+    if (this.#serverHeld) {
+      if (!this.#session) {
+        this.#setSnapshot("signed-out", null);
+
+        return { status: "signed-out" };
+      }
+
+      return { ...signedIn(this.#session.identity), returnTo: undefined };
     }
 
     if (!this.#session) {
@@ -419,6 +465,7 @@ export class CanopyDirectClient {
   getConfig(): Promise<DirectAuthConfig> {
     this.#config ??= this.#call("config", {
       query: { publishable_key: this.#publishableKey },
+      public: true,
     })
       .then((answer) => answer.data as DirectAuthConfig)
       .catch((caught: unknown) => {
@@ -878,6 +925,8 @@ export class CanopyDirectClient {
    * refresh. `null` when nobody is signed in or the session has ended.
    */
   async getAccessToken(): Promise<string | null> {
+    this.#assertTokenHere();
+
     if (!this.#session) {
       return null;
     }
@@ -903,6 +952,10 @@ export class CanopyDirectClient {
    * `onSessionEnd`.
    */
   refresh(): Promise<void> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
     this.#refreshing ??= this.#refresh().finally(() => {
       this.#refreshing = undefined;
     });
@@ -926,6 +979,8 @@ export class CanopyDirectClient {
    */
   getAccessTokenClaims<TCustom extends object = object>():
     (AccessTokenClaims & TCustom) | null {
+    this.#assertTokenHere();
+
     return (
       (this.#session?.accessClaims as
         (AccessTokenClaims & TCustom) | undefined) ?? null
@@ -947,11 +1002,19 @@ export class CanopyDirectClient {
     permission: string,
     options: { nodeId?: string } = {},
   ): Promise<boolean> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
     return this.#permissions.check(checkOf(permission, options.nodeId));
   }
 
   /** `checkPermission` for several checks at once, answered in their order. */
   checkPermissions(checks: readonly PermissionCheck[]): Promise<boolean[]> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
     return Promise.all(
       checks.map((check) =>
         this.#permissions.check(checkOf(check.permission, check.nodeId)),
@@ -964,21 +1027,33 @@ export class CanopyDirectClient {
     permission: string,
     options: { nodeId?: string } = {},
   ): PermissionState {
+    this.#assertTokenHere();
+
     return this.#permissions.state(checkOf(permission, options.nodeId));
   }
 
   /** Every permission key the signed-in person holds anywhere in the Environment. */
   listPermissions(): Promise<string[]> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
     return this.#permissions.list();
   }
 
   /** The organizations the signed-in person belongs to, read once and held. */
   listOrganizations(): Promise<Organization[]> {
+    if (this.#serverHeld) {
+      return Promise.reject(this.#heldByServer());
+    }
+
     return this.#organizations.list();
   }
 
   /** What is known about the person's organizations now, without asking. */
   getOrganizationsState(): OrganizationsState {
+    this.#assertTokenHere();
+
     return this.#organizations.state();
   }
 
@@ -986,9 +1061,12 @@ export class CanopyDirectClient {
    * Sign out: forget the session in memory, then ask the API to end it and
    * clear its cookie. Memory is cleared whatever the API answers. A refusal
    * means there was no session left to end, so it is not thrown; a call
-   * that got no answer is, as the session may still stand there.
+   * that got no answer is, as the session may still stand there. A session
+   * the page's server holds is ended there, never here.
    */
   async signOut(): Promise<void> {
+    this.#assertTokenHere();
+
     const token = this.#session?.accessToken;
 
     this.#ended(null);
@@ -1101,18 +1179,29 @@ export class CanopyDirectClient {
       };
     }
 
-    if (!answer.access_token) {
+    if (this.#serverHeld) {
+      // The page's server keeps the tokens: one that reached the page means
+      // that server is passing on what it should hold.
+      if (answer.access_token !== undefined) {
+        throw new CanopyAuthError(
+          "server_error",
+          "The sign-in answer carried an access token, which the page's server should keep.",
+        );
+      }
+
+      this.#keepIdentity(answer.identity);
+    } else if (!answer.access_token) {
       throw new CanopyAuthError(
         "server_error",
         "The sign-in answer carried neither a session nor a next step.",
       );
+    } else {
+      this.#keep({
+        access_token: answer.access_token,
+        expires_in: answer.expires_in,
+        identity: answer.identity,
+      });
     }
-
-    this.#keep({
-      access_token: answer.access_token,
-      expires_in: answer.expires_in,
-      identity: answer.identity,
-    });
 
     return {
       ...signedIn(answer.identity),
@@ -1138,6 +1227,31 @@ export class CanopyDirectClient {
     this.#permissions.clear();
     this.#organizations.clear();
     this.#setSnapshot("signed-in", null);
+  }
+
+  /** Signed in on the page's server: who it is, and no token. */
+  #keepIdentity(identity: DirectIdentity): void {
+    this.#session = {
+      accessToken: null,
+      accessClaims: null,
+      expiresAt: 0,
+      identity,
+    };
+    this.#setSnapshot("signed-in", null);
+  }
+
+  /** Throws when the page's server holds the session, so the token is not here. */
+  #assertTokenHere(): void {
+    if (this.#serverHeld) {
+      throw this.#heldByServer();
+    }
+  }
+
+  #heldByServer(): CanopyAuthError {
+    return new CanopyAuthError(
+      SERVER_HELD_SESSION,
+      "The page's own server holds this session and its tokens; ask it, not the browser.",
+    );
   }
 
   /** The session is over: nobody is signed in, and nothing held stands. */
@@ -1187,11 +1301,15 @@ export class CanopyDirectClient {
 
     this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
     this.#navigate(
-      this.#url(route, {
-        publishable_key: this.#publishableKey,
-        return_url: returnUrl,
-        state,
-      }),
+      this.#url(
+        route,
+        {
+          publishable_key: this.#publishableKey,
+          return_url: returnUrl,
+          state,
+        },
+        true,
+      ),
     );
   }
 
@@ -1206,6 +1324,7 @@ export class CanopyDirectClient {
   ): Promise<Held<T>> {
     const answer = await this.#call(route, {
       query,
+      public: true,
       ...(held ? { etag: held.etag } : {}),
     });
 
@@ -1234,7 +1353,7 @@ export class CanopyDirectClient {
       this.#assertSameSite();
     }
 
-    const url = this.#url(route, call.query);
+    const url = this.#url(route, call.query, call.public);
     const headers: Record<string, string> = {};
 
     if (call.body) {
@@ -1300,7 +1419,11 @@ export class CanopyDirectClient {
     }
   }
 
-  #url(route: string, query?: Record<string, string | undefined>): string {
+  #url(
+    route: string,
+    query?: Record<string, string | undefined>,
+    toPublic = false,
+  ): string {
     const params = new URLSearchParams();
 
     for (const [name, value] of Object.entries(query ?? {})) {
@@ -1311,7 +1434,9 @@ export class CanopyDirectClient {
 
     const search = params.toString();
 
-    return `${this.#baseUrl}${AUTH_PATH}/${route}${search ? `?${search}` : ""}`;
+    const base = toPublic ? this.#publicBaseUrl : this.#baseUrl;
+
+    return `${base}${AUTH_PATH}/${route}${search ? `?${search}` : ""}`;
   }
 
   #webAuthn(): WebAuthnCredentials {

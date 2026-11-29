@@ -1,11 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
+  CanopyConfigError,
+  oidcClient,
   resolveConfig,
   withoutTrailingSlash,
   type CanopyNextConfig,
   type CanopyNextOptions,
 } from "./config";
+import {
+  direct,
+  endDirectSession,
+  refreshDirectSession,
+  type ClientOrigin,
+} from "./direct";
 import {
   callbackUrl,
   CanopySessionError,
@@ -17,8 +25,9 @@ import {
   refreshSession,
   revoke,
 } from "./oidc";
+import { safeReturnTo } from "./return-to";
 import {
-  cookieOptions,
+  applyCookies as apply,
   readSession,
   readTransaction,
   sessionWrites,
@@ -35,6 +44,19 @@ export interface CanopyProxyOptions extends CanopyNextOptions {
    * under it (`"/reports"` covers `/reports/2026`); a function decides.
    */
   protect?: string[] | ((pathname: string) => boolean);
+  /**
+   * A page of this site that shows the embedded sign-in form
+   * (`"/sign-in"`). When set, a signed-out visitor to a protected path is
+   * sent there with `returnTo`, instead of to Hosted Login.
+   */
+  signInPage?: string;
+  /**
+   * The browser's address, which the direct route forwards so Canopy
+   * records and rate-limits the person rather than this server. Defaults to
+   * the first entry of `X-Forwarded-For`. Pass your own when your host does
+   * not set that header itself, since a browser can send any value in it.
+   */
+  clientAddress?: (request: NextRequest) => string | undefined;
 }
 
 /** Refresh this long before the access token expires, so a page never meets an expired one. */
@@ -42,9 +64,10 @@ const REFRESH_LEEWAY_SEC = 60;
 
 /**
  * The Next.js proxy (`proxy.ts`, or `middleware.ts` on Next.js 15.5 with
- * `runtime: "nodejs"`). It answers the sign-in, callback and sign-out routes,
- * refreshes the session shortly before its access token expires, and turns a
- * signed-out visitor away from a protected path before anything renders.
+ * `runtime: "nodejs"`). It answers the sign-in, callback and sign-out routes
+ * and the embedded form's direct route, refreshes the session shortly before
+ * its access token expires, and turns a signed-out visitor away from a
+ * protected path before anything renders.
  *
  * A request whose access token is still valid sends nothing to Canopy: the
  * cookie is opened and its expiry read, nothing more.
@@ -52,12 +75,29 @@ const REFRESH_LEEWAY_SEC = 60;
 export function canopyProxy(
   options: CanopyProxyOptions = {},
 ): (request: NextRequest) => Promise<NextResponse> {
+  if (
+    options.signInPage !== undefined &&
+    safeReturnTo(options.signInPage) !== options.signInPage
+  ) {
+    throw new CanopyConfigError(
+      `signInPage must be a path on this site, such as "/sign-in"; "${options.signInPage}" is not one.`,
+    );
+  }
+
   let config: CanopyNextConfig | undefined;
 
   return async (request) => {
     config ??= resolveConfig(options);
 
     const { pathname } = request.nextUrl;
+    const client = clientOf(request, options.clientAddress);
+
+    if (
+      pathname === config.routes.direct ||
+      pathname.startsWith(`${config.routes.direct}/`)
+    ) {
+      return direct(request, config, client);
+    }
 
     if (pathname === config.routes.signIn) {
       return signIn(request, config);
@@ -68,10 +108,19 @@ export function canopyProxy(
     }
 
     if (pathname === config.routes.signOut) {
-      return signOut(request, config);
+      return signOut(request, config, client);
     }
 
-    return pass(request, config, isProtected(pathname, options.protect));
+    return pass(
+      request,
+      config,
+      client,
+      // The sign-in page itself stays open even inside a protected path,
+      // or a signed-out visitor would be sent to it without end.
+      isProtected(pathname, options.protect) && pathname !== options.signInPage
+        ? (options.signInPage ?? config.routes.signIn)
+        : null,
+    );
   };
 }
 
@@ -91,7 +140,7 @@ async function signIn(
 
   authorize.search = new URLSearchParams({
     response_type: "code",
-    client_id: config.clientId,
+    client_id: oidcClient(config).clientId,
     redirect_uri: callbackUrl(config),
     scope: config.scopes.join(" "),
     state: transaction.state,
@@ -172,9 +221,30 @@ async function callback(
 async function signOut(
   request: NextRequest,
   config: CanopyNextConfig,
+  client: ClientOrigin,
 ): Promise<NextResponse> {
   const session = await readSession(request.cookies, config);
   const landing = `${config.appUrl}${config.afterSignOutPath}`;
+
+  // A Direct API sign-in opened no session at Canopy's hosted pages, so
+  // ending the refresh token's session is all there is to end. An app with
+  // no Hosted Login client has nothing else to end either.
+  if (
+    session?.via === "direct" ||
+    (!session && config.clientId === undefined)
+  ) {
+    if (session?.via === "direct") {
+      await endDirectSession(config, session, client);
+    }
+
+    const response = NextResponse.redirect(landing);
+
+    apply(response, await sessionWrites(null, request.cookies, config), config);
+
+    return response;
+  }
+
+  const { clientId } = oidcClient(config);
 
   let destination = landing;
 
@@ -192,7 +262,7 @@ async function signOut(
     const end = new URL(end_session_endpoint);
 
     end.search = new URLSearchParams({
-      client_id: config.clientId,
+      client_id: clientId,
       post_logout_redirect_uri: landing,
       ...(session?.it ? { id_token_hint: session.it } : {}),
     }).toString();
@@ -206,23 +276,29 @@ async function signOut(
   return response;
 }
 
+/**
+ * Every other request: refresh the session shortly before it expires, and
+ * send a signed-out visitor from a protected path to `signInPath`, which is
+ * null on an open path.
+ */
 async function pass(
   request: NextRequest,
   config: CanopyNextConfig,
-  protectedPath: boolean,
+  client: ClientOrigin,
+  signInPath: string | null,
 ): Promise<NextResponse> {
   let session = await readSession(request.cookies, config);
   let writes: CookieWrite[] = [];
 
   if (session && session.exp - nowSec() <= REFRESH_LEEWAY_SEC) {
-    const refreshed = await tryRefresh(config, session);
+    const refreshed = await tryRefresh(config, session, client);
 
     session = refreshed;
     writes = await sessionWrites(refreshed, request.cookies, config);
   }
 
-  if (!session && protectedPath) {
-    const signInUrl = new URL(config.routes.signIn, config.appUrl);
+  if (!session && signInPath !== null) {
+    const signInUrl = new URL(signInPath, config.appUrl);
 
     signInUrl.searchParams.set(
       "returnTo",
@@ -257,14 +333,26 @@ async function pass(
   return response;
 }
 
-/** The refreshed session, or null when Canopy no longer honours it. */
+/**
+ * The refreshed session, or null when Canopy no longer honours it: through
+ * the Direct API for a session the embedded form opened, through the token
+ * endpoint for a Hosted Login one.
+ */
 async function tryRefresh(
   config: CanopyNextConfig,
   session: StoredSession,
+  client: ClientOrigin,
 ): Promise<StoredSession | null> {
   try {
-    return await refreshSession(config, session);
+    return session.via === "direct"
+      ? await refreshDirectSession(config, session, client)
+      : await refreshSession(config, session);
   } catch (caught) {
+    // A missing key is the app's to fix, not the person's session ending.
+    if (caught instanceof CanopyConfigError) {
+      throw caught;
+    }
+
     if (
       caught instanceof CanopySessionError &&
       caught.code === "connection_failed"
@@ -278,18 +366,24 @@ async function tryRefresh(
   }
 }
 
-function apply(
-  response: NextResponse,
-  writes: CookieWrite[],
-  config: CanopyNextConfig,
-): void {
-  for (const write of writes) {
-    response.cookies.set(
-      write.name,
-      write.value,
-      cookieOptions(config, write.maxAge),
-    );
-  }
+/**
+ * The browser's address and user agent, which Canopy records for a call
+ * this server makes on its behalf.
+ */
+function clientOf(
+  request: NextRequest,
+  clientAddress: CanopyProxyOptions["clientAddress"],
+): ClientOrigin {
+  const ip = (clientAddress ?? firstForwardedFor)(request)?.trim();
+
+  return {
+    ip: ip === "" ? undefined : ip,
+    userAgent: request.headers.get("user-agent") ?? undefined,
+  };
+}
+
+function firstForwardedFor(request: NextRequest): string | undefined {
+  return request.headers.get("x-forwarded-for")?.split(",")[0];
 }
 
 function isProtected(
@@ -309,20 +403,6 @@ function isProtected(
 
     return base === "" || pathname === base || pathname.startsWith(`${base}/`);
   });
-}
-
-/** Only a path on this site: never another origin, and never `//host`. */
-function safeReturnTo(value: string | null): string {
-  if (
-    !value ||
-    !value.startsWith("/") ||
-    value.startsWith("//") ||
-    value.startsWith("/\\")
-  ) {
-    return "/";
-  }
-
-  return value;
 }
 
 function nowSec(): number {

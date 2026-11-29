@@ -741,7 +741,9 @@ class SignInForm {
     element.className = "hp-captcha";
     element.setAttribute("publishable-key", this.#client.publishableKey);
     element.setAttribute("flow", flow);
-    element.setAttribute("api-base", this.#client.baseUrl);
+    // The widget fetches its challenge itself, so it goes where the browser
+    // reaches Canopy, which a server-held session's proxy does not forward.
+    element.setAttribute("api-base", this.#client.publicBaseUrl);
     element.setAttribute(
       "aria-label",
       this.#t("authHosted.login.captchaLabel"),

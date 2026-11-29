@@ -2,7 +2,7 @@
 
 Sign an Angular single-page app in through [Canopy](https://canopy-io.com)'s hosted login, and decide what it shows from the person's permissions.
 
-Providers, signals, a route guard, an HTTP interceptor and structural directives over [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), which does the work: the sign-in as a public OAuth client, tokens in memory, refresh, and the permission checks with their batching and held answers. This package only maps that client into Angular. It renders no UI of its own; Canopy's hosted pages show sign-in, second factors, SSO and passkeys.
+Providers, signals, a route guard, an HTTP interceptor and structural directives over [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), which does the work: the sign-in as a public OAuth client, tokens in memory, refresh, and the permission checks with their batching and held answers. This package only maps that client into Angular. Canopy's hosted pages show sign-in, second factors, SSO and passkeys; `<canopy-sign-in-form>` draws the same screens inside your own page instead, if you want them there.
 
 ## Install
 
@@ -111,6 +111,45 @@ export class DealComponent {
 
 - `*canopyCan="'deals.write'; nodeId: id; else other"` renders its content when the person holds the permission, and the `else` template otherwise.
 - `*canopySignedIn` (with an optional `else`) and `*canopySignedOut`. Neither renders while the session loads, so a sign-in button does not flash.
+
+## Embedded sign-in form
+
+`<canopy-sign-in-form>` (`CanopySignInFormComponent`, standalone) draws Canopy's sign-in and sign-up screens inside your own page through the Direct API, with `mountSignIn` from `@canopy-io/browser`. It does not need `provideCanopy`, which holds the redirect client.
+
+```ts
+import { Component } from "@angular/core";
+import { Router } from "@angular/router";
+import {
+  CanopySignInFormComponent,
+  createCanopyDirectClient,
+} from "@canopy-io/angular";
+
+const direct = createCanopyDirectClient({
+  publishableKey: "<web publishable key>",
+  baseUrl: "https://auth.example.com",
+});
+
+@Component({
+  selector: "app-sign-in",
+  imports: [CanopySignInFormComponent],
+  template: `<canopy-sign-in-form [client]="direct" (signedIn)="done()" />`,
+})
+export class SignInPage {
+  readonly direct = direct;
+
+  constructor(private readonly router: Router) {}
+
+  done(): void {
+    void this.router.navigate(["/"]);
+  }
+}
+```
+
+- `client`: the `CanopyDirectClient` the rest of the app reads the session from, created once. Or `publishableKey` and `baseUrl`, from which the form creates its own.
+- `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens) and `returnUrl`, as `mountSignIn` takes them.
+- `(signedIn)` with the finished sign-in step, and `(screenChange)` with the screen shown. Both run change detection in a zoneless app and in one with zone.js.
+
+It mounts after the first render in a browser and unmounts when destroyed, and adds no request, timer or storage of its own: change detection with the same inputs sends nothing, and a new `appearance` object with the same tokens changes nothing. A new `language` or `initialScreen` is shown where the form stands; a new client, `publishableKey`, `baseUrl`, `appearance` or `returnUrl` mounts it again. On the server it renders the empty element. The Direct API's session cookie refreshes only when Canopy is on your page's own site, so `baseUrl` is your custom auth domain or a same-site proxy.
 
 ## What a permission check costs
 

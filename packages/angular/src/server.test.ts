@@ -22,6 +22,7 @@ import {
   CanopySignedOutDirective,
 } from "./directives";
 import { provideCanopy } from "./provide-canopy";
+import { CanopySignInFormComponent } from "./sign-in-form";
 
 /**
  * Rendered as Angular renders a page on the server: in Node, with no
@@ -34,8 +35,14 @@ import { provideCanopy } from "./provide-canopy";
     CanopyCanDirective,
     CanopySignedInDirective,
     CanopySignedOutDirective,
+    CanopySignInFormComponent,
   ],
   template: `
+    <canopy-sign-in-form
+      id="sign-in"
+      publishableKey="pk_test_1"
+      baseUrl="https://auth.example.com"
+    />
     <p id="status">{{ auth.status() }}|{{ editing().isLoading }}</p>
     <span *canopySignedIn>signed-in-content</span>
     <span *canopySignedOut>signed-out-content</span>
@@ -107,5 +114,17 @@ describe("on the server", () => {
 
     expect(start).not.toHaveBeenCalled();
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("CanopySignInFormComponent on the server", () => {
+  it("renders its empty element and mounts nothing", async () => {
+    const html = await render();
+    const element =
+      /<canopy-sign-in-form[^>]*>(.*?)<\/canopy-sign-in-form>/s.exec(html);
+
+    expect(element?.[0]).toContain('id="sign-in"');
+    expect(element?.[1]).toBe("");
+    expect(html).not.toContain("hp-root");
   });
 });

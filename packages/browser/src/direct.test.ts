@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type CanopyDirectClientOptions,
   createCanopyDirectClient,
+  SERVER_HELD_SESSION,
 } from "./direct.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import { CROSS_SITE_COOKIE, crossSiteRefusal } from "./site.js";
@@ -1113,5 +1114,275 @@ describe("construction", () => {
     expect(() =>
       createCanopyDirectClient({ publishableKey: "", baseUrl: BASE }),
     ).toThrow(TypeError);
+  });
+});
+
+describe("a session the page's server holds", () => {
+  const PROXY = "https://app.acme.test/auth/direct";
+  const CANOPY = "https://canopy.acme.test";
+
+  /**
+   * The page's server and Canopy side by side: every call is recorded by
+   * its full URL, the server answers sign-ins with no token, and Canopy
+   * answers the public reads.
+   */
+  function serverHeld(routes: Routes = {}) {
+    const calls: Call[] = [];
+    const navigations: string[] = [];
+    const replaced: string[] = [];
+    const signedInAnswer = () =>
+      json({ data: { requires_mfa_challenge: false, identity: IDENTITY } });
+    const answers: Routes = {
+      [`${PROXY}/v1/identity/auth/login`]: signedInAnswer,
+      [`${PROXY}/v1/identity/auth/sso/authenticate`]: signedInAnswer,
+      [`${CANOPY}/v1/identity/auth/config`]: () =>
+        json({ data: { environment_id: "env-1" } }),
+      [`${CANOPY}/v1/identity/auth/config/text`]: () =>
+        json({ data: { language: "en" } }, 200, { etag: '"t1"' }),
+      [`${CANOPY}/v1/identity/auth/config/css`]: () =>
+        json({ data: { root_class: "hp-root", css: null } }, 200, {
+          etag: '"c1"',
+        }),
+      ...routes,
+    };
+    const fetch = vi.fn(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        const call: Call = {
+          route: url.split("?")[0] as string,
+          url,
+          method: init?.method ?? "GET",
+          body:
+            typeof init?.body === "string"
+              ? (JSON.parse(init.body) as Record<string, unknown>)
+              : undefined,
+          headers: new Headers(init?.headers),
+          credentials: init?.credentials,
+        };
+
+        calls.push(call);
+
+        const answer = answers[call.route];
+
+        return answer ? answer(call) : refusal("not_found", 404);
+      },
+    );
+    const client = createCanopyDirectClient({
+      publishableKey: KEY,
+      baseUrl: PROXY,
+      publicBaseUrl: CANOPY,
+      session: "server",
+      storage: new MemoryStorage(),
+      navigate: (url) => navigations.push(url),
+      replaceUrl: (url) => replaced.push(url),
+      fetch,
+      now: () => NOW,
+    });
+
+    return { client, calls, navigations, replaced };
+  }
+
+  async function heldByServer(promise: Promise<unknown>): Promise<void> {
+    await expect(promise).rejects.toMatchObject({
+      code: SERVER_HELD_SESSION,
+    });
+  }
+
+  it("signs in through the page's server and holds who signed in, and no token", async () => {
+    const h = serverHeld();
+
+    const step = await h.client.signInWithPassword({
+      email: IDENTITY.email,
+      password: "correct horse",
+    });
+
+    expect(step).toEqual({
+      status: "signed-in",
+      identity: IDENTITY,
+      mfaEnrollmentPending: null,
+      recoveryCodes: null,
+      deviceRemembered: null,
+    });
+    expect(h.calls.map((call) => call.url)).toEqual([
+      `${PROXY}/v1/identity/auth/login`,
+    ]);
+    expect(h.client.getSnapshot()).toEqual({
+      status: "signed-in",
+      claims: null,
+      identity: IDENTITY,
+      error: null,
+    });
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.client.getIdentity()).toEqual(IDENTITY);
+  });
+
+  it("refuses everything that needs the access token, plainly, and sends nothing for it", async () => {
+    const h = serverHeld();
+
+    await h.client.signInWithPassword({
+      email: IDENTITY.email,
+      password: "correct horse",
+    });
+
+    const before = h.calls.length;
+
+    await heldByServer(h.client.getAccessToken());
+    await heldByServer(h.client.refresh());
+    await heldByServer(h.client.checkPermission("deals.update"));
+    await heldByServer(
+      h.client.checkPermissions([{ permission: "deals.update" }]),
+    );
+    await heldByServer(h.client.listPermissions());
+    await heldByServer(h.client.listOrganizations());
+    await heldByServer(h.client.signOut());
+    expect(() => h.client.getClaims()).toThrow(CanopyAuthError);
+    expect(() => h.client.getAccessTokenClaims()).toThrow(SERVER_HELD_SESSION);
+    expect(() => h.client.getPermissionState("deals.update")).toThrow(
+      SERVER_HELD_SESSION,
+    );
+    expect(() => h.client.getOrganizationsState()).toThrow(SERVER_HELD_SESSION);
+    expect(h.calls).toHaveLength(before);
+  });
+
+  it("refuses a sign-in answer that carries an access token", async () => {
+    const h = serverHeld({
+      [`${PROXY}/v1/identity/auth/login`]: () =>
+        json({
+          data: {
+            requires_mfa_challenge: false,
+            access_token: jwt({ sub: IDENTITY.id }),
+            expires_in: 900,
+            identity: IDENTITY,
+          },
+        }),
+    });
+
+    await expect(
+      h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "correct horse",
+      }),
+    ).rejects.toMatchObject({ code: "server_error" });
+    expect(h.client.isSignedIn()).toBe(false);
+  });
+
+  it("starts with no refresh: signed out with nothing, signed in after a sign-in", async () => {
+    const h = serverHeld();
+
+    expect(
+      await h.client.start({ url: "https://app.acme.test/sign-in" }),
+    ).toEqual({ status: "signed-out" });
+    expect(h.calls).toHaveLength(0);
+    expect(h.client.getSnapshot().status).toBe("signed-out");
+
+    await h.client.signInWithPassword({
+      email: IDENTITY.email,
+      password: "correct horse",
+    });
+
+    const again = createCanopyDirectClient({
+      publishableKey: KEY,
+      baseUrl: PROXY,
+      session: "server",
+      fetch: vi.fn(),
+    });
+
+    expect(again.getSnapshot().status).toBe("loading");
+    expect((await again.start({ url: "https://app.acme.test/" })).status).toBe(
+      "signed-out",
+    );
+    expect(h.calls.every((call) => !call.url.endsWith("/refresh"))).toBe(true);
+  });
+
+  it("reads the configuration, words and CSS from Canopy itself, with the key", async () => {
+    const h = serverHeld();
+
+    await h.client.getConfig();
+    await h.client.getText("en");
+    await h.client.getCss();
+
+    expect(h.calls.map((call) => call.route)).toEqual([
+      `${CANOPY}/v1/identity/auth/config`,
+      `${CANOPY}/v1/identity/auth/config/text`,
+      `${CANOPY}/v1/identity/auth/config/css`,
+    ]);
+    expect(
+      h.calls.every(
+        (call) =>
+          new URL(call.url).searchParams.get("publishable_key") === KEY &&
+          call.credentials === undefined,
+      ),
+    ).toBe(true);
+    expect(h.client.publicBaseUrl).toBe(CANOPY);
+    expect(h.client.baseUrl).toBe(PROXY);
+  });
+
+  it("sends the browser to Canopy for social and SSO, and redeems the return through the page's server", async () => {
+    const h = serverHeld();
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/sign-in",
+      returnTo: "/reports",
+    });
+    h.client.signInWithSso({
+      connectionId: "conn-1",
+      type: "oidc",
+      returnUrl: "https://app.acme.test/sign-in",
+    });
+
+    const social = new URL(h.navigations[0] as string);
+    const sso = new URL(h.navigations[1] as string);
+
+    expect(social.origin + social.pathname).toBe(
+      `${CANOPY}/v1/identity/auth/social/google/start`,
+    );
+    expect(sso.origin + sso.pathname).toBe(
+      `${CANOPY}/v1/identity/auth/sso/oidc/conn-1/start`,
+    );
+
+    const state = social.searchParams.get("state");
+    const result = await h.client.start({
+      url: `https://app.acme.test/sign-in?sso_token=sso-1&state=${state}`,
+    });
+
+    expect(result).toMatchObject({
+      status: "signed-in",
+      identity: IDENTITY,
+      returnTo: "/reports",
+    });
+    expect(h.calls.map((call) => call.url)).toEqual([
+      `${PROXY}/v1/identity/auth/sso/authenticate`,
+    ]);
+    expect(() => h.client.getClaims()).toThrow(SERVER_HELD_SESSION);
+  });
+});
+
+describe("publicBaseUrl in the browser's own session", () => {
+  it("sends the public reads and the starts there, and every other call to the base URL", async () => {
+    const h = harness({}, { publicBaseUrl: "https://public.acme.test" });
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/return",
+    });
+    // The stand-in answers only the base URL, so the read is refused.
+    await expect(h.client.getConfig()).rejects.toBeInstanceOf(CanopyAuthError);
+    await h.client.signInWithPassword({
+      email: IDENTITY.email,
+      password: "correct horse",
+    });
+
+    expect(new URL(h.navigations[0] as string).origin).toBe(
+      "https://public.acme.test",
+    );
+    expect(h.calls.map((call) => new URL(call.url).origin)).toEqual([
+      "https://public.acme.test",
+      BASE,
+    ]);
+    expect(await h.client.getAccessToken()).toMatch(/\./);
   });
 });

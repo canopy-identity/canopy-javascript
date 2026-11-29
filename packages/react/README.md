@@ -2,7 +2,7 @@
 
 Sign a React single-page app in through [Canopy](https://canopy-io.com)'s hosted login, and decide what it shows from the person's permissions.
 
-A provider, hooks and components over [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), which does the work: the sign-in as a public OAuth client, tokens in memory, refresh, and the permission checks with their batching and held answers. This package only maps that client into React. It renders no UI of its own; Canopy's hosted pages show sign-in, second factors, SSO and passkeys.
+A provider, hooks and components over [`@canopy-io/browser`](https://www.npmjs.com/package/@canopy-io/browser), which does the work: the sign-in as a public OAuth client, tokens in memory, refresh, and the permission checks with their batching and held answers. This package only maps that client into React. Canopy's hosted pages show sign-in, second factors, SSO and passkeys; `<SignInForm>` draws the same screens inside your own page instead, if you want them there.
 
 ## Install
 
@@ -84,6 +84,38 @@ function Deal({ deal }: { deal: { id: string; teamId: string } }) {
 - `<SignedIn>` and `<SignedOut>` render their children for a signed-in person, and once the provider knows nobody is signed in. Neither renders while it is still finding out, so a sign-in button does not flash.
 - `<RequireAuth fallback={...}>` renders its children for a signed-in person and sends anyone else to Canopy's sign-in, coming back to the same page.
 - `<Can permission nodeId fallback={...}>` renders its children when the person holds the permission, and the fallback otherwise.
+
+## Embedded sign-in form
+
+`<SignInForm>` draws Canopy's sign-in and sign-up screens inside your own page through the Direct API, with `mountSignIn` from `@canopy-io/browser`. It does not need `<CanopyProvider>`, which holds the redirect client.
+
+```tsx
+import { createCanopyDirectClient, SignInForm } from "@canopy-io/react";
+import { useNavigate } from "react-router";
+
+const direct = createCanopyDirectClient({
+  publishableKey: "<web publishable key>",
+  baseUrl: "https://auth.example.com",
+});
+
+function SignInPage() {
+  const navigate = useNavigate();
+
+  return (
+    <SignInForm
+      client={direct}
+      fallback={<p>Loading</p>}
+      onSignedIn={() => navigate("/")}
+    />
+  );
+}
+```
+
+- `client`: the `CanopyDirectClient` the rest of the app reads the session from, created once outside the component. Or `publishableKey` and `baseUrl`, from which the form creates its own.
+- `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `returnUrl`, `onSignedIn` and `onScreenChange`, as `mountSignIn` takes them.
+- `className`, `style` and `id` for the `<div>` it renders, and `fallback`, shown inside it until the first screen is drawn.
+
+It mounts once and adds no request, timer or storage of its own: rendering again with the same props sends nothing, and new callback functions or a new `appearance` object with the same tokens change nothing. A new `language` or `initialScreen` is shown where the form stands; a new client, `publishableKey`, `baseUrl`, `appearance` or `returnUrl` mounts it again. It renders the element and the fallback during server rendering and mounts in an effect. The Direct API's session cookie refreshes only when Canopy is on your page's own site, so `baseUrl` is your custom auth domain or a same-site proxy.
 
 ## What a permission check costs
 

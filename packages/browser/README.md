@@ -79,9 +79,28 @@ canopy.getPermissionState("deals.update", { nodeId: team.id });
 
 A public client's session ends a fixed time after sign-in, however often it refreshes: 30 days by default, set per Environment from 1 to 90 days (**Public app session lifetime**). Then `getAccessToken()` returns `null` and `onSessionEnd` is called.
 
+## A Direct API session your server holds
+
+`createCanopyDirectClient` signs a person in through a form your own page draws, and `mountSignIn` draws that form. By default the client holds the access token in memory and the API keeps the refresh token in its own cookie. A page whose server keeps the session instead creates the client with `session: "server"`:
+
+```ts
+const direct = createCanopyDirectClient({
+  publishableKey: "<web publishable key>",
+  baseUrl: "/auth/direct", // your server, which forwards the sign-in calls
+  publicBaseUrl: "https://auth.canopy-io.com", // Canopy itself
+  session: "server",
+});
+```
+
+- A sign-in then carries no token: the client reports `signed-in` with the identity and holds nothing else. It never refreshes, and `start()` sends no refresh (it still redeems a social or SSO return).
+- `getAccessToken()`, `refresh()`, `getClaims()`, `getAccessTokenClaims()`, the permission checks, the organizations list and `signOut()` throw `CanopyAuthError` with the code `server_held_session` (`SERVER_HELD_SESSION`): ask your server, which holds the token, and sign out through it.
+- `publicBaseUrl` (default: `baseUrl`) is where the browser reaches Canopy itself: the configuration, the form's words and custom CSS, the social and SSO starts it navigates to, and the CAPTCHA widget. Every other call goes to `baseUrl`.
+
+`@canopy-io/nextjs` sets this up for a Next.js app, server side and all.
+
 ## CAPTCHA on your own form
 
-A Direct API sign-in page that requires CAPTCHA loads `<canopy-captcha>` from `<api origin>/auth/static/canopy-captcha.js`. This package exports its types (`CanopyCaptchaElement`, and the `canopy-captcha:token` and `canopy-captcha:error` events), so `document.querySelector("canopy-captcha")` is typed once anything is imported from it.
+A Direct API sign-in page that requires CAPTCHA loads `<canopy-captcha>` from `<api origin>/auth/static/canopy-captcha.js` (the client's `publicBaseUrl`). This package exports its types (`CanopyCaptchaElement`, and the `canopy-captcha:token` and `canopy-captcha:error` events), so `document.querySelector("canopy-captcha")` is typed once anything is imported from it.
 
 ## Errors
 

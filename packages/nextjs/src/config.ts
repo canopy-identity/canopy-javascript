@@ -2,13 +2,22 @@
 export interface CanopyNextConfig {
   /** The Environment's issuer, `https://auth.canopy-io.com/environments/<id>`. */
   issuer: string;
-  clientId: string;
-  clientSecret: string;
+  /** Hosted Login's OAuth client. Required once a Hosted Login route or session needs it. */
+  clientId: string | undefined;
+  clientSecret: string | undefined;
+  /**
+   * The Environment's `web` publishable key, for the embedded sign-in form.
+   * Required once the direct route or a Direct API session needs it.
+   */
+  publishableKey: string | undefined;
   /** Seals the session cookie. At least 32 characters, never committed. */
   secret: string;
   /** The app's own origin, `https://app.example.com`: callbacks return here. */
   appUrl: string;
-  /** A secret API key, needed only for permission checks at a node. */
+  /**
+   * A secret API key of the same Environment: for permission checks at a
+   * node, and for every call the direct route makes.
+   */
   apiKey: string | undefined;
   scopes: string[];
   routes: CanopyRoutes;
@@ -23,6 +32,8 @@ export interface CanopyRoutes {
   signIn: string;
   callback: string;
   signOut: string;
+  /** Where the embedded form's calls arrive, forwarded to the Direct API. */
+  direct: string;
 }
 
 /** What `canopyProxy` and `auth()` may be given in code instead of the env. */
@@ -30,6 +41,7 @@ export interface CanopyNextOptions {
   issuer?: string;
   clientId?: string;
   clientSecret?: string;
+  publishableKey?: string;
   secret?: string;
   appUrl?: string;
   apiKey?: string;
@@ -48,6 +60,7 @@ export const DEFAULT_ROUTES: CanopyRoutes = {
   signIn: "/auth/sign-in",
   callback: "/auth/callback",
   signOut: "/auth/sign-out",
+  direct: "/auth/direct",
 };
 
 const DEFAULT_SCOPES = ["openid", "profile", "email"];
@@ -80,23 +93,18 @@ export function resolveConfig(
     );
   }
 
-  const apiKey = options.apiKey ?? env["CANOPY_API_KEY"];
-
   return {
     issuer,
-    clientId: required(
-      options.clientId ?? env["CANOPY_CLIENT_ID"],
-      "CANOPY_CLIENT_ID",
-    ),
-    clientSecret: required(
-      options.clientSecret ?? env["CANOPY_CLIENT_SECRET"],
-      "CANOPY_CLIENT_SECRET",
+    clientId: optional(options.clientId ?? env["CANOPY_CLIENT_ID"]),
+    clientSecret: optional(options.clientSecret ?? env["CANOPY_CLIENT_SECRET"]),
+    publishableKey: optional(
+      options.publishableKey ?? env["CANOPY_PUBLISHABLE_KEY"],
     ),
     secret,
     appUrl: new URL(
       required(options.appUrl ?? env["CANOPY_APP_URL"], "CANOPY_APP_URL"),
     ).origin,
-    apiKey: apiKey === "" ? undefined : apiKey,
+    apiKey: optional(options.apiKey ?? env["CANOPY_API_KEY"]),
     scopes: options.scopes ?? DEFAULT_SCOPES,
     routes: { ...DEFAULT_ROUTES, ...options.routes },
     afterSignOutPath: options.afterSignOutPath ?? "/",
@@ -104,9 +112,100 @@ export function resolveConfig(
   };
 }
 
-function required(value: string | undefined, name: string): string {
+/** Hosted Login's confidential client, for a sign-in, refresh or sign-out through it. */
+export function oidcClient(config: CanopyNextConfig): {
+  clientId: string;
+  clientSecret: string;
+} {
+  const need = "Hosted Login sign-in, its refresh and its sign-out need it.";
+
+  return {
+    clientId: required(config.clientId, "CANOPY_CLIENT_ID", need),
+    clientSecret: required(config.clientSecret, "CANOPY_CLIENT_SECRET", need),
+  };
+}
+
+/**
+ * The keys the direct route sends to Canopy: the publishable key naming the
+ * Environment, and the secret key that has the session delivered to this
+ * server instead of the browser.
+ */
+export function directKeys(config: CanopyNextConfig): {
+  publishableKey: string;
+  apiKey: string;
+} {
+  const need =
+    "The embedded sign-in form's route, and a Direct API session's refresh and sign-out, need it.";
+  const publishableKey = required(
+    config.publishableKey,
+    "CANOPY_PUBLISHABLE_KEY",
+    need,
+  );
+
+  // The form hands this key to the browser, so a secret one must never
+  // pass for it.
+  if (!publishableKey.startsWith(PUBLISHABLE_KEY_PREFIX)) {
+    throw new CanopyConfigError(
+      `CANOPY_PUBLISHABLE_KEY must be the Environment's publishable key (${PUBLISHABLE_KEY_PREFIX}…), which the browser may see.`,
+    );
+  }
+
+  return {
+    publishableKey,
+    apiKey: required(config.apiKey, "CANOPY_API_KEY", need),
+  };
+}
+
+/** Canopy's origin, where the Direct API is: the issuer's. */
+export function canopyOrigin(config: CanopyNextConfig): string {
+  return new URL(config.issuer).origin;
+}
+
+/**
+ * The Environment's id, read from an issuer of the form
+ * `https://<host>/environments/<id>`. A Direct API access token names it as
+ * its audience. An issuer on a custom auth domain (`https://auth.acme.com`)
+ * names no Environment, so it cannot be read there.
+ */
+export function environmentId(config: CanopyNextConfig): string {
+  const { pathname } = new URL(config.issuer);
+  const [first, id, ...rest] = pathname.split("/").slice(1);
+
+  if (
+    first !== "environments" ||
+    !id ||
+    rest.length > 0 ||
+    !ENVIRONMENT_ID.test(id)
+  ) {
+    throw new CanopyConfigError(
+      `CANOPY_ISSUER must be https://<host>/environments/<environment_id> for a Direct API session, whose access token names the Environment as its audience; ${config.issuer} names none.`,
+    );
+  }
+
+  return id;
+}
+
+const PUBLISHABLE_KEY_PREFIX = "pk_";
+
+/** An Environment's id is a UUID; anything else in the path is not one. */
+const ENVIRONMENT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function optional(value: string | undefined): string | undefined {
+  const trimmed = value?.trim();
+
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+}
+
+function required(
+  value: string | undefined,
+  name: string,
+  need?: string,
+): string {
   if (value === undefined || value.trim() === "") {
-    throw new CanopyConfigError(`${name} is not set.`);
+    throw new CanopyConfigError(
+      need ? `${name} is not set. ${need}` : `${name} is not set.`,
+    );
   }
 
   return value.trim();

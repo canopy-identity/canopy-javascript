@@ -3,12 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { auth } from "./auth";
 import { clientSession } from "./client-session";
 import { CanopyConfigError, resolveConfig } from "./config";
-import { sessionWrites, type StoredSession } from "./session";
+import {
+  sessionWrites,
+  type HostedLoginSession,
+  type StoredSession,
+} from "./session";
 import {
   APP_URL,
   BASE,
   CLIENT_ID,
+  ENVIRONMENT_ID,
   fakeCanopy,
+  IDENTITY,
   ISSUER,
   type FakeCanopy,
 } from "./testing/fake-canopy";
@@ -55,15 +61,26 @@ afterEach(() => {
 
 async function signIn(
   claims: Record<string, unknown> = {},
-  session: Partial<StoredSession> = {},
+  session: Partial<HostedLoginSession> = {},
 ) {
-  const stored: StoredSession = {
+  const stored: HostedLoginSession = {
+    via: "oidc",
     at: await canopy.accessToken(claims),
     rt: "rt_live",
     it: await canopy.idToken("n"),
     exp: Math.floor(Date.now() / 1000) + 900,
     ...session,
   };
+  const writes = await sessionWrites(
+    stored,
+    { getAll: () => [] },
+    resolveConfig(),
+  );
+
+  jar = writes.map(({ name, value }) => ({ name, value }));
+}
+
+async function keep(stored: StoredSession) {
   const writes = await sessionWrites(
     stored,
     { getAll: () => [] },
@@ -224,5 +241,78 @@ describe("clientSession()", () => {
     });
     expect(forClient).not.toContain("eyJ");
     expect(forClient).not.toContain("rt_live");
+  });
+});
+
+describe("auth() for a session the embedded form opened", () => {
+  const inAnHour = () => Math.floor(Date.now() / 1000) + 900;
+
+  it("verifies the token with the Environment as its audience and reads the person from the cookie", async () => {
+    await keep({
+      via: "direct",
+      at: await canopy.accessToken({ aud: ENVIRONMENT_ID, org_id: "org_1" }),
+      rt: "drt_live",
+      exp: inAnHour(),
+      who: IDENTITY,
+    });
+
+    const session = await auth();
+
+    expect(session.isSignedIn).toBe(true);
+    expect(session.userId).toBe("identity_1");
+    expect(session.user).toEqual({
+      sub: "identity_1",
+      email: "maya@acme.io",
+      name: "Maya Chen",
+    });
+    expect(session.organization.orgId).toBe("org_1");
+    expect(clientSession(session)).toEqual({
+      isSignedIn: true,
+      userId: "identity_1",
+      user: { sub: "identity_1", name: "Maya Chen", email: "maya@acme.io" },
+      organization: { orgId: "org_1", orgRoles: [], orgScope: null },
+    });
+    expect(canopy.callsToCanopy()).toHaveLength(0);
+  });
+
+  it("holds each kind of session to its own audience", async () => {
+    const direct = await canopy.accessToken({ aud: ENVIRONMENT_ID });
+    const hosted = await canopy.accessToken({ aud: CLIENT_ID });
+
+    await keep({ via: "oidc", at: direct, exp: inAnHour() });
+    expect((await auth()).isSignedIn).toBe(false);
+
+    await keep({
+      via: "direct",
+      at: hosted,
+      rt: "drt_live",
+      exp: inAnHour(),
+      who: IDENTITY,
+    });
+    expect((await auth()).isSignedIn).toBe(false);
+
+    await keep({
+      via: "direct",
+      at: direct,
+      rt: "drt_live",
+      exp: inAnHour(),
+      who: IDENTITY,
+    });
+    expect((await auth()).isSignedIn).toBe(true);
+
+    await keep({ via: "oidc", at: hosted, exp: inAnHour() });
+    expect((await auth()).isSignedIn).toBe(true);
+  });
+
+  it("is signed out when the identity kept beside the token is someone else", async () => {
+    await keep({
+      via: "direct",
+      at: await canopy.accessToken({ aud: ENVIRONMENT_ID }),
+      rt: "drt_live",
+      exp: inAnHour(),
+      who: { ...IDENTITY, id: "identity_2" },
+    });
+
+    expect((await auth()).isSignedIn).toBe(false);
   });
 });

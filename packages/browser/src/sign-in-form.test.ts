@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type {
-  CanopyDirectClient,
-  DirectAuthConfig,
-  DirectAuthText,
-  SignInStep,
+import {
+  type CanopyDirectClient,
+  createCanopyDirectClient,
+  type DirectAuthConfig,
+  type DirectAuthText,
+  type SignInStep,
 } from "./direct.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import { qrMatrix } from "./qr.js";
@@ -1031,6 +1032,85 @@ describe("unmount", () => {
 
     expect(host.children).toHaveLength(0);
     expect(document.head.querySelectorAll("style")).toHaveLength(0);
+  });
+});
+
+describe("a session the page's server holds", () => {
+  it("reads from Canopy, signs in through the page's server and hands the CAPTCHA Canopy's origin", async () => {
+    const urls: string[] = [];
+    const answer = (data: unknown) =>
+      new Response(JSON.stringify({ data }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    const fetch = vi.fn((input: string | URL | Request) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      const route = url.split("?")[0] as string;
+
+      urls.push(route);
+
+      const answers: Record<string, unknown> = {
+        "https://canopy.acme.test/v1/identity/auth/config": config({
+          require_captcha_login: true,
+        }),
+        // As JSON, so the words are listed rather than read through a proxy.
+        "https://canopy.acme.test/v1/identity/auth/config/text": {
+          ...text(),
+          texts: {
+            ...WORDING,
+            "authHosted.login.signInButton": "T(authHosted.login.signInButton)",
+          },
+        },
+        "https://canopy.acme.test/v1/identity/auth/config/css": {
+          root_class: "hp-root",
+          css: CSS,
+        },
+        "/auth/direct/v1/identity/auth/login": {
+          requires_mfa_challenge: false,
+          identity: IDENTITY,
+        },
+      };
+
+      return Promise.resolve(answer(answers[route]));
+    });
+    const client = createCanopyDirectClient({
+      publishableKey: "pk_test_1",
+      baseUrl: "/auth/direct",
+      publicBaseUrl: "https://canopy.acme.test",
+      session: "server",
+      fetch,
+    });
+    const onSignedIn = vi.fn();
+    const handle = mountSignIn(host, { client, onSignedIn });
+
+    handles.push(handle);
+    await handle.ready;
+
+    const captcha = root().querySelector("canopy-captcha") as HTMLElement & {
+      getToken?: () => string | null;
+    };
+
+    expect(captcha.getAttribute("api-base")).toBe("https://canopy.acme.test");
+
+    captcha.getToken = () => "captcha-1";
+    await signInWithPassword();
+
+    expect(urls).toEqual([
+      "https://canopy.acme.test/v1/identity/auth/config",
+      "https://canopy.acme.test/v1/identity/auth/config/text",
+      "https://canopy.acme.test/v1/identity/auth/config/css",
+      "/auth/direct/v1/identity/auth/login",
+    ]);
+    expect(onSignedIn).toHaveBeenCalledWith(signedIn());
+    expect(client.getSnapshot()).toMatchObject({
+      status: "signed-in",
+      identity: IDENTITY,
+    });
   });
 });
 
