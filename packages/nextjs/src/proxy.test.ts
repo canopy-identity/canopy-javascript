@@ -3,7 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolveConfig } from "./config";
 import { canopyProxy } from "./proxy";
-import { readSession, sessionWrites, type StoredSession } from "./session";
+import {
+  readSession,
+  sessionWrites,
+  type HostedLoginSession,
+  type StoredSession,
+} from "./session";
 import {
   APP_URL,
   BASE,
@@ -64,9 +69,10 @@ async function sessionCookies(session: StoredSession) {
 }
 
 async function validSession(
-  overrides: Partial<StoredSession> = {},
-): Promise<StoredSession> {
+  overrides: Partial<HostedLoginSession> = {},
+): Promise<HostedLoginSession> {
   return {
+    via: "oidc",
     at: await canopy.accessToken(),
     rt: "rt_live",
     it: await canopy.idToken("n"),
@@ -153,18 +159,30 @@ describe("signing in", () => {
       /Max-Age=0/,
     );
 
-    // The tokens are sealed: no JWT and no refresh token appears in a
-    // cookie or the redirect.
-    expect(response.headers.get("set-cookie")).not.toContain("eyJ");
-    expect(response.headers.get("set-cookie")).not.toContain("rt_1");
-    expect(response.headers.get("location")).not.toContain("eyJ");
-
     const stored = await readSession(
       { getAll: () => session.map(({ name, value }) => ({ name, value })) },
       resolveConfig(),
     );
 
     expect(stored?.rt).toBe("rt_1");
+
+    // The tokens are sealed: neither JWT appears in a cookie or the
+    // redirect, and the cookie opens with the app's secret alone. A short
+    // marker such as "eyJ" is not looked for in the cookie: sealed bytes in
+    // base64url hold any given three characters about once in a hundred.
+    const header = response.headers.get("set-cookie") ?? "";
+
+    expect(stored?.at).toMatch(/^eyJ/);
+    expect(header).not.toContain(stored?.at);
+    expect(stored?.via === "oidc" && stored.it).toMatch(/^eyJ/);
+    expect(header).not.toContain(stored?.via === "oidc" ? stored.it : "");
+    expect(response.headers.get("location")).not.toContain("eyJ");
+    expect(
+      await readSession(
+        { getAll: () => session.map(({ name, value }) => ({ name, value })) },
+        resolveConfig({ secret: "another-secret-that-is-at-least-32-chars" }),
+      ),
+    ).toBeNull();
   });
 
   it("refuses a callback whose state is not the sign-in's, and exchanges nothing", async () => {

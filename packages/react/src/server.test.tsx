@@ -8,6 +8,7 @@ import {
   RequireAuth,
   SignedIn,
   SignedOut,
+  SignInForm,
   useAuth,
   useOrganizationList,
   usePermission,
@@ -85,6 +86,29 @@ describe("on the server", () => {
     vi.stubGlobal("fetch", fetchSpy);
     renderToString(<Page />);
 
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("SignInForm on the server", () => {
+  it("renders its element with the fallback and sends no request", () => {
+    const fetchSpy = vi.fn();
+
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const html = renderToString(
+      <SignInForm
+        publishableKey="pk_test_1"
+        baseUrl="https://auth.example.com"
+        id="sign-in"
+        className="panel"
+        fallback={<span>form-fallback</span>}
+      />,
+    );
+
+    expect(html).toBe(
+      '<div class="panel" id="sign-in"><span>form-fallback</span></div>',
+    );
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

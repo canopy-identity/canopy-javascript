@@ -1,10 +1,12 @@
 # @canopy-io/browser
 
-Sign a single-page app in through [Canopy](https://canopy-io.com)'s hosted login, with no backend and no secret.
+Sign people in to a single-page app with [Canopy](https://canopy-io.com), with no backend and no secret: through Canopy's hosted login, or through Canopy's sign-in form drawn inside your own page.
 
-The app registers as a **public** OAuth client: it has a `client_id` and nothing else to keep, and PKCE binds each sign-in to the browser that started it. This package runs that flow and keeps the tokens in memory, out of reach of anything reading `localStorage`. Zero runtime dependencies.
+## Which package
 
-An app that has a backend does not need this package: its server exchanges the code as a confidential client, and the browser never holds a token. Use [`@canopy-io/node`](https://www.npmjs.com/package/@canopy-io/node) there.
+- **A single-page app with no backend:** this package. In React use [`@canopy-io/react`](https://www.npmjs.com/package/@canopy-io/react), and in Angular [`@canopy-io/angular`](https://www.npmjs.com/package/@canopy-io/angular). Both install this one and re-export it.
+- **A Next.js app:** [`@canopy-io/nextjs`](https://www.npmjs.com/package/@canopy-io/nextjs), which keeps the session on your server.
+- **Any other app with a backend:** [`@canopy-io/node`](https://www.npmjs.com/package/@canopy-io/node) on the server, which signs in as a confidential client so the browser never holds a token.
 
 ## Install
 
@@ -12,18 +14,24 @@ An app that has a backend does not need this package: its server exchanges the c
 npm install @canopy-io/browser
 ```
 
-## Before the first sign-in
+Runs in any browser with the Web Crypto API. ESM and CommonJS, typed, zero runtime dependencies.
 
-1. Register an OAuth client in the Developer Console (Integrations → OAuth Clients) with **Client Type** set to **Public**, your callback URL as a redirect URI, and the page `signOut()` lands on as a post-logout redirect URL.
-2. Add your app's origin, such as `https://app.example.com`, to the Environment's **Allowed web origins** (Tenant → Authentication → Sign-in methods). Without it the browser cannot read Canopy's token responses.
+## Hosted Login
 
-## Use
+The person signs in on Canopy's hosted pages and comes back to your app. The app is a **public** OAuth client: it has a `client_id` and nothing else to keep, PKCE binds each sign-in to the browser that started it, and the tokens are kept in memory, out of reach of anything reading `localStorage`.
+
+**Setup**
+
+1. In the Developer Console, open **Access Control → Integrations → OAuth Clients** and register a client with **Client Type** set to **Public**, your callback URL as a redirect URI, and the page `signOut()` lands on as a post-logout redirect URL.
+2. Add your app's origin, such as `https://app.example.com`, to the Environment's **Allowed web origins** (**Tenant → Authentication → Allowed URLs**). Without it the browser cannot read Canopy's token responses.
+
+**Example**
 
 ```ts
 import { createCanopyBrowserClient } from "@canopy-io/browser";
 
 const canopy = createCanopyBrowserClient({
-  issuer: "https://canopy-io.com/environments/<environment_id>",
+  issuer: "https://auth.canopy-io.com/environments/<environment_id>",
   clientId: "<public client_id>",
   redirectUri: `${location.origin}/callback`,
   postLogoutRedirectUri: `${location.origin}/`,
@@ -46,20 +54,70 @@ signOutButton.onclick = () => canopy.signOut();
 const token = await canopy.getAccessToken();
 ```
 
-- `start()` finishes a sign-in Canopy has just answered. With nothing in memory (a first visit, a reload) it asks Canopy with `prompt=none`, which returns with tokens while the person's Canopy session lasts and with `login_required` otherwise, and comes back to the page it left: `result.returnTo` is its path, query and hash. Show the sign-in button on `signed-out`, and on `error` (`result.error.needsSignIn` tells the expected answers from a fault). Calls share one run, so calling it twice (React's StrictMode does) exchanges the code once. `start({ resume: false })` finishes a sign-in but never sends the browser to Canopy, for a public page whose visitors should not be bounced through it.
-- `signIn({ prompt, organization, loginHint, uiLocales, returnTo })` sends the browser to the hosted sign-in. `uiLocales` names the language the hosted pages are shown in, usually your app's own (`"es"`); left out, the pages follow the person's stored language, then the browser's. `returnTo` comes back on the result.
-- `getAccessToken()` returns a current access token, refreshed first when it is within a minute of expiring, or `null` once the session has ended. Concurrent calls share one refresh.
-- `getClaims()` returns the ID token's claims: `sub`, and `email` or `name` with those scopes. The Environment's custom claims marked for the ID token are there too; name them to read them typed, each optional: `getClaims<{ plan?: string }>()?.plan`. Show them; never authorize from the ID token.
-- `getAccessTokenClaims()` returns the access token's claims: `permissions` with the `permissions` scope, and `org_id`, `org_roles` and `org_permissions` inside an organization, plus custom claims. For display and gating; your API verifies every token.
-- `signOut()` revokes the refresh token and sends the browser to Canopy's end-session endpoint, so the next `start()` does not sign the person back in.
-- `subscribe(listener)` calls `listener` when the session changes or a permission answer arrives, and returns the function that stops it. `getSnapshot()` returns `{ status, claims, error }`, the same object until something changes: `status` is `loading` until `start()` settles, then `signed-in` or `signed-out`. The client reads no browser global until it is used, so it can be constructed during server rendering.
+## Embedded sign-in form
 
-Your API verifies the access token as it would any Hosted Login token, with `audience` set to the public `client_id` (`TokenVerifier` in `@canopy-io/node`). This package does not verify signatures: it checks the ID token's issuer, audience, nonce and expiry, as OpenID Connect asks of a token received straight from the token endpoint.
+`mountSignIn` draws Canopy's sign-in and sign-up screens inside an element of your page, through the Direct API: the hosted pages' screens, in the Environment's words, languages and styles, with no redirect.
 
-## What the person may do
+**Setup**
+
+1. In the Developer Console, open **Access Control → Integrations → Publishable Keys** and create a **Web** key. It is not a secret.
+2. Reach the Direct API on your page's own site: a [custom auth domain](https://canopy-io.com/docs/authentication/custom-auth-domain) such as `https://auth.example.com`, or a same-site proxy. The session cookie refreshes only there.
+3. Add your app's origin to the Environment's **Allowed web origins** (**Tenant → Authentication → Allowed URLs**).
+4. If you offer social or SSO sign-in, add the page that holds the form to the Environment's **Redirect URLs**, on the same tab.
+
+**Example**
 
 ```ts
-// One request for every check made in the same tick.
+import { createCanopyDirectClient, mountSignIn } from "@canopy-io/browser";
+
+const direct = createCanopyDirectClient({
+  publishableKey: "<web publishable key>",
+  baseUrl: "https://auth.example.com",
+});
+
+const form = mountSignIn(document.getElementById("sign-in")!, {
+  client: direct,
+  onSignedIn: () => location.assign("/"),
+});
+
+// Once per page load, after the form is mounted: restores a session.
+await direct.start();
+
+// Later, to take it out of the page.
+form.unmount();
+```
+
+The form does not navigate after a sign-in: `onSignedIn` decides what follows. The rest of the app reads the session from the same `direct` client.
+
+## API
+
+**Hosted Login client** (`createCanopyBrowserClient`)
+
+- `start()` finishes a sign-in Canopy has just answered, or resumes the session silently with `prompt=none`, and returns `signed-in`, `signed-out`, `redirecting` or `error`. Call it once per page load; `result.returnTo` is the page the sign-in started on. `start({ resume: false })` never sends the browser to Canopy, for public pages.
+- `signIn({ prompt, organization, loginHint, uiLocales, returnTo })` sends the browser to the hosted sign-in.
+- `signOut()` revokes the refresh token and ends the session at Canopy too.
+- `getAccessToken()` returns a current access token, refreshed first when it is about to expire, or `null` once the session has ended.
+- `getClaims()` returns the ID token's claims, for display. `getAccessTokenClaims()` returns the access token's: `permissions`, `org_id`, `org_roles`, `org_permissions` and custom claims. Name custom claims to read them typed: `getClaims<{ plan?: string }>()?.plan`.
+- `subscribe(listener)` and `getSnapshot()` let a framework render from the session: `{ status, claims, error }`.
+
+**Direct API client** (`createCanopyDirectClient`)
+
+- `publishableKey` and `baseUrl` are required. `session: "server"` is for a page whose own server keeps the tokens, and `publicBaseUrl` is then where the browser reaches Canopy itself. [`@canopy-io/nextjs`](https://www.npmjs.com/package/@canopy-io/nextjs) sets this up for you.
+- `start()` restores the session on a page load and finishes a social or SSO return. With a form on the page, mount the form first: the two share one redemption.
+- `getAccessToken()`, `subscribe()` and `signOut()` work as on the Hosted Login client. There is no ID token: `getIdentity()` returns who signed in, `getClaims()` and `getAccessTokenClaims()` both return the access token's claims, and `getSnapshot()` is `{ status, claims, identity, error }`.
+- A method for each Direct API step (`signInWithPassword`, `signUp`, `verifyMfaCode` and the rest), for a form of your own.
+
+**Embedded form** (`mountSignIn(element, options)`)
+
+- Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where social and SSO sign-in come back to), `onSignedIn` and `onScreenChange`.
+- The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. After a sign-in the form also dispatches `canopy-sign-in:signed-in` from its root.
+- Where the Environment requires CAPTCHA, the form shows `<canopy-captcha>`: load its script from `<publicBaseUrl>/auth/static/canopy-captcha.js`. This package exports its types (`CanopyCaptchaElement` and its events).
+
+## Permissions
+
+Both clients answer what the signed-in person may do, to decide what a page shows.
+
+```ts
 const [canEdit, canExport] = await Promise.all([
   canopy.checkPermission("deals.update", { nodeId: team.id }),
   canopy.checkPermission("deals.export"),
@@ -69,27 +127,28 @@ const [canEdit, canExport] = await Promise.all([
 canopy.getPermissionState("deals.update", { nodeId: team.id });
 ```
 
-- `checkPermission(permission, { nodeId })` answers whether the signed-in person holds `permission` at `nodeId` (walking its ancestors), or anywhere in the Environment without one. `checkPermissions(checks)` asks several. `listPermissions()` returns every key the person holds anywhere.
-- An Environment-wide check is answered from the token's `permissions` claim, and a check at the session's organization from `org_permissions`, with no request, whenever the token carries them (ask for the `permissions` scope). Other checks go to Canopy, those made in the same tick in one request.
-- Answers are held until the access token is refreshed (about 15 minutes), the organization changes or the person signs out. Time passing alone sends nothing, and a check already held or on its way is never sent again. A failed check is held for 30 seconds, or as long as `Retry-After` says, before a call may ask again.
-- `listOrganizations()` returns the organizations the person belongs to, by name, for an organization switcher (`signIn({ organization })` moves the session into one). It is read once, one request per 100 organizations, and held like an answer; `getOrganizationsState()` reads it without asking.
-- These checks decide what a page shows. A permission removed meanwhile can leave a control showing until the token is refreshed; your API still authorizes every request it receives.
+- `checkPermission(permission, { nodeId })` answers whether the person holds `permission` at `nodeId` (walking its ancestors), or anywhere in the Environment without one. `checkPermissions(checks)` asks several, and `listPermissions()` returns every key the person holds.
+- `listOrganizations()` returns the organizations the person belongs to, by name, for a switcher. `getOrganizationsState()` reads it without asking.
+
+**What a check costs.** A check with no node is answered from the token's `permissions` claim, and a check at the session's organization from `org_permissions`, with no request, whenever the token carries them. A Hosted Login token carries them with the `permissions` scope, which an OAuth client accepts only when registered with it (a client with the default scopes refuses it with `invalid_scope`); a Direct API token carries them when the Environment turns on `direct_api_permissions_claim_enabled`. Other checks go to Canopy, all those made in the same tick in one request. Answers are held until the access token is refreshed (about 15 minutes), the organization changes or the person signs out. A failed check is held for 30 seconds, or as long as `Retry-After` says.
+
+These checks decide what a page shows. Your API still verifies the access token (`TokenVerifier` in `@canopy-io/node`, with `audience` set to the public `client_id` for Hosted Login, or to the Environment's id for the Direct API) and authorizes every request it receives.
 
 ## Sessions
 
-A public client's session ends a fixed time after sign-in, however often it refreshes: 30 days by default, set per Environment from 1 to 90 days (**Public app session lifetime**). Then `getAccessToken()` returns `null` and `onSessionEnd` is called.
-
-## CAPTCHA on your own form
-
-A Direct API sign-in page that requires CAPTCHA loads `<canopy-captcha>` from `<api origin>/auth/static/canopy-captcha.js`. This package exports its types (`CanopyCaptchaElement`, and the `canopy-captcha:token` and `canopy-captcha:error` events), so `document.querySelector("canopy-captcha")` is typed once anything is imported from it.
+A Hosted Login session ends a fixed time after sign-in, however often it refreshes: 30 days by default, set per Environment from 1 to 90 days (**Public app session lifetime**). Then `getAccessToken()` returns `null` and `onSessionEnd` is called.
 
 ## Errors
 
-- `CanopyAuthError`: Canopy answered with an error. Branch on `code` (`login_required`, `interaction_required`, `invalid_grant`, `state_mismatch`, or a permission check's `rate_limited`); `retryAfterSeconds` says how long a `429` asks to wait.
-- `CanopyConnectionError`: no response could be read. A browser reports a cross-origin refusal the same way as a network failure; on a page that has never signed in, check **Allowed web origins**.
+- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited` or `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work). `needsSignIn` tells an expected "sign in again" from a fault, and `retryAfterSeconds` says how long a `429` asks to wait.
+- `CanopyConnectionError`: no response could be read. A browser reports a cross-origin refusal the same way as a network failure, so check **Allowed web origins**.
 
-Full guide: [Hosted Login, single-page and mobile apps](https://canopy-io.com/docs/authentication/hosted-login#single-page-and-mobile-apps).
+## Learn more
+
+- [Hosted Login for single-page apps](https://canopy-io.com/docs/authentication/hosted-login#single-page-and-mobile-apps)
+- [Direct API](https://canopy-io.com/docs/authentication/direct-api)
+- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 
-MIT
+MIT © Canopy Identity Inc.

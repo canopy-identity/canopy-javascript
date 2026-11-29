@@ -363,6 +363,14 @@ export class PermissionChecks {
   }
 }
 
+/** A check, with `nodeId` only when one was named. */
+export function checkOf(
+  permission: string,
+  nodeId: string | undefined,
+): PermissionCheck {
+  return nodeId === undefined ? { permission } : { permission, nodeId };
+}
+
 function keyOf(check: PermissionCheck): string {
   return check.nodeId === undefined
     ? `app_wide\u0000${check.permission}`
