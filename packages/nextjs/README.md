@@ -14,7 +14,7 @@ Sign people in to a Next.js app with [Canopy](https://canopy-io.com), on your ow
 npm install @canopy-io/nextjs
 ```
 
-Next.js 15.5 or 16, App Router, on the Node.js runtime. `@canopy-io/node` comes with it.
+Next.js 15.5 or 16, App Router, on the Node.js runtime. `@canopy-io/node`, `@canopy-io/react` and `@canopy-io/browser` come with it.
 
 ## Hosted Login
 
