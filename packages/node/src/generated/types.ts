@@ -409,7 +409,7 @@ export interface paths {
         put?: never;
         /**
          * Force-reset an identity's MFA, as an admin recovery action
-         * @description Force-resets an identity's MFA enrollment (server-to-server admin), clearing all enrolled factors across the Account so the identity must re-enroll on next sign-in. Gated by an Environment-scoped membership check and audited. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
+         * @description Force-resets an identity's MFA enrollment (server-to-server admin), clearing all enrolled factors across the Account so the identity must re-enroll on next sign-in, and stamping `mfa_admin_reset_at` when there was at least one factor to clear. Gated by an Environment-scoped membership check and audited. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
          */
         post: operations["ApiIdentitiesController_resetIdentityMfa"];
         delete?: never;
@@ -427,7 +427,7 @@ export interface paths {
         };
         /**
          * Read an identity's auth state for backend decisioning
-         * @description Returns an identity's authentication state for backend decisioning in a single call: `is_active`, `email_verified` (+ timestamp), `password_set`, lockout flags (`locked`, `locked_until`, `failed_login_attempts`), and MFA enrollment (`mfa_enrolled`, `mfa_factor_count`, `mfa_admin_reset_at`). This is a read — no audit row is written. Returns `404` when the identity has no membership in this Environment.
+         * @description Returns an identity's authentication state for backend decisioning in a single call: `is_active`, `email_verified` (+ timestamp), `password_set`, lockout flags (`locked`, `locked_until`, `failed_login_attempts`), and MFA enrollment (`mfa_enrolled`, `mfa_factor_count`, and `mfa_admin_reset_at`, the last reset that removed a factor). This is a read — no audit row is written. Returns `404` when the identity has no membership in this Environment.
          */
         get: operations["ApiIdentitiesController_getIdentityAuthState"];
         put?: never;
@@ -1241,7 +1241,7 @@ export interface paths {
         put?: never;
         /**
          * Create an organization
-         * @description Creates an organization from a `name` (slug auto-derived, display-only) with optional `description`, `metadata`, and `external_id` (your own id for it, unique per Environment; a repeat answers `409 organization.external_id_conflict`, so create-then-store is idempotent). The Environment must have organizations enabled (`409 organization.not_enabled` otherwise); the container is independent of the access model, so flat and hierarchy Environments both hold organizations. The organization receives a role of its own for each of the Environment's organization role templates, in the same transaction. `initial_member` names its first administrator, who holds the copy of the default admin template: an identity of the Environment (`identity_id`) becomes a member, or an `email` is invited. Send one of the two (`400 organization.initial_member_invalid`); without a default admin template it answers `400 role_template.default_admin_missing`, and an unknown identity `404 identity.not_found`. In the Console, naming one also requires the `env_identities.manage` capability, and `production_identities.access` in a production Environment. Requires the `hierarchy.manage` permission and emits `organization.created`, a `role.created` per copied role, and the member or invite event.
+         * @description Creates an organization from a `name` (slug auto-derived, display-only) with optional `description`, `metadata`, and `external_id` (your own id for it, unique per Environment; a repeat answers `409 organization.external_id_conflict`, so create-then-store is idempotent). The Account's plan must include organizations (`403 plan_feature_unavailable` otherwise), and a plan that includes them up to a limit refuses one past it (`409 plan_limit_exceeded`). The Environment must have organizations enabled (`409 organization.not_enabled` otherwise); the container is independent of the access model, so flat and hierarchy Environments both hold organizations. The organization receives a role of its own for each of the Environment's organization role templates, in the same transaction. `initial_member` names its first administrator, who holds the copy of the default admin template: an identity of the Environment (`identity_id`) becomes a member, or an `email` is invited. Send one of the two (`400 organization.initial_member_invalid`); without a default admin template it answers `400 role_template.default_admin_missing`, and an unknown identity `404 identity.not_found`. In the Console, naming one also requires the `env_identities.manage` capability, and `production_identities.access` in a production Environment. Requires the `hierarchy.manage` permission and emits `organization.created`, a `role.created` per copied role, and the member or invite event.
          */
         post: operations["ApiOrganizationsController_createOrganization"];
         /**
@@ -1949,7 +1949,7 @@ export interface paths {
         put?: never;
         /**
          * Create an integration
-         * @description Creates a machine OAuth client owned by the organization and pinned to it, with the `client_credentials` grant and the `permissions` scope. Its tokens name the organization and the Environment's default audience. The `client_secret` is returned in this response only. Refused while the Environment has no default audience (`409 organization.integration_audience_missing`), once the organization holds as many as it may (`409 organization.integration_limit`), for a name another of its integrations has (`409 organization.integration_name_taken`), and past the plan's machine-credential allowance (`409 plan_limit_exceeded`).
+         * @description Creates a machine OAuth client owned by the organization and pinned to it, with the `client_credentials` grant and the `permissions` scope. Its tokens name the organization and the Environment's default audience. The `client_secret` is returned in this response only. Refused while the Environment has no default audience (`409 organization.integration_audience_missing`), once the organization holds as many as it may (`409 organization.integration_limit`), for a name another of its integrations has (`409 organization.integration_name_taken`), and past the plan's machine-credential allowance (`409 plan_limit_exceeded`); an organization's own administrator, signed in with their own token, is answered `403` (`auth.not_available`) there instead, which names no plan.
          */
         post: operations["ApiOrganizationIntegrationsController_create"];
         delete?: never;
@@ -3092,7 +3092,7 @@ export interface paths {
         get?: never;
         /**
          * Add or change a social sign-in provider
-         * @description Adds or changes the social provider `:providerSlug` of the request's Environment. A named provider is saved under its own name (`google`, `github`, `microsoft`, `apple`); a custom OpenID Connect provider (`kind` `oidc`) under a name of the developer's choosing, at most 20 per Environment. Adding one needs `client_id` and the client secret, or for Apple `apple_team_id`, `apple_key_id` and `apple_private_key`; a custom provider also needs `display_name` and `discovery_url`. On a change, an omitted secret keeps the stored one. A custom provider's discovery document is fetched when it is added or its URL changes, through the same guard as SSO discovery, and refused unless its issuer matches the URL, it names the authorization, token and key endpoints, it supports the code flow, and it signs ID tokens with an asymmetric algorithm. A custom provider can be enabled only after a test sign-in through it has completed, which runs in the Console's browser; changing its discovery URL or its client clears that and turns it off. Send `If-Match` with the provider's `version` to refuse a change made since it was read. Each enabled provider is a sign-in method an organization's policy can narrow. Emits `environment.social_provider.set`, recording which settings changed, never their values.
+         * @description Adds or changes the social provider `:providerSlug` of the request's Environment. A named provider is saved under its own name (`google`, `github`, `microsoft`, `apple`); a custom OpenID Connect provider (`kind` `oidc`) under a name of the developer's choosing, at most 20 per Environment. Adding one needs `client_id` and the client secret, or for Apple `apple_team_id`, `apple_key_id` and `apple_private_key`; a custom provider also needs `display_name` and `discovery_url`. On a change, an omitted secret keeps the stored one. A custom provider's discovery document is fetched when it is added or its URL changes, through the same guard as SSO discovery, and refused unless its issuer matches the URL, it names the authorization, token and key endpoints, it supports the code flow, and it signs ID tokens with an asymmetric algorithm. A custom provider can be enabled only after a test sign-in through it has completed, which runs in the Console's browser; changing its discovery URL or its client clears that and turns it off, and a provider turned off this way holds its place (`holds_place`) in the Environment's count until it is turned on again or saved with `enabled: false`. The Account's plan may limit how many providers an Environment counts: every enabled provider and every provider holding its place. Turning on a provider the Environment does not already count, once it counts as many as the limit, answers `409 plan_limit_exceeded`; every other save, turning one off and removing one are accepted on every plan, and a plan change never turns a provider off. Send `If-Match` with the provider's `version` to refuse a change made since it was read. Each enabled provider is a sign-in method an organization's policy can narrow. Emits `environment.social_provider.set`, recording which settings changed, never their values.
          */
         put: operations["ApiSocialProvidersController_upsert"];
         post?: never;
@@ -3228,7 +3228,7 @@ export interface paths {
         get?: never;
         /**
          * Switch the Environment's organizations container on or off
-         * @description Switches the organizations container of the request's Environment on or off with `{ enabled }`. The container is independent of the access model: a flat Environment holds one membership role per identity per organization, a hierarchy Environment hangs its tree beneath each organization. Enabling reserves the tier directly under the root for organizations, so it returns `409` while nodes already sit there (revert to flat first) and `400` while a hierarchy schema is not rooted at `organization`. Disabling returns `409` while organizations remain (delete them first) or while a hierarchy schema is configured (revert to flat first). A no-op when the setting is unchanged. Emits `environment.organizations_enabled` or `environment.organizations_disabled`.
+         * @description Switches the organizations container of the request's Environment on or off with `{ enabled }`. The container is independent of the access model: a flat Environment holds one membership role per identity per organization, a hierarchy Environment hangs its tree beneath each organization. Enabling needs a plan that includes organizations (`403 plan_feature_unavailable` otherwise, asked before the checks that follow), and reserves the tier directly under the root for organizations, so it returns `409` while nodes already sit there (revert to flat first) and `400` while a hierarchy schema is not rooted at `organization`. Disabling returns `409` while organizations remain (delete them first) or while a hierarchy schema is configured (revert to flat first). A no-op when the setting is unchanged. Emits `environment.organizations_enabled` or `environment.organizations_disabled`.
          */
         put: operations["ApiAccessModelController_setOrganizations"];
         post?: never;
@@ -4535,7 +4535,7 @@ export interface paths {
         };
         /**
          * Get the Account's plan-feature entitlements
-         * @description Returns the Account's plan-feature map — one boolean per gated feature (`sso`, `scim`, `audit_destinations`, `hosted_page_customization`) — honoring the effective (grace-period) plan and Enterprise overrides. Requires `billing.view`. Usage counts and plan identity stay on the `billing.view`-gated usage endpoint.
+         * @description Returns the Account's plan answer: `features`, one boolean per gated feature (`sso`, `scim`, `audit_destinations`, `brand_removal`, `hosted_page_customization`, `organizations`, `mfa`, `passkey_sign_in`); `limits`, the limits the dashboards show, each a number or null for no limit; and `required_plans`, for each feature that is off and each limit that is a number, the lowest plan above the Account's that turns it on or sets a higher limit (null when no plan does). Honors the effective (grace-period) plan and Enterprise overrides. Requires `billing.view`. Usage counts stay on the usage endpoint.
          */
         get: operations["ApiBillingController_getEntitlements"];
         put?: never;
@@ -4974,7 +4974,7 @@ export interface components {
             /** @description The organization the session is acting in, the source of its tokens' `org_id` claim. Null when the Environment's organizations container is off or the identity belongs to none. */
             active_org_node_id?: string | null;
         };
-        MfaFactorResponseDto: {
+        IdentityEnrolledFactorResponseDto: {
             /** Format: uuid */
             id: string;
             /** @enum {string} */
@@ -4993,6 +4993,8 @@ export interface components {
              * @example acme.com
              */
             webauthn_rp_id: string | null;
+            /** @description Whether the factor was enrolled as a second factor. An authenticator app always is. A passkey is `false` when it was added only to sign in with, which happens where the Account's plan does not include multi-factor authentication and nothing else asks for a second factor; such a passkey is still challenged as a second factor wherever MFA is required. */
+            second_factor: boolean;
         };
         MfaRequiredEnvironmentResponseDto: {
             /** Format: uuid */
@@ -5003,14 +5005,14 @@ export interface components {
             application_slug: string;
         };
         AccountIdentityMfaResponseDto: {
-            factors: components["schemas"]["MfaFactorResponseDto"][];
+            factors: components["schemas"]["IdentityEnrolledFactorResponseDto"][];
             /** @description Generation number of the active recovery-code batch. 0 means no batch has ever been issued; 1+ tracks regenerations. */
             recovery_codes_generation: number;
             /** @description Unredeemed code count in the current generation. */
             recovery_codes_remaining: number;
             /**
              * Format: date-time
-             * @description Timestamp of the most recent admin force-reset. `null` if MFA has never been reset for this identity.
+             * @description Timestamp of the most recent admin force-reset that removed at least one factor. `null` if no reset has ever removed one; a reset of someone who held no factor leaves it as it was.
              */
             mfa_admin_reset_at?: string | null;
             /** @description The Environments where the identity's next sign-in asks for a second factor: the Environment requires MFA, or an organization the identity belongs to there does. Empty when MFA is required nowhere they sign in, so after a reset they sign in without one. On the public API it lists the key's own Environment at most. */
@@ -5033,12 +5035,13 @@ export interface components {
             locked_until?: string | null;
             /** @description Consecutive failed login attempts on record. */
             failed_login_attempts: number;
-            /** @description Whether the identity has ≥ 1 enrolled MFA factor. */
+            /** @description Whether the identity holds a second factor: a factor enrolled as one, or a passkey where the Environment or one of the identity's organizations there requires MFA. A passkey added only to sign in with does not count elsewhere. */
             mfa_enrolled: boolean;
+            /** @description How many second factors the identity holds, counted as `mfa_enrolled` counts them. */
             mfa_factor_count: number;
             /**
              * Format: date-time
-             * @description Timestamp of the most recent admin MFA force-reset. `null` if never reset.
+             * @description Timestamp of the most recent admin MFA force-reset that removed at least one factor. `null` if no reset has ever removed one.
              */
             mfa_admin_reset_at?: string | null;
         };
@@ -5565,10 +5568,16 @@ export interface components {
             has_hierarchy: boolean;
             /** @description Whether the organization may create its own integrations: the Environment's `organization_integrations_enabled` is on, it has a default audience, which every integration's token names, and `organization_integration_role_ids` names at least one role */
             integrations_enabled: boolean;
-            /** @description Whether the Account's plan includes single sign-on. Without it the organization's connection and domain routes answer `403 plan_feature_unavailable`. */
+            /** @description Whether the Account's plan includes single sign-on. Without it the organization's routes that add, change or turn on a connection, a binding or a domain answer `403 plan_feature_unavailable`; reading and removing what it holds still answer. */
             plan_includes_sso: boolean;
-            /** @description Whether the Account's plan includes directory sync. Without it the organization's directory routes answer `403 plan_feature_unavailable`. */
+            /** @description Whether the Account's plan includes directory sync. Without it the organization's routes that create a directory, mint or replace a token, map a group or set the grantable roles answer `403 plan_feature_unavailable`; reading and removing what it holds still answer. */
             plan_includes_scim: boolean;
+            /** @description Whether the Account's plan includes multi-factor authentication. Without it the organization's policy may turn `mfa_required` off or loosen the rules around it, but a save that turns it on or tightens it while it is on answers `403`. */
+            plan_includes_mfa: boolean;
+            /** @description Whether the organization holds a single sign-on connection of its own or a binding to a developer's connection. While it does, it can read and remove them, and its domain claims, whatever `plan_includes_sso` answers. A domain claim alone does not count: it signs nobody in. */
+            sso_in_use: boolean;
+            /** @description Whether the organization holds a live SCIM directory. While it does, it can read and remove it, its tokens and its group mappings whatever `plan_includes_scim` answers. */
+            directory_in_use: boolean;
         };
         RoleResponseDto: {
             id: string;
@@ -7782,7 +7791,7 @@ export interface components {
             password_login_enabled?: boolean;
             /** @description Enable passwordless email-OTP login for this Environment. Off by default (opt-in); persisted under `env.settings.email_otp_login_enabled`. When on, identities can sign in with an emailed 6-digit code via /login/email-otp/*. */
             email_otp_login_enabled?: boolean;
-            /** @description Enable passkey sign-in for this Environment. Off by default (opt-in); persisted under `env.settings.passkey_login_enabled`. When on, an identity holding a passkey signs in with it alone via /login/passkey/*, and the passkey counts as its second factor. */
+            /** @description Enable passkey sign-in for this Environment. Off by default (opt-in); persisted under `env.settings.passkey_login_enabled`. When on, an identity holding a passkey signs in with it alone via /login/passkey/*, and the passkey counts as its second factor. Turning it on answers `403` (`plan_feature_unavailable`) when the Account's plan does not include passkey sign-in; turning it off is always accepted, and an Environment that has it on keeps it on any plan. */
             passkey_login_enabled?: boolean;
             /**
              * @description The languages this Environment offers on the hosted pages and in the emails it sends, as language tags. Each must be one of `available_languages` in the response, and the list must hold `default_language`. An Environment that has never saved a list offers `default_language` alone, and a new `default_language` sent without `languages` replaces it. A page or email is only ever written in an offered language.
@@ -7983,7 +7992,7 @@ export interface components {
             password_login_enabled?: boolean;
             /** @description Enable passwordless email-OTP login for this Environment. Off by default (opt-in); persisted under `env.settings.email_otp_login_enabled`. When on, identities can sign in with an emailed 6-digit code via /login/email-otp/*. */
             email_otp_login_enabled?: boolean;
-            /** @description Enable passkey sign-in for this Environment. Off by default (opt-in); persisted under `env.settings.passkey_login_enabled`. When on, an identity holding a passkey signs in with it alone via /login/passkey/*, and the passkey counts as its second factor. */
+            /** @description Enable passkey sign-in for this Environment. Off by default (opt-in); persisted under `env.settings.passkey_login_enabled`. When on, an identity holding a passkey signs in with it alone via /login/passkey/*, and the passkey counts as its second factor. Turning it on answers `403` (`plan_feature_unavailable`) when the Account's plan does not include passkey sign-in; turning it off is always accepted, and an Environment that has it on keeps it on any plan. */
             passkey_login_enabled?: boolean;
             /**
              * @description The languages this Environment offers on the hosted pages and in the emails it sends, as language tags. Each must be one of `available_languages` in the response, and the list must hold `default_language`. An Environment that has never saved a list offers `default_language` alone, and a new `default_language` sent without `languages` replaces it. A page or email is only ever written in an offered language.
@@ -8071,6 +8080,8 @@ export interface components {
              * @description When a test sign-in through a custom provider last completed. A custom provider can be enabled only while this is set.
              */
             verified_at: string | null;
+            /** @description Whether this provider, though off, holds its place in the Environment's count of providers: a custom provider that was on until a change to its discovery URL or its client turned it off, waiting for its test sign-in. An Environment counts every enabled provider and every provider holding its place against the plan's limit on social providers in each Environment, and turning a provider on is refused once that count reaches the limit, unless the provider is one of them. Turning it on again, or saving it with `enabled: false`, ends it. */
+            holds_place: boolean;
             /**
              * @description The redirect URI to register with the provider for this Environment's sign-ins.
              * @example https://auth.example.com/v1/identity/auth/social/google/callback
@@ -9088,6 +9099,14 @@ export interface components {
             audit_destinations?: boolean;
             /** @description Hosted page customization beyond the product name, logo, favicon, the two colors and the three links: design settings, fonts, dark mode, layouts, text overrides, the customer's own content, custom CSS and page templates. */
             hosted_page_customization?: boolean;
+            /** @description Organizations: on while the plan's organizations limit is not 0. */
+            organizations?: boolean;
+            /** @description Multi-factor authentication for end users: turning on a rule that requires a second factor, tightening one that is on, and adding a second factor from a session when nothing already asks for or holds one. A rule that is on and every factor already enrolled keep working without it. */
+            mfa?: boolean;
+            /** @description Passkey sign-in: turning it on for an Environment. An Environment that has it on keeps it without the feature, and its people keep signing in with their passkeys. */
+            passkey_sign_in?: boolean;
+            /** @description Removing the attribution mark: the hosted pages show no Canopy mark while the plan includes it. */
+            brand_removal?: boolean;
         };
         UsageSummaryResponseDto: {
             account_id: string;
@@ -9099,8 +9118,61 @@ export interface components {
             dimensions: components["schemas"]["UsageDimensionsDto"];
             features: components["schemas"]["PlanFeaturesDto"];
         };
+        PlanLimitsDto: {
+            /** @description How many social sign-in providers each Environment may count (every enabled provider and every custom provider holding its place while it waits for its test sign-in), or null for no limit */
+            social_providers: number | null;
+        };
+        RequiredPlansDto: {
+            /**
+             * @description The plan that turns on single sign-on.
+             * @enum {string|null}
+             */
+            sso?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on SCIM directory sync.
+             * @enum {string|null}
+             */
+            scim?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on external audit-log destinations.
+             * @enum {string|null}
+             */
+            audit_destinations?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on hosted page customization.
+             * @enum {string|null}
+             */
+            hosted_page_customization?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on organizations.
+             * @enum {string|null}
+             */
+            organizations?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on multi-factor authentication for end users.
+             * @enum {string|null}
+             */
+            mfa?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on passkey sign-in.
+             * @enum {string|null}
+             */
+            passkey_sign_in?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that allows more social sign-in providers in each Environment.
+             * @enum {string|null}
+             */
+            social_providers?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that removes the attribution mark from the hosted pages.
+             * @enum {string|null}
+             */
+            brand_removal?: "free" | "starter" | "pro" | "enterprise" | null;
+        };
         EntitlementsResponseDto: {
             features: components["schemas"]["PlanFeaturesDto"];
+            limits: components["schemas"]["PlanLimitsDto"];
+            required_plans: components["schemas"]["RequiredPlansDto"];
         };
         PlanPriceDto: {
             /** @description Price in the smallest currency unit (cents for USD), as Stripe holds it. */
@@ -13492,7 +13564,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Returns the identity's enrolled factors (TOTP and WebAuthn rows with redacted secrets), the current recovery-code generation count + remaining count, the most-recent admin-reset timestamp, and the Environments where their next sign-in asks for a second factor. */
+            /** @description Returns the identity's enrolled factors (TOTP and WebAuthn rows with redacted secrets), the current recovery-code generation count + remaining count, the most recent admin reset that removed a factor, and the Environments where their next sign-in asks for a second factor. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -13603,7 +13675,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Hard-deletes every enrolled factor, marks the current recovery-code generation redeemed, deletes every trusted-device row, and stamps `mfa_admin_reset_at`. The identity must re-enroll on next login. */
+            /** @description Hard-deletes every enrolled factor, marks the current recovery-code generation redeemed, deletes every trusted-device row, and, when the identity held at least one factor, stamps `mfa_admin_reset_at`; a reset of someone who held none clears the rest and stamps nothing. The identity must re-enroll on next login. */
             204: {
                 headers: {
                     [name: string]: unknown;
@@ -19613,7 +19685,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            /** @description The caller lacks `hierarchy.manage`, or the Account's plan does not include organizations (`plan_feature_unavailable`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19624,10 +19696,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "message": "The caller lacks `hierarchy.manage`, or the Account's plan does not include organizations (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations",
-                     *         "method": "GET"
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -19655,7 +19727,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description Organizations are not enabled on this Environment, another organization already holds this external_id, or the plan's organization limit is reached. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            /** @description Organizations are not enabled on this Environment (`organization.not_enabled`), another organization already holds this external_id (`organization.external_id_conflict`), or the Account's plan includes organizations up to a limit and it is reached (`plan_limit_exceeded`, with the plan's `limit`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -19666,7 +19738,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "Organizations are not enabled on this Environment, another organization already holds this external_id, or the plan's organization limit is reached. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "message": "Organizations are not enabled on this Environment (`organization.not_enabled`), another organization already holds this external_id (`organization.external_id_conflict`), or the Account's plan includes organizations up to a limit and it is reached (`plan_limit_exceeded`, with the plan's `limit`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations",
                      *         "method": "POST"
@@ -20478,7 +20550,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the request turns `require_sso` on and the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, the request turns `require_sso` on and the Account's plan does not include SSO, or the request turns `mfa_required` on, or tightens the MFA rules while the organization's or its Environment's rule is on, and the plan does not include multi-factor authentication (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20489,7 +20561,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the request turns `require_sso` on and the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, the request turns `require_sso` on and the Account's plan does not include SSO, or the request turns `mfa_required` on, or tightens the MFA rules while the organization's or its Environment's rule is on, and the plan does not include multi-factor authentication (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/policy",
                      *         "method": "PATCH"
@@ -20740,7 +20812,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20751,7 +20823,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/policy/sso-recovery-codes",
                      *         "method": "POST"
@@ -20914,7 +20986,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20925,7 +20997,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection/test",
                      *         "method": "POST"
@@ -21026,7 +21098,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21037,7 +21109,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection/test/{testId}",
                      *         "method": "GET"
@@ -21137,7 +21209,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21148,7 +21220,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/domains",
                      *         "method": "GET"
@@ -21252,7 +21324,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21263,7 +21335,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/domains",
                      *         "method": "POST"
@@ -21385,7 +21457,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21396,7 +21468,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/domains/{domain}/verify",
                      *         "method": "POST"
@@ -21535,7 +21607,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21546,7 +21618,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/domains/{domain}",
                      *         "method": "DELETE"
@@ -21667,7 +21739,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21678,7 +21750,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connections",
                      *         "method": "GET"
@@ -21782,7 +21854,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21793,7 +21865,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connections",
                      *         "method": "POST"
@@ -21911,7 +21983,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -21922,7 +21994,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connections/{connectionId}",
                      *         "method": "DELETE"
@@ -23227,7 +23299,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23238,7 +23310,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
                      *         "method": "GET"
@@ -23363,7 +23435,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23374,10 +23446,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
-                     *         "method": "GET"
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -23491,7 +23563,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23502,7 +23574,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
                      *         "method": "GET"
@@ -23629,7 +23701,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23640,10 +23712,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
-                     *         "method": "GET"
+                     *         "method": "PATCH"
                      *       }
                      *     }
                      */
@@ -23763,7 +23835,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23774,10 +23846,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/organizations/{id}/sso-connection",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/organizations/{id}/sso-connection/activate",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -23902,7 +23974,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23913,7 +23985,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
                      *         "method": "GET"
@@ -24082,7 +24154,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24093,10 +24165,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/organizations/{id}/sso-connection",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/organizations/{id}/sso-connection/import-metadata",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -24214,7 +24286,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24225,7 +24297,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
                      *         "method": "GET"
@@ -24346,7 +24418,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24357,7 +24429,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
                      *         "method": "GET"
@@ -24457,7 +24529,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24468,7 +24540,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connection",
                      *         "method": "GET"
@@ -24589,7 +24661,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24600,7 +24672,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
                      *         "method": "GET"
@@ -24700,7 +24772,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24711,10 +24783,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
-                     *         "method": "GET"
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -24828,7 +24900,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24839,7 +24911,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
                      *         "method": "GET"
@@ -24939,7 +25011,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -24950,7 +25022,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
                      *         "method": "GET"
@@ -25059,7 +25131,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25070,10 +25142,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/organizations/{id}/directory",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/organizations/{id}/directory/tokens",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -25243,7 +25315,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25254,10 +25326,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/organizations/{id}/directory",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/organizations/{id}/directory/tokens/{tokenId}/rotate",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -25414,7 +25486,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25425,7 +25497,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
                      *         "method": "GET"
@@ -25525,7 +25597,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25536,7 +25608,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
                      *         "method": "GET"
@@ -25636,7 +25708,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25647,7 +25719,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory",
                      *         "method": "GET"
@@ -25751,7 +25823,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description Only the application owner may change this list. An organization's own administrator can read it, not change it, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description Only the application owner may change this list. An organization's own administrator can read it, not change it, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -25762,7 +25834,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "Only the application owner may change this list. An organization's own administrator can read it, not change it, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "Only the application owner may change this list. An organization's own administrator can read it, not change it, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory/grantable-roles",
                      *         "method": "PUT"
@@ -26015,7 +26087,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller may not manage this organization, or the Environment does not let organizations create integrations (`organization.integrations_disabled`) */
+            /** @description The caller may not manage this organization, the Environment does not let organizations create integrations (`organization.integrations_disabled`), or the caller is an organization's own administrator, signed in with their own token, and the plan's machine-credential allowance is reached (`auth.not_available`, which names no plan) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -26026,7 +26098,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller may not manage this organization, or the Environment does not let organizations create integrations (`organization.integrations_disabled`)",
+                     *         "message": "The caller may not manage this organization, the Environment does not let organizations create integrations (`organization.integrations_disabled`), or the caller is an organization's own administrator, signed in with their own token, and the plan's machine-credential allowance is reached (`auth.not_available`, which names no plan)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/oauth-clients",
                      *         "method": "POST"
@@ -26057,7 +26129,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The Environment has no default audience, the organization already holds as many integrations as it may, another of its integrations has this name, or the plan's machine-credential allowance is reached. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            /** @description The Environment has no default audience, the organization already holds as many integrations as it may, another of its integrations has this name, or the plan's machine-credential allowance is reached for an API key or an administrator (`plan_limit_exceeded`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26068,7 +26140,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The Environment has no default audience, the organization already holds as many integrations as it may, another of its integrations has this name, or the plan's machine-credential allowance is reached. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "message": "The Environment has no default audience, the organization already holds as many integrations as it may, another of its integrations has this name, or the plan's machine-credential allowance is reached for an API key or an administrator (`plan_limit_exceeded`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/oauth-clients",
                      *         "method": "POST"
@@ -28108,7 +28180,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28119,7 +28191,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory/groups",
                      *         "method": "GET"
@@ -28226,7 +28298,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28237,10 +28309,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/organizations/{id}/directory/groups",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/organizations/{id}/directory/groups/{groupId}/mapping",
+                     *         "method": "PUT"
                      *       }
                      *     }
                      */
@@ -28361,7 +28433,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this route checks */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -28372,7 +28444,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this route checks",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/directory/groups",
                      *         "method": "GET"
@@ -34200,7 +34272,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The caller lacks `application.manage`, or `copy_from` names an Environment whose MFA rule is on and the Account's plan does not include multi-factor authentication, or one with passkey sign-in on and the plan does not include passkey sign-in, or one with organizations on, or with `organizations_create_on_signup` or `organizations_membership_required` on, and the plan does not include organizations (`plan_feature_unavailable`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -34211,10 +34283,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The caller lacks `application.manage`, or `copy_from` names an Environment whose MFA rule is on and the Account's plan does not include multi-factor authentication, or one with passkey sign-in on and the plan does not include passkey sign-in, or one with organizations on, or with `organizations_create_on_signup` or `organizations_membership_required` on, and the plan does not include organizations (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/applications",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/applications/{id}/environments",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -34839,7 +34911,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller does not hold both `application.manage` and `auth_settings.manage`: an import replaces the target's sign-in policy and custom claims */
+            /** @description The caller does not hold both `application.manage` and `auth_settings.manage`: an import replaces the target's sign-in policy and custom claims. Also answered when the payload turns `mfa_required` on, or tightens the MFA rules while the target's rule is on, and the Account's plan does not include multi-factor authentication, or turns `passkey_login_enabled` on where the target has it off and the plan does not include passkey sign-in, or turns `organizations_create_on_signup` or `organizations_membership_required` on where the target has it off and the plan does not include organizations (`plan_feature_unavailable`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -34850,7 +34922,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller does not hold both `application.manage` and `auth_settings.manage`: an import replaces the target's sign-in policy and custom claims",
+                     *         "message": "The caller does not hold both `application.manage` and `auth_settings.manage`: an import replaces the target's sign-in policy and custom claims. Also answered when the payload turns `mfa_required` on, or tightens the MFA rules while the target's rule is on, and the Account's plan does not include multi-factor authentication, or turns `passkey_login_enabled` on where the target has it off and the plan does not include passkey sign-in, or turns `organizations_create_on_signup` or `organizations_membership_required` on where the target has it off and the plan does not include organizations (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}/import",
                      *         "method": "POST"
@@ -35105,7 +35177,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The caller lacks `auth_settings.manage`, or the request turns `mfa_required` on, or tightens the MFA rules while the rule is on (a shorter grace period, fewer remembered-device days, a kind dropped from the allowed factors, `mfa_after_sso` from `exempt` to `require`), and the Account's plan does not include multi-factor authentication, or the request turns `passkey_login_enabled` on and the plan does not include passkey sign-in, or turns `organizations_create_on_signup` or `organizations_membership_required` on and the plan does not include organizations (`plan_feature_unavailable`). Turning the rule off, loosening it, turning passkey sign-in off, turning either organization setting off or sending it as stored, and setting the WebAuthn relying party are always accepted */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -35116,10 +35188,10 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The caller lacks `auth_settings.manage`, or the request turns `mfa_required` on, or tightens the MFA rules while the rule is on (a shorter grace period, fewer remembered-device days, a kind dropped from the allowed factors, `mfa_after_sso` from `exempt` to `require`), and the Account's plan does not include multi-factor authentication, or the request turns `passkey_login_enabled` on and the plan does not include passkey sign-in, or turns `organizations_create_on_signup` or `organizations_membership_required` on and the plan does not include organizations (`plan_feature_unavailable`). Turning the rule off, loosening it, turning passkey sign-in off, turning either organization setting off or sending it as stored, and setting the WebAuthn relying party are always accepted",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-settings",
-                     *         "method": "GET"
+                     *         "method": "PATCH"
                      *       }
                      *     }
                      */
@@ -35352,7 +35424,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The provider changed since it was read, or another request added it first (`version_mismatch`), a custom provider is added to an Environment that already holds 20 (`social.provider_limit`), or a custom provider is enabled before a test sign-in through it has completed (`social.oidc_not_verified`) */
+            /** @description The provider changed since it was read, or another request added it first (`version_mismatch`); a custom provider is added to an Environment that already holds 20, a bound on every plan (`social.provider_limit`); the provider is turned on in an Environment that already counts as many providers as the Account's plan allows in each Environment, with the plan's `limit`, the Environment's count as `used` and the `required_plan` that lifts it (`plan_limit_exceeded`); or a custom provider is enabled before a test sign-in through it has completed (`social.oidc_not_verified`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -35363,7 +35435,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The provider changed since it was read, or another request added it first (`version_mismatch`), a custom provider is added to an Environment that already holds 20 (`social.provider_limit`), or a custom provider is enabled before a test sign-in through it has completed (`social.oidc_not_verified`)",
+                     *         "message": "The provider changed since it was read, or another request added it first (`version_mismatch`); a custom provider is added to an Environment that already holds 20, a bound on every plan (`social.provider_limit`); the provider is turned on in an Environment that already counts as many providers as the Account's plan allows in each Environment, with the plan's `limit`, the Environment's count as `used` and the `required_plan` that lifts it (`plan_limit_exceeded`); or a custom provider is enabled before a test sign-in through it has completed (`social.oidc_not_verified`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/social-providers/{providerSlug}",
                      *         "method": "PUT"
@@ -36520,7 +36592,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller does not hold `hierarchy.manage` */
+            /** @description The caller does not hold `hierarchy.manage`, or the request turns the container on and the Account's plan does not include organizations (`plan_feature_unavailable`). Turning it off is accepted on every plan */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36531,7 +36603,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller does not hold `hierarchy.manage`",
+                     *         "message": "The caller does not hold `hierarchy.manage`, or the request turns the container on and the Account's plan does not include organizations (`plan_feature_unavailable`). Turning it off is accepted on every plan",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/access-model/organizations",
                      *         "method": "PUT"
@@ -36739,7 +36811,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36750,7 +36822,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -36848,7 +36920,7 @@ export interface operations {
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -36984,7 +37056,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36995,7 +37067,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -37088,7 +37160,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37099,7 +37171,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -37237,8 +37309,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}",
+                     *         "method": "PATCH"
                      *       }
                      *     }
                      */
@@ -37369,8 +37441,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}/activate",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -37493,7 +37565,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37504,7 +37576,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -37664,7 +37736,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37675,7 +37747,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -37791,8 +37863,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}/oauth-clients/{clientId}",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -37905,7 +37977,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37916,7 +37988,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -38032,8 +38104,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}/oauth-clients/{clientId}",
+                     *         "method": "PATCH"
                      *       }
                      *     }
                      */
@@ -38149,7 +38221,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38160,7 +38232,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -38255,7 +38327,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38266,7 +38338,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -38342,7 +38414,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38353,7 +38425,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -38468,8 +38540,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}/environments/{environmentId}",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -38581,7 +38653,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38592,7 +38664,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -38728,8 +38800,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}/environments/{environmentId}",
+                     *         "method": "PATCH"
                      *       }
                      *     }
                      */
@@ -38858,7 +38930,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38869,7 +38941,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -38983,8 +39055,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/connections/{id}/test",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -39079,7 +39151,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39090,7 +39162,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -39187,7 +39259,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39198,7 +39270,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -39293,7 +39365,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39304,7 +39376,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -39395,8 +39467,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/domains",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -39503,8 +39575,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/sso/connections",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/sso/domains/{domain}/verify",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -39636,7 +39708,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39647,7 +39719,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include single sign-on (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "GET"
@@ -40181,7 +40253,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -40192,7 +40264,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/scim-tokens",
                      *         "method": "GET"
@@ -40292,7 +40364,7 @@ export interface operations {
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/scim-tokens",
-                     *         "method": "GET"
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -40429,7 +40501,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -40440,7 +40512,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/scim-tokens",
                      *         "method": "GET"
@@ -40541,8 +40613,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/scim-tokens",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/scim-tokens/{id}/rotate",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -40698,7 +40770,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -40709,7 +40781,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/scim-tokens",
                      *         "method": "GET"
@@ -40798,7 +40870,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -40809,7 +40881,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/scim-groups",
                      *         "method": "GET"
@@ -40907,8 +40979,8 @@ export interface operations {
                      *         "code": "auth.forbidden",
                      *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
-                     *         "path": "/api/v1/scim-groups",
-                     *         "method": "GET"
+                     *         "path": "/api/v1/scim-groups/{id}/mapping",
+                     *         "method": "PUT"
                      *       }
                      *     }
                      */
@@ -41024,7 +41096,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`) */
+            /** @description The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -41035,7 +41107,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it; or the Account's plan does not include SCIM (`plan_feature_unavailable`)",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `sso` scope, an Environment API key (`sso.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/scim-groups",
                      *         "method": "GET"
@@ -47410,7 +47482,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The plan's feature map alone (`sso`, `scim`, `audit_destinations`, `hosted_page_customization`), honoring the effective grace-period plan and Enterprise overrides. Membership-gated rather than `billing.view`: every member's dashboard needs it to decide which surfaces to render. */
+            /** @description The plan's feature map (`sso`, `scim`, `audit_destinations`, `brand_removal`, `hosted_page_customization`, `organizations`, `mfa`, `passkey_sign_in`), the limits the dashboards show (`limits`, a number or null for no limit) and, for each feature that is off and each limit that is a number, the plan that lifts it (`required_plans`, null when no plan does), honoring the effective grace-period plan and Enterprise overrides. No usage counts. */
             200: {
                 headers: {
                     [name: string]: unknown;

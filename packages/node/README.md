@@ -298,6 +298,12 @@ The organizations themselves are wrapped on the client: provision a tenant,
 manage its members and invitations, tighten its sign-in policy, bind its
 identity provider, and set up its directory sync.
 
+Some of this depends on the Account's plan: creating an organization, and
+requiring a second factor or single sign-on in its policy. Where the plan
+does not include one, the call is refused with `plan_feature_unavailable`,
+and the error's `data.required_plan` names the plan that does. Everything
+inside an organization that already exists works on every plan.
+
 ```ts
 const acme = await canopy.organizations.create({ name: "Acme Corp" });
 
