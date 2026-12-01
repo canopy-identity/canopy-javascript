@@ -94,6 +94,13 @@ export interface EnrolledFactor {
 export interface AccountFactor extends EnrolledFactor {
   /** The Environment's (or organization's) policy still accepts this factor. */
   allowed: boolean;
+  /**
+   * Whether it counts as a second factor for this session: listed under
+   * two-step verification (`true`) or under how the person signs in
+   * (`false`). An enrolled second factor always counts; where MFA is
+   * required, every passkey counts too.
+   */
+  counts_as_second_factor: boolean;
 }
 
 /** An authenticator app enrollment begun: show the secret, then `verifyTotpEnrollment`. */

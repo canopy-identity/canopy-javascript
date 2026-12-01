@@ -30,23 +30,25 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HOSTED_LIMIT = 20_000;
 
 /**
- * What marks each form in a bundle. The sign-in form draws the hosted pages'
- * `hp-*` classes. The account form has no marker until it ships: set it here,
- * and the sign-in form apps start failing if they hold the account form.
+ * What marks each form in a bundle: the event each dispatches, which only
+ * its own code holds. Both forms draw the hosted pages' `hp-*` classes from
+ * the parts they share, so those mark the shared parts, which an app holds
+ * only with a form.
  */
 const MARKERS = {
-  "sign-in form": /\bhp-[a-z]/,
-  "account form": undefined,
+  "sign-in form": /canopy-sign-in:signed-in/,
+  "account form": /canopy-account:session-ended/,
+  "form parts": /\bhp-[a-z]/,
 };
 
 /** Imported by the apps but provided by the app itself, never measured. */
 const EXTERNAL = ["react", "react-dom", "react/jsx-runtime", "next/navigation"];
 
 /**
- * The apps. `holds` names the form the app imports, which must be in its
- * bundle (otherwise a marker that stopped matching would pass every check);
- * every other form in `MARKERS` must be absent. `limit` caps the minified
- * size. A new form's app is one more line.
+ * The apps. `holds` names what the app imports, which must be in its bundle
+ * (otherwise a marker that stopped matching would pass every check); every
+ * other marker in `MARKERS` must be absent. `limit` caps the minified size.
+ * A new form's app is one more line.
  */
 const APPS = [
   {
@@ -64,7 +66,20 @@ const APPS = [
     name: "browser: sign-in form",
     source: `import { mountSignIn } from "@canopy-io/browser/sign-in-form";
       globalThis.app = mountSignIn(document.body, { publishableKey: "pk", baseUrl: "https://b" });`,
-    holds: "sign-in form",
+    holds: ["sign-in form", "form parts"],
+  },
+  {
+    name: "browser: account form",
+    source: `import { mountAccount } from "@canopy-io/browser/account-form";
+      globalThis.app = mountAccount(document.body, { publishableKey: "pk", baseUrl: "https://b" });`,
+    holds: ["account form", "form parts"],
+  },
+  {
+    name: "browser: sign-in form and account form",
+    source: `import { mountSignIn } from "@canopy-io/browser/sign-in-form";
+      import { mountAccount } from "@canopy-io/browser/account-form";
+      globalThis.app = [mountSignIn, mountAccount];`,
+    holds: ["sign-in form", "account form", "form parts"],
   },
   {
     name: "react: provider and hooks",
@@ -75,7 +90,7 @@ const APPS = [
     name: "react: sign-in form",
     source: `import { SignInForm } from "@canopy-io/react/sign-in-form";
       globalThis.app = SignInForm;`,
-    holds: "sign-in form",
+    holds: ["sign-in form", "form parts"],
   },
   {
     name: "nextjs: client session",
@@ -86,7 +101,7 @@ const APPS = [
     name: "nextjs: sign-in form",
     source: `import { SignInForm } from "@canopy-io/nextjs/sign-in-form";
       globalThis.app = SignInForm;`,
-    holds: "sign-in form",
+    holds: ["sign-in form", "form parts"],
   },
 ];
 
@@ -191,12 +206,13 @@ for (const app of APPS) {
       }
 
       const held = marker.test(code);
+      const imported = (app.holds ?? []).includes(form);
 
-      if (form === app.holds && !held) {
+      if (imported && !held) {
         notes.push(`does not hold the ${form} it imports`);
       }
 
-      if (form !== app.holds && held) {
+      if (!imported && held) {
         notes.push(`holds the ${form}, which it never imports`);
       }
     }

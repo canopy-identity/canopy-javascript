@@ -2,13 +2,15 @@
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type * as Main from "@canopy-io/browser";
+import type * as Account from "@canopy-io/browser/account-form";
 import type * as Form from "@canopy-io/browser/sign-in-form";
 
 type Entry = typeof Main;
 type FormEntry = typeof Form;
+type AccountEntry = typeof Account;
 
 const require = createRequire(import.meta.url);
 
@@ -17,12 +19,16 @@ const require = createRequire(import.meta.url);
  * picks the ESM build and `require` the CommonJS one. Both read the built
  * package through its own name, so the `exports` map is what is tested.
  */
-const loaders: [string, () => Promise<{ main: Entry; form: FormEntry }>][] = [
+const loaders: [
+  string,
+  () => Promise<{ main: Entry; form: FormEntry; account: AccountEntry }>,
+][] = [
   [
     "ESM",
     async () => ({
       main: await import("@canopy-io/browser"),
       form: await import("@canopy-io/browser/sign-in-form"),
+      account: await import("@canopy-io/browser/account-form"),
     }),
   ],
   [
@@ -31,6 +37,7 @@ const loaders: [string, () => Promise<{ main: Entry; form: FormEntry }>][] = [
       Promise.resolve({
         main: require("@canopy-io/browser") as Entry,
         form: require("@canopy-io/browser/sign-in-form") as FormEntry,
+        account: require("@canopy-io/browser/account-form") as AccountEntry,
       }),
   ],
 ];
@@ -148,21 +155,81 @@ describe.each(loaders)("the %s entries", (_format, load) => {
   });
 });
 
-describe("the built form entry", () => {
-  const cjs = require.resolve("@canopy-io/browser/sign-in-form");
-  const esm = cjs.replace(/\.cjs$/, ".js");
+describe.each(loaders)("the %s account form entry", (_format, load) => {
+  it("shares one CanopyAuthError: the form knows a refusal from the main entry's class", async () => {
+    const { main, account } = await load();
+    const host = document.createElement("div");
 
-  it.each([esm, cjs])(
-    "carries no copy of the main entry's classes (%s)",
-    (path) => {
-      const file = readFileSync(path, "utf8");
+    document.body.appendChild(host);
 
-      expect(file).not.toMatch(/class extends Error|class CanopyAuthError/);
-      expect(file).not.toMatch(/CanopyDirectClient = class/);
-    },
-  );
+    // No session: the form says the session has ended only when the refusal
+    // is `instanceof` its own `CanopyAuthError`, so this shows only when the
+    // form's class is the main entry's.
+    const client = {
+      ...fakeClient(() => Promise.reject(new Error("unused"))),
+      getSnapshot: () => ({
+        status: "signed-out",
+        claims: null,
+        identity: null,
+        error: null,
+      }),
+      subscribe: () => () => undefined,
+      getSecurity: () =>
+        Promise.reject(new main.CanopyAuthError("login_required")),
+      getProfile: () => Promise.reject(new Error("unused")),
+      listMfaFactors: () => Promise.resolve([]),
+      listTrustedDevices: () => Promise.resolve([]),
+      listSessions: () => Promise.resolve({ items: [], pagination: {} }),
+      listLinkedAccounts: () => Promise.resolve([]),
+    };
+    const ended = vi.fn();
+    const handle = account.mountAccount(host, {
+      client: client as unknown as Main.CanopyDirectClient,
+      onSessionEnded: ended,
+    });
 
-  it("loads the main entry in CommonJS rather than bundling it", () => {
-    expect(readFileSync(cjs, "utf8")).toContain("require('./index.cjs')");
+    await handle.ready;
+
+    expect(host.querySelector("h1")?.textContent).toBe(
+      "T(authHosted.mfaManage.expired_title)",
+    );
+    expect(ended).toHaveBeenCalledWith({ reason: "ended" });
+    handle.unmount();
+  });
+});
+
+describe.each(["sign-in-form", "account-form"])(
+  "the built %s entry",
+  (entry) => {
+    const cjs = require.resolve(`@canopy-io/browser/${entry}`);
+    const esm = cjs.replace(/\.cjs$/, ".js");
+
+    it.each([esm, cjs])(
+      "carries no copy of the main entry's classes (%s)",
+      (path) => {
+        const file = readFileSync(path, "utf8");
+
+        expect(file).not.toMatch(/class extends Error|class CanopyAuthError/);
+        expect(file).not.toMatch(/CanopyDirectClient = class/);
+      },
+    );
+
+    it("loads the main entry in CommonJS rather than bundling it", () => {
+      expect(readFileSync(cjs, "utf8")).toContain("require('./index.cjs')");
+    });
+  },
+);
+
+describe("the entries' exports", () => {
+  it("keeps the account form out of the main entry and the sign-in form's", async () => {
+    const main = await import("@canopy-io/browser");
+    const form = await import("@canopy-io/browser/sign-in-form");
+    const account = await import("@canopy-io/browser/account-form");
+
+    expect("mountAccount" in main).toBe(false);
+    expect("mountAccount" in form).toBe(false);
+    expect("mountSignIn" in account).toBe(false);
+    expect(typeof account.mountAccount).toBe("function");
+    expect(account.SESSION_ENDED_EVENT).toBe("canopy-account:session-ended");
   });
 });

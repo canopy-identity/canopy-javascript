@@ -952,6 +952,34 @@ describe("configuration", () => {
     expect(second).toEqual(text);
   });
 
+  it("reads the account form's words by its name, held apart from the sign-in form's", async () => {
+    const h = harness({
+      "config/text": (call) =>
+        json(
+          {
+            data: {
+              language: "fr",
+              direction: "ltr",
+              texts: { form: new URL(call.url).searchParams.get("form") ?? "" },
+              refusals: {},
+            },
+          },
+          200,
+          { etag: `"${new URL(call.url).searchParams.get("form") ?? "s"}"` },
+        ),
+    });
+
+    const account = await h.client.getText("fr", { form: "account" });
+    const signIn = await h.client.getText("fr");
+
+    expect(h.calls[0]?.url).toBe(
+      `${BASE}/v1/identity/auth/config/text?publishable_key=${KEY}&language=fr&form=account`,
+    );
+    expect(h.calls[1]?.headers.get("if-none-match")).toBeNull();
+    expect(account.texts["form"]).toBe("account");
+    expect(signIn.texts["form"]).toBe("");
+  });
+
   it("does the same for the CSS", async () => {
     const h = harness({
       "config/css": (call) =>
@@ -2218,6 +2246,20 @@ describe("the account calls", () => {
       ).toEqual([PROOF, PROOF, null]);
     });
 
+    it("is dropped by clearStepUp, which sends nothing", async () => {
+      const h = await signedInWithProof({ "change-password": message });
+      const sent = h.calls.length;
+
+      h.client.clearStepUp();
+
+      expect(h.client.hasStepUp()).toBe(false);
+      expect(h.calls).toHaveLength(sent);
+
+      await h.client.changePassword({ currentPassword: "a", newPassword: "b" });
+
+      expect(h.calls.at(-1)?.headers.get("x-mfa-step-up-token")).toBeNull();
+    });
+
     it("is gone after sign-out, and after a new sign-in", async () => {
       const h = await signedInWithProof({ "change-password": message });
 
@@ -2400,7 +2442,7 @@ describe("the account calls", () => {
       expect(h.storage.items.size).toBe(0);
     });
 
-    it("reports the error a link's return carries", async () => {
+    it("reports the error a link's return carries, naming the provider it was started for", async () => {
       const h = await linkStarted();
       const before = h.calls.length;
 
@@ -2411,6 +2453,7 @@ describe("the account calls", () => {
       expect(result).toMatchObject({
         status: "error",
         error: { code: "social.provider_account_in_use" },
+        provider: "google",
       });
       expect(h.calls).toHaveLength(before);
       expect(h.client.isSignedIn()).toBe(true);

@@ -21,6 +21,7 @@ export {
   type DirectSessionSnapshot,
   type DirectSignInResult,
   type EmailOptions,
+  type EmbeddedFormName,
   type MfaEnrollmentFactor,
   type MfaFactor,
   type SignInStep,

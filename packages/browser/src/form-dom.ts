@@ -70,19 +70,40 @@ const ICONS = {
   lock: `<svg ${STROKE}><rect x="4" y="8.5" width="12" height="9" rx="2"/><path d="M6.8 8.5V6.3a3.2 3.2 0 016.4 0v2.2"/></svg>`,
   copy: `<svg ${STROKE}><rect x="7" y="7" width="9.5" height="9.5" rx="1.8"/><path d="M13 7V5.3A1.8 1.8 0 0011.2 3.5H5.3A1.8 1.8 0 003.5 5.3v5.9A1.8 1.8 0 005.3 13H7"/></svg>`,
   download: `<svg ${STROKE}><path d="M10 3.5v9M6.3 9l3.7 3.7L13.7 9M4 16.5h12"/></svg>`,
+  chevron: `<svg ${STROKE}><path d="M8 5l5 5-5 5"/></svg>`,
+  signOut: `<svg ${STROKE}><path d="M8 3.5H5a1.5 1.5 0 00-1.5 1.5v10A1.5 1.5 0 005 16.5h3M12.5 13.5L16 10l-3.5-3.5M16 10H8"/></svg>`,
+  link: `<svg ${STROKE}><path d="M8.5 11.5a3.2 3.2 0 004.6 0l2.6-2.6a3.2 3.2 0 00-4.6-4.6l-1 1M11.5 8.5a3.2 3.2 0 00-4.6 0l-2.6 2.6a3.2 3.2 0 004.6 4.6l1-1"/></svg>`,
+  user: `<svg ${STROKE}><circle cx="10" cy="7" r="3.2"/><path d="M3.8 17c.6-3 3.2-4.8 6.2-4.8s5.6 1.8 6.2 4.8"/></svg>`,
+  shield: `<svg ${STROKE}><path d="M10 2.8l6 2.3v4.4c0 3.8-2.6 6.4-6 7.7-3.4-1.3-6-3.9-6-7.7V5.1z"/><path d="M7.3 10l1.9 1.9 3.6-3.8"/></svg>`,
+  laptop: `<svg ${STROKE}><rect x="4" y="4.5" width="12" height="8.5" rx="1.5"/><path d="M2.5 15.5h15"/></svg>`,
+  more: `<svg viewBox="0 0 20 20" fill="currentColor" ${MARK}><circle cx="5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/></svg>`,
+  plus: `<svg ${STROKE}><path d="M10 4.5v11M4.5 10h11"/></svg>`,
+  pencil: `<svg ${STROKE}><path d="M3.8 16.2h3.3l8.7-8.7a1.8 1.8 0 00-2.5-2.5l-8.7 8.7v2.5z"/><path d="M11.8 6.5l2.5 2.5"/></svg>`,
+  shieldOff: `<svg ${STROKE}><path d="M10 2.8l6 2.3v4.4c0 3.8-2.6 6.4-6 7.7-3.4-1.3-6-3.9-6-7.7V5.1z"/><path d="M8 8l4 4M12 8l-4 4"/></svg>`,
+  close: `<svg ${STROKE}><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>`,
+  codes: `<svg ${STROKE}><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6.5 8h7M6.5 12h4"/></svg>`,
+  question: `<svg ${STROKE}><circle cx="10" cy="10" r="7.6"/><path d="M7.9 7.8a2.2 2.2 0 014.2.9c0 1.5-2.1 1.8-2.1 3M10 14.1v.1"/></svg>`,
   canopy: `<svg viewBox="0 0 28 28" fill="none" ${MARK}><circle cx="14" cy="8.5" r="2.6" fill="currentColor"/><circle cx="8.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><circle cx="19.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><path d="M14 11v3M14 14H8.5v2.6M14 14h5.5v2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/></svg>`,
 } as const;
 
 export type FormIcon = keyof typeof ICONS;
 
 /** The icons that point along the line of text, turned around right to left. */
-const DIRECTIONAL: ReadonlySet<FormIcon> = new Set<FormIcon>(["back"]);
+const DIRECTIONAL: ReadonlySet<FormIcon> = new Set<FormIcon>([
+  "back",
+  "chevron",
+  "signOut",
+]);
 
-export function icon(name: FormIcon): Element {
+/** An icon, with a class on its root when one is given. */
+export function icon(name: FormIcon, className?: string): Element {
   const svg = parsed(ICONS[name]);
+  const classes = [className, DIRECTIONAL.has(name) ? "hp-mirror" : undefined]
+    .filter(Boolean)
+    .join(" ");
 
-  if (DIRECTIONAL.has(name)) {
-    svg.setAttribute("class", "hp-mirror");
+  if (classes) {
+    svg.setAttribute("class", classes);
   }
 
   return svg;
@@ -161,6 +182,14 @@ export interface FieldOptions {
   after?: string | undefined;
   under?: Node | undefined;
   reveal?: { show: string; hide: string } | undefined;
+  /**
+   * Shows the field as its saved value with a pencil at its end, opened for
+   * typing by the pencil, with a cancel in its place and a Save beside it.
+   * `value` is what was saved, which cancel puts back; the field's own
+   * `value` may be what the person typed.
+   */
+  edit?:
+    { value: string; edit: string; cancel: string; save: string } | undefined;
   extra?: Attributes | undefined;
 }
 
@@ -203,7 +232,7 @@ export function field(options: FieldOptions): Field {
 
   const box = h("div", { class: classes }, input);
 
-  if (options.reveal) {
+  if (options.reveal && !options.edit) {
     const { show, hide } = options.reveal;
     const toggle = h(
       "button",
@@ -241,7 +270,7 @@ export function field(options: FieldOptions): Field {
     hintId
       ? h("p", { class: "hp-hint", id: hintId }, options.hint ?? "")
       : null,
-    box,
+    options.edit ? editable(box, input, options.id, options.edit) : box,
     errorId
       ? h(
           "p",
@@ -257,6 +286,84 @@ export function field(options: FieldOptions): Field {
   );
 
   return { element, input };
+}
+
+/**
+ * A field's input shown as its saved value until its pencil opens it, as
+ * the hosted pages' kit script draws it: the pencil turns to a cancel that
+ * puts the saved value back, and its Save shows while it is open. A field
+ * that was refused, or that holds what was typed, opens as it was left.
+ */
+function editable(
+  box: HTMLElement,
+  input: HTMLInputElement,
+  id: string,
+  labels: { value: string; edit: string; cancel: string; save: string },
+): HTMLElement {
+  const toggle = h(
+    "button",
+    {
+      type: "button",
+      class: "hp-edit__toggle",
+      "data-hp-edit-toggle": true,
+      "aria-controls": id,
+      "aria-label": labels.edit,
+      "data-hp-cancel": labels.cancel,
+    },
+    icon("pencil"),
+    icon("close"),
+  );
+  const save = button(labels.save, {
+    small: true,
+    attributes: { "data-hp-edit-save": true },
+  });
+  const element = h(
+    "div",
+    { class: "hp-edit", "data-hp-edit": true, "data-hp-value": labels.value },
+    box,
+    save,
+  );
+  const open = (on: boolean): void => {
+    element.classList.toggle("hp-edit--editing", on);
+    input.readOnly = !on;
+    save.hidden = !on;
+    toggle.setAttribute("aria-label", on ? labels.cancel : labels.edit);
+  };
+  const start = (): void => {
+    open(true);
+    input.focus();
+    input.select();
+  };
+  const cancel = (): void => {
+    input.value = labels.value;
+    open(false);
+    toggle.focus();
+  };
+
+  box.appendChild(toggle);
+  open(
+    input.getAttribute("aria-invalid") === "true" ||
+      input.value !== labels.value,
+  );
+  toggle.addEventListener("click", () => {
+    if (input.readOnly) {
+      start();
+    } else {
+      cancel();
+    }
+  });
+  input.addEventListener("click", () => {
+    if (input.readOnly) {
+      start();
+    }
+  });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !input.readOnly) {
+      cancel();
+    }
+  });
+
+  return element;
 }
 
 /** A one-time code input: monospaced, numeric keyboard unless `alphanumeric`. */
@@ -283,8 +390,11 @@ export function codeField(
 export function button(
   text: string,
   options: {
-    variant?: "primary" | "secondary";
+    /** `danger` for an action that ends or removes something. */
+    variant?: "primary" | "secondary" | "danger";
     type?: "submit" | "button";
+    small?: boolean;
+    icon?: FormIcon;
     attributes?: Attributes;
   } = {},
 ): HTMLButtonElement {
@@ -292,9 +402,10 @@ export function button(
     "button",
     {
       type: options.type ?? "submit",
-      class: `hp-button hp-button--${options.variant ?? "primary"}`,
+      class: `hp-button hp-button--${options.variant ?? "primary"}${options.small ? " hp-button--small" : ""}`,
       ...options.attributes,
     },
+    options.icon ? icon(options.icon) : null,
     text,
   );
 }
@@ -571,4 +682,577 @@ export function busyLabel(element: HTMLButtonElement, text: string): void {
     h("span", { class: "hp-spinner", "aria-hidden": "true" }),
     text,
   );
+}
+
+/**
+ * A link the hosted page draws as an `<a>`, which inside the form moves
+ * between screens rather than leaving the page: the same element, so the
+ * hosted stylesheet styles it, with `href="#"` so it takes focus and
+ * answers Enter, and the navigation it would make prevented.
+ */
+export function anchor(
+  attributes: Attributes,
+  onClick: () => void,
+  ...children: Child[]
+): HTMLAnchorElement {
+  const element = h("a", { href: "#", ...attributes }, ...children);
+
+  element.addEventListener("click", (event) => {
+    event.preventDefault();
+    onClick();
+  });
+
+  return element;
+}
+
+/** A link that reads as text and moves between screens, as the hosted pages' `<a class="hp-link">`. */
+export function textAnchor(
+  text: string,
+  onClick: () => void,
+  options: { back?: boolean } = {},
+): HTMLAnchorElement {
+  return anchor(
+    { class: "hp-link" },
+    onClick,
+    options.back ? icon("back") : null,
+    text,
+  );
+}
+
+/** The link back to the page this one was opened from, above the heading. */
+export function backLink(text: string, onClick: () => void): HTMLAnchorElement {
+  return anchor({ class: "hp-back" }, onClick, icon("back"), text);
+}
+
+/** A titled set of fields, such as the step-up. */
+export function fieldset(legend: string, ...children: Child[]): HTMLElement {
+  return h(
+    "fieldset",
+    { class: "hp-fieldset" },
+    h("legend", {}, legend),
+    ...children,
+  );
+}
+
+/** One of several choices, as plain radio buttons in a group. */
+export interface RadioChoice {
+  value: string;
+  text: string;
+  checked: boolean;
+}
+
+/** Several choices under one name, as a radio group named by `label`. */
+export function radioChoices(
+  label: string,
+  name: string,
+  items: RadioChoice[],
+  onChange: (value: string) => void,
+): HTMLElement {
+  return h(
+    "div",
+    { class: "hp-choices", role: "radiogroup", "aria-label": label },
+    ...items.map((item) => {
+      const input = h("input", { type: "radio", name, value: item.value });
+
+      input.checked = item.checked;
+      input.addEventListener("change", () => onChange(item.value));
+
+      return h("label", { class: "hp-check" }, input, h("span", {}, item.text));
+    }),
+  );
+}
+
+/** A large choice that leads onward. */
+export function choice(
+  iconName: FormIcon,
+  title: string,
+  detail: string,
+  onClick: () => void,
+): HTMLAnchorElement {
+  return anchor(
+    { class: "hp-choice" },
+    onClick,
+    h("span", { class: "hp-choice__icon" }, icon(iconName)),
+    h(
+      "span",
+      { class: "hp-choice__text" },
+      h("span", { class: "hp-choice__title" }, title),
+      h("span", { class: "hp-choice__detail" }, detail),
+    ),
+    icon("chevron", "hp-choice__chevron"),
+  );
+}
+
+/** A row in a list, such as a method, a session or a device. */
+export interface ListRowOptions {
+  title: string;
+  detail?: string | undefined;
+  /** Badges after the title, such as "This device"; a warning one is amber. */
+  badges?: { text: string; tone?: "warning" }[] | undefined;
+  /** The row's icon tile: an icon or a provider mark. */
+  icon?: Element | undefined;
+  /** The row's action: a `rowButton`, a `rowLink` or a `rowMenu`. */
+  action?: Node | undefined;
+}
+
+export function listRow(options: ListRowOptions): HTMLElement {
+  return h(
+    "div",
+    { class: "hp-row" },
+    options.icon ? h("span", { class: "hp-row__icon" }, options.icon) : null,
+    h(
+      "span",
+      { class: "hp-row__text" },
+      h(
+        "span",
+        { class: "hp-row__title" },
+        options.title,
+        ...(options.badges ?? []).map((badge) =>
+          h(
+            "span",
+            {
+              class: `hp-badge${badge.tone ? ` hp-badge--${badge.tone}` : ""}`,
+            },
+            badge.text,
+          ),
+        ),
+      ),
+      options.detail
+        ? h("span", { class: "hp-row__detail" }, options.detail)
+        : null,
+    ),
+    options.action,
+  );
+}
+
+/** A row's one action, a small button at the row's end that opens a screen, drawn as the hosted `<a>`. */
+export function rowButton(
+  text: string,
+  onClick: () => void,
+): HTMLAnchorElement {
+  return anchor(
+    {
+      class: "hp-button hp-button--secondary hp-button--small hp-row__button",
+    },
+    onClick,
+    text,
+  );
+}
+
+/** A quiet text action at a row's end, for one less weighty than a button. */
+export function rowLink(text: string, onClick: () => void): HTMLAnchorElement {
+  return anchor({ class: "hp-row__link" }, onClick, text);
+}
+
+/**
+ * A link drawn as a button, as the hosted pages' `linkButton`: an action
+ * that leaves the screen, such as Cancel.
+ */
+export function linkButton(
+  text: string,
+  onClick: () => void,
+  variant: "primary" | "secondary" = "primary",
+): HTMLAnchorElement {
+  return anchor({ class: `hp-button hp-button--${variant}` }, onClick, text);
+}
+
+/**
+ * A section's own action, a small button for a list's footer or an empty
+ * list's placeholder, drawn as the hosted `<a>`: `danger` for one that ends
+ * or removes something.
+ */
+export function sectionButton(
+  text: string,
+  onClick: () => void,
+  options: {
+    variant?: "primary" | "secondary" | "danger";
+    icon?: FormIcon;
+  } = {},
+): HTMLAnchorElement {
+  return anchor(
+    {
+      class: `hp-button hp-button--${options.variant ?? "secondary"} hp-button--small`,
+    },
+    onClick,
+    options.icon ? icon(options.icon) : null,
+    text,
+  );
+}
+
+/** A state pill beside a section's title: on, or off in amber. */
+export function stateBadge(text: string, tone: "on" | "off"): HTMLElement {
+  return h(
+    "span",
+    { class: `hp-badge${tone === "off" ? " hp-badge--warning" : ""}` },
+    text,
+  );
+}
+
+/**
+ * One item of a `rowMenu`: one that opens a screen, or one that acts at once
+ * (`acts`), which the hosted pages post from a form of its own.
+ */
+export interface RowMenuItem {
+  text: string;
+  onClick: () => void;
+  acts?: boolean;
+  danger?: boolean;
+}
+
+/** A row's "⋯" menu, opened by a `<details>`; `label` names it ("iPhone actions"). */
+export function rowMenu(label: string, items: RowMenuItem[]): HTMLElement {
+  return h(
+    "details",
+    { class: "hp-menu" },
+    h(
+      "summary",
+      { class: "hp-menu__toggle", "aria-label": label },
+      icon("more"),
+    ),
+    h(
+      "div",
+      { class: "hp-menu__list" },
+      ...items.map((item) => {
+        const classes = `hp-menu__item${item.danger ? " hp-menu__item--danger" : ""}`;
+
+        if (!item.acts) {
+          return anchor({ class: classes }, item.onClick, item.text);
+        }
+
+        const element = h(
+          "form",
+          {},
+          h("button", { type: "submit", class: classes }, item.text),
+        );
+
+        element.addEventListener("submit", (event) => {
+          event.preventDefault();
+          item.onClick();
+        });
+
+        return element;
+      }),
+    ),
+  );
+}
+
+/** One of the tabs between sibling screens. */
+export interface PageTab {
+  text: string;
+  icon: FormIcon;
+  current: boolean;
+  onClick: () => void;
+}
+
+/** Tabs between sibling screens, the current one marked. */
+export function pageTabs(label: string, tabs: PageTab[]): HTMLElement {
+  return h(
+    "nav",
+    { class: "hp-tabs", "aria-label": label },
+    ...tabs.map((tab) =>
+      anchor(
+        {
+          class: "hp-tab",
+          "aria-current": tab.current ? "page" : undefined,
+        },
+        tab.onClick,
+        icon(tab.icon),
+        tab.text,
+      ),
+    ),
+  );
+}
+
+/** Rows in one bordered list. */
+export function rows(...items: Node[]): HTMLElement {
+  return h("div", { class: "hp-rows" }, ...items);
+}
+
+/** Rows in one bordered list that ends in a footer: a note, and the section's actions. */
+export function rowsWithFooter(
+  items: Node[],
+  footer: { note: Child[]; actions?: Node | null | undefined },
+): HTMLElement {
+  return h(
+    "div",
+    { class: "hp-rows" },
+    ...items,
+    h(
+      "div",
+      { class: "hp-rows__foot" },
+      h("span", { class: "hp-rows__note" }, ...footer.note),
+      footer.actions
+        ? h("span", { class: "hp-rows__actions" }, footer.actions)
+        : null,
+    ),
+  );
+}
+
+/**
+ * A footer note's text with each count in it bold: `text` is the words with
+ * each count's place marked by `marks`, as the hosted pages draw it.
+ */
+export function noteWithCounts(
+  text: string,
+  marks: Record<string, number>,
+): Child[] {
+  const parts: Child[] = [];
+  const pattern = /%%(\w+)%%/g;
+
+  let at = 0;
+
+  for (const match of text.matchAll(pattern)) {
+    parts.push(text.slice(at, match.index));
+    parts.push(h("b", {}, String(marks[match[1] as string] ?? "")));
+    at = match.index + match[0].length;
+  }
+
+  parts.push(text.slice(at));
+
+  return parts.filter((part) => part !== "");
+}
+
+/** An empty list's placeholder: an icon, a title, a line, and its action inside. */
+export function emptyState(options: {
+  icon?: FormIcon;
+  title: string;
+  detail?: string;
+  action?: Node;
+}): HTMLElement {
+  return h(
+    "div",
+    { class: "hp-empty" },
+    options.icon
+      ? h("span", { class: "hp-empty__icon" }, icon(options.icon))
+      : null,
+    h("p", { class: "hp-empty__title" }, options.title),
+    options.detail
+      ? h("p", { class: "hp-empty__detail" }, options.detail)
+      : null,
+    options.action
+      ? h("div", { class: "hp-empty__actions" }, options.action)
+      : null,
+  );
+}
+
+/**
+ * A titled section of a settings screen: an icon and a title, a line saying
+ * what it holds, set in line with the title, and its content.
+ */
+export function section(
+  title: string,
+  detail: string | null,
+  content: Node,
+  options: { icon?: FormIcon; badge?: Node } = {},
+): HTMLElement {
+  return h(
+    "section",
+    { class: "hp-section" },
+    h(
+      "div",
+      { class: "hp-section__head" },
+      h(
+        "div",
+        {},
+        h(
+          "h2",
+          {},
+          options.icon ? icon(options.icon) : null,
+          title,
+          options.badge,
+        ),
+        detail
+          ? h(
+              "p",
+              {
+                class: `hp-section__detail${options.icon ? " hp-section__detail--inset" : ""}`,
+              },
+              detail,
+            )
+          : null,
+      ),
+    ),
+    content,
+  );
+}
+
+/** Whether this browser can run a WebAuthn ceremony. */
+export function webAuthnAvailable(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.PublicKeyCredential === "function"
+  );
+}
+
+/** Hyphenated words, each kept on one line in a heading. */
+const HYPHENATED = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+/gu;
+
+/**
+ * A heading's text with each hyphenated word kept on one line, as the
+ * hosted pages draw it. Balanced wrapping still breaks at a hyphen, which
+ * on a narrow card leaves "two-" on one line and "factor" on the next.
+ */
+export function headingNodes(heading: string): (Node | string)[] {
+  const nodes: (Node | string)[] = [];
+
+  let at = 0;
+
+  for (const match of heading.matchAll(HYPHENATED)) {
+    const start = match.index;
+
+    if (start > at) {
+      nodes.push(heading.slice(at, start));
+    }
+
+    nodes.push(h("span", { class: "hp-nowrap" }, match[0]));
+    at = start + match[0].length;
+  }
+
+  if (at < heading.length) {
+    nodes.push(heading.slice(at));
+  }
+
+  return nodes;
+}
+
+/**
+ * The support, terms and privacy links the branding sets, and the
+ * attribution mark while it stays, as the hosted pages' footer draws them.
+ * Nothing when there are none.
+ */
+export function footerLinks(
+  branding: Record<string, unknown>,
+  get: (key: string) => string,
+): HTMLElement | null {
+  const items: HTMLElement[] = [];
+  const entries: [unknown, string][] = [
+    [branding["support_url"], "authHosted.shell.needHelp"],
+    [branding["terms_url"], "authHosted.shell.terms"],
+    [branding["privacy_url"], "authHosted.shell.privacy"],
+  ];
+
+  for (const [href, key] of entries) {
+    if (typeof href === "string" && href !== "") {
+      items.push(h("a", { href, target: "_blank", rel: "noopener" }, get(key)));
+    }
+  }
+
+  if (branding["attribution"] === true) {
+    const label = get("authHosted.shell.attribution");
+
+    items.push(
+      h(
+        "span",
+        {
+          class: "hp-attribution",
+          role: "img",
+          "aria-label": label,
+          title: label,
+        },
+        icon("canopy"),
+      ),
+    );
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return h("footer", { class: "hp-footer" }, ...items);
+}
+
+/** The logo or the product's name above the heading, as the hosted card draws it. */
+export function brandMark(
+  branding: Record<string, unknown>,
+): HTMLElement | null {
+  const text = (key: string): string | null => {
+    const value = branding[key];
+
+    return typeof value === "string" && value !== "" ? value : null;
+  };
+  const logo = branding["hosted_logo"] === "hide" ? null : text("logo_url");
+  const productName = text("product_name");
+  const shownName =
+    branding["hosted_product_name"] === "hide" ? null : productName;
+  const image = (src: string, alt: string): HTMLElement => {
+    const dark = text("logo_dark_url");
+    const scheme = branding["color_scheme"];
+    const img = h("img", {
+      src: dark && scheme === "dark" ? dark : src,
+      alt,
+    });
+
+    if (!dark || scheme === "light" || scheme === "dark") {
+      return img;
+    }
+
+    return h(
+      "picture",
+      {},
+      h("source", { srcset: dark, media: "(prefers-color-scheme: dark)" }),
+      img,
+    );
+  };
+  const wordmark = (name: string) => h("span", { class: "hp-wordmark" }, name);
+
+  if (logo && branding["logo_kind"] === "icon") {
+    return h(
+      "div",
+      { class: "hp-brand hp-brand--icon" },
+      image(logo, shownName ? "" : (productName ?? "")),
+      shownName ? wordmark(shownName) : null,
+    );
+  }
+
+  if (logo) {
+    return h("div", { class: "hp-brand" }, image(logo, productName ?? ""));
+  }
+
+  if (shownName) {
+    return h("div", { class: "hp-brand" }, wordmark(shownName));
+  }
+
+  return null;
+}
+
+/**
+ * The stylesheets the forms on this page wear, each added once and removed
+ * with the last form that wears it, whichever form that is.
+ */
+const STYLESHEETS = new Map<
+  string,
+  { element: HTMLStyleElement; users: number }
+>();
+
+/** Add `css` to the page for one more form, or count one more form wearing it. */
+export function wearStylesheet(css: string): void {
+  const held = STYLESHEETS.get(css);
+
+  if (held) {
+    held.users += 1;
+
+    return;
+  }
+
+  const element = document.createElement("style");
+
+  element.textContent = css;
+  document.head.appendChild(element);
+  STYLESHEETS.set(css, { element, users: 1 });
+}
+
+/** One form stops wearing `css`; the last one to stop takes it out of the page. */
+export function dropStylesheet(css: string): void {
+  const held = STYLESHEETS.get(css);
+
+  if (!held) {
+    return;
+  }
+
+  held.users -= 1;
+
+  if (held.users === 0) {
+    held.element.remove();
+    STYLESHEETS.delete(css);
+  }
 }

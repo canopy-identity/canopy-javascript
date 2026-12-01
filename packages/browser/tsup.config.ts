@@ -11,6 +11,7 @@ type EsbuildPlugin = NonNullable<Options["esbuildPlugins"]>[number];
 const entry = {
   index: "src/index.ts",
   "sign-in-form": "src/sign-in-form.ts",
+  "account-form": "src/account-form.ts",
 };
 
 /**

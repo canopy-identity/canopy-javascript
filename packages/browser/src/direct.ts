@@ -164,7 +164,13 @@ export type DirectSignInResult =
   /** A social account `linkSocialAccount` started is now linked; `provider` is its slug. */
   | { status: "linked"; provider: string; returnTo: string | undefined }
   /** The provider or Canopy refused the social or SSO sign-in, or the link. */
-  | { status: "error"; error: CanopyAuthError; returnTo: string | undefined }
+  | {
+      status: "error";
+      error: CanopyAuthError;
+      returnTo: string | undefined;
+      /** For a refused link: the slug of the provider `linkSocialAccount` named. */
+      provider?: string;
+    }
   /** Nobody is signed in. */
   | { status: "signed-out" };
 
@@ -220,7 +226,13 @@ export interface DirectAuthConfig {
   default_language: string;
 }
 
-/** The sign-in form's words in one language, from `GET config/text`. */
+/**
+ * An embedded form, by the name the API reads its words under: `sign-in`
+ * (signing in and up) or `account` (the signed-in person's own account).
+ */
+export type EmbeddedFormName = "sign-in" | "account";
+
+/** An embedded form's words in one language, from `GET config/text`. */
 export interface DirectAuthText {
   language: string;
   direction: "ltr" | "rtl";
@@ -292,8 +304,8 @@ interface Pending {
   returnTo?: string;
   /** The organization a social or SSO sign-in starts the session in. */
   organization?: string;
-  /** The redirect links a social account rather than signing in. */
-  link?: true;
+  /** The redirect links a social account rather than signing in: its provider's slug. */
+  link?: string;
 }
 
 interface Call {
@@ -541,15 +553,19 @@ export class CanopyDirectClient {
   }
 
   /**
-   * The sign-in form's words in `language` (the Environment's default
-   * without one). A copy already held is asked for with its tag, and kept
-   * when the API answers that it has not changed.
+   * An embedded form's words in `language` (the Environment's default
+   * without one): the sign-in form's, or with `form: "account"` the account
+   * form's. A copy already held is asked for with its tag, and kept when the
+   * API answers that it has not changed.
    */
-  async getText(language?: string): Promise<DirectAuthText> {
-    const key = language ?? "";
+  async getText(
+    language?: string,
+    options: { form?: EmbeddedFormName } = {},
+  ): Promise<DirectAuthText> {
+    const key = `${options.form ?? "sign-in"}\n${language ?? ""}`;
     const held = await this.#conditional(
       "config/text",
-      { publishable_key: this.#publishableKey, language },
+      { publishable_key: this.#publishableKey, language, form: options.form },
       this.#texts.get(key),
     );
 
@@ -1008,8 +1024,8 @@ export class CanopyDirectClient {
     // sign-in's `state` never accepts `linked`, a link's never an `sso_token`.
     if (
       !pending ||
-      (linked !== null && pending.link !== true) ||
-      (params.has("sso_token") && pending.link === true)
+      (linked !== null && pending.link === undefined) ||
+      (params.has("sso_token") && pending.link !== undefined)
     ) {
       return {
         result: this.#failed(
@@ -1019,7 +1035,7 @@ export class CanopyDirectClient {
           ),
           undefined,
         ),
-        link: pending?.link === true,
+        link: pending?.link !== undefined,
       };
     }
 
@@ -1027,8 +1043,12 @@ export class CanopyDirectClient {
 
     if (error) {
       return {
-        result: this.#failed(new CanopyAuthError(error), pending.returnTo),
-        link: pending.link === true,
+        result: this.#failed(
+          new CanopyAuthError(error),
+          pending.returnTo,
+          pending.link,
+        ),
+        link: pending.link !== undefined,
       };
     }
 
@@ -1445,6 +1465,15 @@ export class CanopyDirectClient {
     return this.#stepUp.current(this.#now()) !== undefined;
   }
 
+  /**
+   * Drop the step-up proof held, so the next call that needs one asks for
+   * it again. Sends nothing; the proof stays valid at the API until it
+   * expires, but this client no longer sends it.
+   */
+  clearStepUp(): void {
+    this.#stepUp.clear();
+  }
+
   /** The social provider accounts the person signs in with. */
   listLinkedAccounts(): Promise<LinkedAccount[]> {
     return this.#account.listLinkedAccounts();
@@ -1475,7 +1504,7 @@ export class CanopyDirectClient {
       },
     );
     const pending: Pending = {
-      link: true,
+      link: provider,
       ...(options.returnTo === undefined ? {} : { returnTo: options.returnTo }),
     };
 
@@ -1780,10 +1809,17 @@ export class CanopyDirectClient {
   #failed(
     error: CanopyAuthError,
     returnTo: string | undefined,
+    // For a refused link: the provider it named.
+    provider?: string,
   ): DirectSignInResult {
     this.#setSnapshot(this.#session ? "signed-in" : "signed-out", error);
 
-    return { status: "error", error, returnTo };
+    return {
+      status: "error",
+      error,
+      returnTo,
+      ...(provider === undefined ? {} : { provider }),
+    };
   }
 
   #setSnapshot(

@@ -90,6 +90,33 @@ form.unmount();
 
 The form does not navigate after a sign-in: `onSignedIn` decides what follows. The rest of the app reads the session from the same `direct` client.
 
+## Embedded account form
+
+`mountAccount` draws Canopy's account screens inside an element of your page, through the Direct API, for the person signed in there: the hosted security pages, in the Environment's words, languages and styles. It shows what the person may do and nothing else: an action they cannot take is not drawn.
+
+The setup is the sign-in form's. If you offer linking social accounts, the page that holds the form must also be one of the Environment's **Redirect URLs**.
+
+```ts
+import { createCanopyDirectClient } from "@canopy-io/browser";
+import { mountAccount } from "@canopy-io/browser/account-form";
+
+const direct = createCanopyDirectClient({
+  publishableKey: "<web publishable key>",
+  baseUrl: "https://auth.example.com",
+});
+
+const account = mountAccount(document.getElementById("account")!, {
+  client: direct,
+  onSessionEnded: () => location.assign("/sign-in"),
+});
+
+// Once per page load, after the form is mounted: restores the session and
+// finishes a social account link the page came back from.
+await direct.start();
+```
+
+The form reads what each screen needs when it opens, and after each change reads again what changed; it holds no copy of its own and runs no timer. A change that needs the person to prove themselves again asks for it first ("Verify it's you"), with the proofs `getSecurity().step_up_proofs` lists, every time, as the hosted pages do: the form drops the proof when the change is done or the person leaves it, and never carries one from one action to the next. Emails it sends are written in the language the form is shown in. With no session, or once the session ends while it is open (signing out everywhere included), it says so, calls `onSessionEnded` and dispatches `canopy-account:session-ended` from its root; it does not navigate.
+
 ## API
 
 **Hosted Login client** (`createCanopyBrowserClient`)
@@ -113,6 +140,11 @@ The form does not navigate after a sign-in: `onSignedIn` decides what follows. T
 - Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where social and SSO sign-in come back to), `onSignedIn` and `onScreenChange`.
 - The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. After a sign-in the form also dispatches `canopy-sign-in:signed-in` from its root.
 - Where the Environment requires CAPTCHA, the form shows `<canopy-captcha>`: load its script from `<publicBaseUrl>/auth/static/canopy-captcha.js`. This package exports its types (`CanopyCaptchaElement` and its events).
+
+**Embedded account form** (`mountAccount(element, options)`, from `@canopy-io/browser/account-form`)
+
+- Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"security"` or `"profile"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where linking a social account comes back to), `onSessionEnded` (called with `{ reason: "ended" | "signed-out-everywhere" }`) and `onScreenChange`.
+- The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. When the session has ended the form also dispatches `canopy-account:session-ended` (`SESSION_ENDED_EVENT`) from its root.
 
 ## Permissions
 
@@ -158,7 +190,7 @@ await direct.regenerateRecoveryCodes();
 - **Emailed links:** `checkEmailVerificationLink(token)` and `checkPasswordResetLink(token)` say what a link would do without spending it, and `resendVerificationLink(token)` mails a new one in place of an expired one.
 - **Organizations:** `switchOrganization(id)` moves the session into another of the person's organizations and answers like a sign-in step, a second factor included.
 
-**The step-up proof.** Changing a password, the email, a factor, the recovery codes or a linked account asks the person to prove themselves again first. `stepUpWithTotp`, `stepUpWithRecoveryCode`, `stepUpWithPassword`, `stepUpWithEmailCode` (after `sendStepUpEmailCode`) and `stepUpWithPasskey` each answer with `expires_at`, and `getSecurity().step_up_proofs` says which to offer. The client holds the proof in memory only, never in `sessionStorage` or `localStorage`, and sends it as `x-mfa-step-up-token` on exactly the calls the API reads it on. It checks the expiry when a call is made, with no timer, and drops the proof once it has expired, on sign-out, and whenever the session ends or changes organization. `hasStepUp()` says whether one is held. A call made without one is refused with the API's code: step up and call again.
+**The step-up proof.** Changing a password, the email, a factor, the recovery codes or a linked account asks the person to prove themselves again first. `stepUpWithTotp`, `stepUpWithRecoveryCode`, `stepUpWithPassword`, `stepUpWithEmailCode` (after `sendStepUpEmailCode`) and `stepUpWithPasskey` each answer with `expires_at`, and `getSecurity().step_up_proofs` says which to offer. The client holds the proof in memory only, never in `sessionStorage` or `localStorage`, and sends it as `x-mfa-step-up-token` on exactly the calls the API reads it on. It checks the expiry when a call is made, with no timer, and drops the proof once it has expired, on sign-out, and whenever the session ends or changes organization. `hasStepUp()` says whether one is held, and `clearStepUp()` drops it, sending nothing, so the next call that needs one asks again. A call made without one is refused with the API's code: step up and call again.
 
 With `session: "server"`, these calls go to `baseUrl`, your server, with no token, as the sign-in calls do; your server adds the person's token. The calls that send an email take a `language`, the one your form is shown in: `signUp`, `requestEmailCode`, `resendVerificationEmail`, `requestPasswordReset`, `requestPasswordResetCode`, `sendMfaEmailCode` and `resendVerificationLink` when signing in, and `requestEmailChange`, `sendStepUpEmailCode`, `verifyTotpEnrollment`, `addSecurityKey`, `addSignInPasskey`, `removeMfaFactor`, `regenerateRecoveryCodes` and `acceptInvitation` on the account. The email is written in it when the Environment offers that language, as on the hosted pages. `signInWithEmailCode`, `signInWithSocial` and `signInWithSso` take an `organization` to start the session in.
 

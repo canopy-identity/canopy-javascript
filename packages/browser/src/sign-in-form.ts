@@ -16,6 +16,7 @@ import { CanopyAuthError, createCanopyDirectClient } from "./index.js";
 import {
   alert,
   body,
+  brandMark,
   busyLabel,
   button,
   checkbox,
@@ -26,13 +27,16 @@ import {
   customContent,
   divider,
   downloadLink,
+  dropStylesheet,
   type Field,
   field,
+  footerLinks,
   footnote,
   form,
   type FormIcon,
   group,
   h,
+  headingNodes,
   icon,
   links,
   methodRows,
@@ -41,6 +45,8 @@ import {
   qrBlock,
   step,
   textLink,
+  wearStylesheet,
+  webAuthnAvailable,
 } from "./form-dom.js";
 import {
   chooseLanguage,
@@ -230,26 +236,10 @@ const REFUSAL_ICONS: Record<LinkRefusal, FormIcon> = {
 /** The page each emailed link opens, when the Environment sends links to this app. */
 const LINK_PATHS = { verify: "/verify-email", reset: "/reset-password" };
 
-/**
- * The stylesheets the forms on this page wear, each added once and removed
- * with the last form that wears it.
- */
-const STYLESHEETS = new Map<
-  string,
-  { element: HTMLStyleElement; users: number }
->();
-
 /** The words last read in each language, for the message a failed load shows. */
 const HELD_TEXTS = new Map<string, DirectAuthText>();
 
 let mounted = 0;
-
-function webAuthnAvailable(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.PublicKeyCredential === "function"
-  );
-}
 
 function codeOf(error: unknown): string | undefined {
   return error instanceof CanopyAuthError ? error.code : undefined;
@@ -281,85 +271,6 @@ export function mountSignIn(
   options: MountSignInOptions,
 ): SignInFormHandle {
   return new SignInForm(element, options).handle();
-}
-
-/** Hyphenated words, each kept on one line in a heading. */
-const HYPHENATED = /[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)+/gu;
-
-/**
- * A heading's text with each hyphenated word kept on one line, as the
- * hosted pages draw it. Balanced wrapping still breaks at a hyphen, which
- * on a narrow card leaves "two-" on one line and "factor" on the next.
- */
-function headingNodes(heading: string): (Node | string)[] {
-  const nodes: (Node | string)[] = [];
-
-  let at = 0;
-
-  for (const match of heading.matchAll(HYPHENATED)) {
-    const start = match.index;
-
-    if (start > at) {
-      nodes.push(heading.slice(at, start));
-    }
-
-    nodes.push(h("span", { class: "hp-nowrap" }, match[0]));
-    at = start + match[0].length;
-  }
-
-  if (at < heading.length) {
-    nodes.push(heading.slice(at));
-  }
-
-  return nodes;
-}
-
-/**
- * The support, terms and privacy links the branding sets, and the
- * attribution mark while it stays, as the hosted pages' footer draws them.
- * Nothing when there are none.
- */
-function footerLinks(
-  branding: Record<string, unknown>,
-  words: Words,
-): HTMLElement | null {
-  const items: HTMLElement[] = [];
-  const entries: [unknown, string][] = [
-    [branding["support_url"], "authHosted.shell.needHelp"],
-    [branding["terms_url"], "authHosted.shell.terms"],
-    [branding["privacy_url"], "authHosted.shell.privacy"],
-  ];
-
-  for (const [href, key] of entries) {
-    if (typeof href === "string" && href !== "") {
-      items.push(
-        h("a", { href, target: "_blank", rel: "noopener" }, words.get(key)),
-      );
-    }
-  }
-
-  if (branding["attribution"] === true) {
-    const label = words.get("authHosted.shell.attribution");
-
-    items.push(
-      h(
-        "span",
-        {
-          class: "hp-attribution",
-          role: "img",
-          "aria-label": label,
-          title: label,
-        },
-        icon("canopy"),
-      ),
-    );
-  }
-
-  if (items.length === 0) {
-    return null;
-  }
-
-  return h("footer", { class: "hp-footer" }, ...items);
 }
 
 class SignInForm {
@@ -498,18 +409,7 @@ class SignInForm {
       return;
     }
 
-    const held = STYLESHEETS.get(css);
-
-    if (held) {
-      held.users += 1;
-    } else {
-      const element = document.createElement("style");
-
-      element.textContent = css;
-      document.head.appendChild(element);
-      STYLESHEETS.set(css, { element, users: 1 });
-    }
-
+    wearStylesheet(css);
     this.#stylesheet = css;
   }
 
@@ -629,16 +529,8 @@ class SignInForm {
     this.#disposed = true;
     this.#root.remove();
 
-    const css = this.#stylesheet;
-    const held = css === undefined ? undefined : STYLESHEETS.get(css);
-
-    if (css !== undefined && held) {
-      held.users -= 1;
-
-      if (held.users === 0) {
-        held.element.remove();
-        STYLESHEETS.delete(css);
-      }
+    if (this.#stylesheet !== undefined) {
+      dropStylesheet(this.#stylesheet);
     }
   }
 
@@ -721,63 +613,14 @@ class SignInForm {
         customContent("notice", branding["notice_html"]),
         this.#card,
         customContent("footer", branding["footer_html"]),
-        words ? footerLinks(branding, words) : null,
+        words ? footerLinks(branding, (key) => words.get(key)) : null,
       ].filter((node): node is HTMLElement => node !== null),
     );
   }
 
   /** The logo or the product's name above the heading, as the hosted card draws it. */
   #brand(): HTMLElement | null {
-    const branding = this.#config?.branding ?? {};
-    const text = (key: string): string | null => {
-      const value = branding[key];
-
-      return typeof value === "string" && value !== "" ? value : null;
-    };
-    const logo = branding["hosted_logo"] === "hide" ? null : text("logo_url");
-    const productName = text("product_name");
-    const shownName =
-      branding["hosted_product_name"] === "hide" ? null : productName;
-    const image = (src: string, alt: string): HTMLElement => {
-      const dark = text("logo_dark_url");
-      const scheme = branding["color_scheme"];
-      const img = h("img", {
-        src: dark && scheme === "dark" ? dark : src,
-        alt,
-      });
-
-      if (!dark || scheme === "light" || scheme === "dark") {
-        return img;
-      }
-
-      return h(
-        "picture",
-        {},
-        h("source", { srcset: dark, media: "(prefers-color-scheme: dark)" }),
-        img,
-      );
-    };
-    const wordmark = (name: string) =>
-      h("span", { class: "hp-wordmark" }, name);
-
-    if (logo && branding["logo_kind"] === "icon") {
-      return h(
-        "div",
-        { class: "hp-brand hp-brand--icon" },
-        image(logo, shownName ? "" : (productName ?? "")),
-        shownName ? wordmark(shownName) : null,
-      );
-    }
-
-    if (logo) {
-      return h("div", { class: "hp-brand" }, image(logo, productName ?? ""));
-    }
-
-    if (shownName) {
-      return h("div", { class: "hp-brand" }, wordmark(shownName));
-    }
-
-    return null;
+    return brandMark(this.#config?.branding ?? {});
   }
 
   #screen(state: State): Drawn {

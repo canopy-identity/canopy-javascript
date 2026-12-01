@@ -13,6 +13,8 @@ import { CanopyAuthError } from "./index.js";
 export const FALLBACK_WORDS = {
   language: "en",
   message: "The sign-in form couldn't load.",
+  /** The account form's, the hosted pages' own English for anything that went wrong. */
+  accountMessage: "Something went wrong. Please try again.",
   retry: "Try again",
 } as const;
 
