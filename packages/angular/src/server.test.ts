@@ -22,7 +22,7 @@ import {
   CanopySignedOutDirective,
 } from "./directives";
 import { provideCanopy } from "./provide-canopy";
-import { CanopySignInFormComponent } from "./sign-in-form";
+import { CanopySignInFormComponent } from "../sign-in-form/src/sign-in-form";
 
 /**
  * Rendered as Angular renders a page on the server: in Node, with no

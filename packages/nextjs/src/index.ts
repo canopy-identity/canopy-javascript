@@ -6,11 +6,8 @@ export {
   type CanopyUser,
 } from "./auth";
 export { clientSession } from "./client-session";
-export type {
-  CanopyClientSession,
-  SignInFormConfig,
-  SignInFormProps,
-} from "./client";
+export type { CanopyClientSession } from "./client";
+export type { SignInFormConfig, SignInFormProps } from "./sign-in-form";
 export { signInFormProps } from "./sign-in-form-props";
 export {
   CanopyConfigError,

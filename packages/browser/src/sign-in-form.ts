@@ -1,14 +1,18 @@
 import type { CanopyCaptchaElement } from "./captcha.js";
-import {
-  type CanopyDirectClient,
-  createCanopyDirectClient,
-  type DirectAuthConfig,
-  type DirectAuthText,
-  type MfaEnrollmentFactor,
-  type MfaFactor,
-  type SignInStep,
+import type {
+  CanopyDirectClient,
+  DirectAuthConfig,
+  DirectAuthText,
+  MfaEnrollmentFactor,
+  MfaFactor,
+  SignInStep,
 } from "./direct.js";
-import { CanopyAuthError } from "./errors.js";
+// What the form shares with the main entry comes through that entry, never
+// from its modules: the form is built as its own entry, and taking the
+// Direct API client and the errors from `./index.js` is what makes its build
+// load the main entry's copy rather than carry a second one, so an error the
+// form throws is `instanceof` the class an app imports from the main entry.
+import { CanopyAuthError, createCanopyDirectClient } from "./index.js";
 import {
   alert,
   body,

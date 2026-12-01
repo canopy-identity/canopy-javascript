@@ -32,6 +32,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/fesm2022/canopy-io-angular.mjs"
     },
+    "./sign-in-form": {
+      "types": "./dist/sign-in-form/index.d.ts",
+      "default": "./dist/fesm2022/canopy-io-angular-sign-in-form.mjs"
+    },
     "./package.json": {
       "default": "./package.json"
     }
@@ -39,6 +43,7 @@
   "files": [
     "dist/fesm2022",
     "dist/index.d.ts",
+    "dist/sign-in-form/index.d.ts",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

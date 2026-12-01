@@ -107,7 +107,7 @@ export default canopyProxy({ protect: ["/reports"], signInPage: "/sign-in" });
 ```tsx
 // app/sign-in/page.tsx, a server component
 import { signInFormProps } from "@canopy-io/nextjs";
-import { SignInForm } from "@canopy-io/nextjs/client";
+import { SignInForm } from "@canopy-io/nextjs/sign-in-form";
 
 export default async function SignInPage({
   searchParams,
@@ -133,9 +133,12 @@ After a sign-in the form goes to `returnTo` and refreshes the route, so server c
 - `canopyProxy` and `auth()` take the settings in code instead of the environment (`issuer`, `environmentId`, `clientId`, `clientSecret`, `publishableKey`, `apiKey`, `appUrl`, `secret`), plus `scopes`, `routes`, `afterSignOutPath` and `sessionMaxAgeSec`.
 - Sign-out revokes the refresh token, clears the cookie, ends the session at Canopy and lands on `afterSignOutPath`.
 
-**Client** (`@canopy-io/nextjs/client`)
+**Sign-in form** (`@canopy-io/nextjs/sign-in-form`)
 
 - `<SignInForm>` takes `signInFormProps()` and `returnTo` (a path on this site; anything else goes to `/`), plus `onSignedIn`, `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `fallback` and `className`. Rendering again sends nothing.
+
+**Client** (`@canopy-io/nextjs/client`)
+
 - `<CanopySessionProvider session>` and `useCanopySession()` give client components the session from the server. They hold no token and send no request.
 
 ```tsx

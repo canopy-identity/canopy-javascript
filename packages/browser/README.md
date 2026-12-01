@@ -68,7 +68,8 @@ const token = await canopy.getAccessToken();
 **Example**
 
 ```ts
-import { createCanopyDirectClient, mountSignIn } from "@canopy-io/browser";
+import { createCanopyDirectClient } from "@canopy-io/browser";
+import { mountSignIn } from "@canopy-io/browser/sign-in-form";
 
 const direct = createCanopyDirectClient({
   publishableKey: "<web publishable key>",
@@ -107,7 +108,7 @@ The form does not navigate after a sign-in: `onSignedIn` decides what follows. T
 - `getAccessToken()`, `subscribe()` and `signOut()` work as on the Hosted Login client. There is no ID token: `getIdentity()` returns who signed in, `getClaims()` and `getAccessTokenClaims()` both return the access token's claims, and `getSnapshot()` is `{ status, claims, identity, error }`.
 - A method for each Direct API step (`signInWithPassword`, `signUp`, `verifyMfaCode` and the rest), for a form of your own.
 
-**Embedded form** (`mountSignIn(element, options)`)
+**Embedded form** (`mountSignIn(element, options)`, from `@canopy-io/browser/sign-in-form`)
 
 - Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where social and SSO sign-in come back to), `onSignedIn` and `onScreenChange`.
 - The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. After a sign-in the form also dispatches `canopy-sign-in:signed-in` from its root.

@@ -8,11 +8,11 @@ import {
   RequireAuth,
   SignedIn,
   SignedOut,
-  SignInForm,
   useAuth,
   useOrganizationList,
   usePermission,
 } from "./index.js";
+import { SignInForm } from "./sign-in-form-entry.js";
 
 /**
  * Rendered as a framework renders a page on the server: in Node, with no

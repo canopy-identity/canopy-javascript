@@ -1,9 +1,9 @@
+import type { CanopyDirectClient } from "@canopy-io/browser";
 import {
   mountSignIn,
-  type CanopyDirectClient,
   type MountSignInOptions,
   type SignInFormHandle,
-} from "@canopy-io/browser";
+} from "@canopy-io/browser/sign-in-form";
 import {
   useEffect,
   useRef,
@@ -44,10 +44,11 @@ interface Mounted {
 
 /**
  * Canopy's embedded sign-in form, drawn inside one `<div>` through the Direct
- * API by `mountSignIn` from `@canopy-io/browser`. It mounts once the element
- * is in the page and unmounts with the component. A new `language` or
- * `initialScreen` is passed to the form where it stands; a new client,
- * publishable key, base URL, `appearance` or `returnUrl` mounts it again.
+ * API by `mountSignIn` from `@canopy-io/browser/sign-in-form`. It mounts once
+ * the element is in the page and unmounts with the component. A new
+ * `language` or `initialScreen` is passed to the form where it stands; a new
+ * client, publishable key, base URL, `appearance` or `returnUrl` mounts it
+ * again.
  *
  * Renders the empty element (with the fallback) on the server and does
  * nothing there: the form mounts in an effect.

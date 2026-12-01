@@ -86,7 +86,8 @@ function Deal({ deal }: { deal: { id: string; teamId: string } }) {
 **Example**
 
 ```tsx
-import { createCanopyDirectClient, SignInForm } from "@canopy-io/react";
+import { createCanopyDirectClient } from "@canopy-io/react";
+import { SignInForm } from "@canopy-io/react/sign-in-form";
 import { useNavigate } from "react-router";
 
 const direct = createCanopyDirectClient({
@@ -131,7 +132,7 @@ function SignInPage() {
 - `<SignedIn>` and `<SignedOut>` render their children for a signed-in person, and once the provider knows nobody is signed in. Neither renders while it is still finding out, so a sign-in button does not flash.
 - `<RequireAuth fallback={...}>` renders its children for a signed-in person and sends anyone else to Canopy's sign-in, coming back to the same page.
 - `<Can permission nodeId fallback={...}>` renders its children when the person holds the permission, and the fallback otherwise.
-- `<SignInForm>` takes `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen`, `appearance`, `returnUrl`, `onSignedIn` and `onScreenChange`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them; and `className`, `style`, `id` and a `fallback` shown until the first screen is drawn. Rendering again with the same props sends nothing.
+- `<SignInForm>` (from `@canopy-io/react/sign-in-form`) takes `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen`, `appearance`, `returnUrl`, `onSignedIn` and `onScreenChange`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them; and `className`, `style`, `id` and a `fallback` shown until the first screen is drawn. Rendering again with the same props sends nothing.
 
 ## Permissions
 

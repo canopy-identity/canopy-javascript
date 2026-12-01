@@ -49,6 +49,16 @@
         "default": "./dist/client.cjs"
       }
     },
+    "./sign-in-form": {
+      "import": {
+        "types": "./dist/sign-in-form.d.ts",
+        "default": "./dist/sign-in-form.js"
+      },
+      "require": {
+        "types": "./dist/sign-in-form.d.cts",
+        "default": "./dist/sign-in-form.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [

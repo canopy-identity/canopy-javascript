@@ -113,10 +113,8 @@ export class DealComponent {
 ```ts
 import { Component } from "@angular/core";
 import { Router } from "@angular/router";
-import {
-  CanopySignInFormComponent,
-  createCanopyDirectClient,
-} from "@canopy-io/angular";
+import { createCanopyDirectClient } from "@canopy-io/angular";
+import { CanopySignInFormComponent } from "@canopy-io/angular/sign-in-form";
 
 const direct = createCanopyDirectClient({
   publishableKey: "<web publishable key>",
@@ -167,7 +165,7 @@ The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the g
 
 **Component**
 
-- `<canopy-sign-in-form>` (`CanopySignInFormComponent`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
+- `<canopy-sign-in-form>` (`CanopySignInFormComponent` from `@canopy-io/angular/sign-in-form`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
 
 ## Permissions
 

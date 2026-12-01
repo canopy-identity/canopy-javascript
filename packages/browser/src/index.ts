@@ -25,14 +25,6 @@ export {
   type SignInStep,
   type SsoRoute,
 } from "./direct.js";
-export {
-  mountSignIn,
-  SIGNED_IN_EVENT,
-  type MountSignInOptions,
-  type SignedInStep,
-  type SignInFormHandle,
-  type SignInScreen,
-} from "./sign-in-form.js";
 export { CROSS_SITE_COOKIE } from "./site.js";
 export type {
   AuthenticationResponseJSON,

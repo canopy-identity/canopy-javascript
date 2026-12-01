@@ -1,4 +1,4 @@
-import type * as Browser from "@canopy-io/browser";
+import type * as Browser from "@canopy-io/browser/sign-in-form";
 import { act, cleanup, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import {
@@ -20,7 +20,7 @@ const mounts = vi.hoisted(
     [] as { options: Browser.MountSignInOptions; unmount: Mock<() => void> }[],
 );
 
-vi.mock("@canopy-io/browser", async (importOriginal) => {
+vi.mock("@canopy-io/browser/sign-in-form", async (importOriginal) => {
   const actual = await importOriginal<typeof Browser>();
 
   return {

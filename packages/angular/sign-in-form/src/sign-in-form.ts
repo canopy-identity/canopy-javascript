@@ -12,14 +12,14 @@ import {
   type OnDestroy,
   type SimpleChanges,
 } from "@angular/core";
+import type { CanopyDirectClient } from "@canopy-io/browser";
 import {
   mountSignIn,
-  type CanopyDirectClient,
   type MountSignInOptions,
   type SignedInStep,
   type SignInFormHandle,
   type SignInScreen,
-} from "@canopy-io/browser";
+} from "@canopy-io/browser/sign-in-form";
 
 /** The form on the element now, and the options it was last given in place. */
 interface Mounted {
@@ -37,11 +37,11 @@ const REMOUNTING = ["client", "publishableKey", "baseUrl", "returnUrl"];
 
 /**
  * Canopy's embedded sign-in form, drawn inside this element through the
- * Direct API by `mountSignIn` from `@canopy-io/browser`. It mounts once the
- * element is rendered in a browser and unmounts with the component. A new
- * `language` or `initialScreen` is passed to the form where it stands; a new
- * client, publishable key, base URL, `appearance` or `returnUrl` mounts it
- * again.
+ * Direct API by `mountSignIn` from `@canopy-io/browser/sign-in-form`. It
+ * mounts once the element is rendered in a browser and unmounts with the
+ * component. A new `language` or `initialScreen` is passed to the form where
+ * it stands; a new client, publishable key, base URL, `appearance` or
+ * `returnUrl` mounts it again.
  *
  *   <canopy-sign-in-form [client]="direct" (signedIn)="done($event)" />
  *

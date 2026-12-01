@@ -1,5 +1,6 @@
 import type { DirectAuthText } from "./direct.js";
-import { CanopyAuthError } from "./errors.js";
+// Through the main entry, as `sign-in-form.ts` explains.
+import { CanopyAuthError } from "./index.js";
 
 /**
  * The words the sign-in form shows, read from the Environment's text by the

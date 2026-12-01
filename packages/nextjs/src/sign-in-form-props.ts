@@ -1,4 +1,4 @@
-import type { SignInFormConfig } from "./client";
+import type { SignInFormConfig } from "./sign-in-form";
 import {
   canopyOrigin,
   directKeys,
