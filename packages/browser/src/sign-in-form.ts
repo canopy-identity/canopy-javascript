@@ -535,7 +535,9 @@ class SignInForm {
         };
       }
 
-      if (result.status !== "signed-out") {
+      // A social account's link return answers the page that started it,
+      // not the form: it opens as usual.
+      if (result.status !== "signed-out" && result.status !== "linked") {
         return this.#afterStep(result, null, false);
       }
     }

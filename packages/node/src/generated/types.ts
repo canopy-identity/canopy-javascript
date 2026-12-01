@@ -2545,7 +2545,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk change role on assignments
-         * @description Reassigns a batch of existing assignments (`assignment_ids`) to a single new `role_id` in one atomic transaction. The target role must be active and non-system (`400` otherwise); each assignment is authorized as `rbac.manage_assignments` at its node, and a change that would collide with an existing identity + role + node triple returns `409`. All-or-nothing: any failure aborts the batch. Returns `200` with a `{ message }` confirmation.
+         * @description Reassigns a batch of existing assignments (`assignment_ids`) to a single new `role_id` in one atomic transaction. The target role must be active and non-system (`400` otherwise); each assignment is authorized as `rbac.manage_assignments` at its node, and a change that would collide with an existing identity + role + node triple returns `409`, as does one whose assignment changed role or node after it was read (`assignment.version_mismatch`); only `role_id` is written, so an assignment's window stays as it stands. All-or-nothing: any failure aborts the batch. Returns `200` with a `{ message }` confirmation.
          */
         post: operations["ApiAssignmentsController_bulkChangeRole"];
         delete?: never;
@@ -9077,6 +9077,8 @@ export interface components {
             used: number;
             /** @description Used / limit, capped at 1.0. 0 when limit is 0 (feature disabled) or null (no limit). */
             percent: number;
+            /** @description Whether use beyond the limit is billed as extra users rather than held at the limit. True only for `mau` on a plan that prices extra users (Starter and Pro). */
+            extra_billed: boolean;
         };
         UsageDimensionsDto: {
             /** @description Accepted dashboard seats + pending invites vs limit. */
@@ -36927,7 +36929,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The Account has reached its plan limit for end-user SSO connections.. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            /** @description The Account's Enterprise contract caps its end-user SSO connections and the cap is reached (`plan_limit_exceeded`, with `data.limit`). No self-serve plan caps them. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -36938,7 +36940,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The Account has reached its plan limit for end-user SSO connections.. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "message": "The Account's Enterprise contract caps its end-user SSO connections and the cap is reached (`plan_limit_exceeded`, with `data.limit`). No self-serve plan caps them. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/sso/connections",
                      *         "method": "POST"

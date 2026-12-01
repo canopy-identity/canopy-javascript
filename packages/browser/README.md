@@ -135,6 +135,33 @@ canopy.getPermissionState("deals.update", { nodeId: team.id });
 
 These checks decide what a page shows. Your API still verifies the access token (`TokenVerifier` in `@canopy-io/node`, with `audience` set to the public `client_id` for Hosted Login, or to the Environment's id for the Direct API) and authorizes every request it receives.
 
+## Account screens
+
+The Direct API client manages the signed-in person's own account, for an app that draws its own account pages. Each method sends one request (a passkey sends two: its options, then its answer) and holds nothing but the step-up proof. Answers are the API's own shapes, typed by this package (`AccountProfile`, `AccountSecurity`, `AccountSessionsPage`, `AccountFactor` and the rest).
+
+```ts
+const security = await direct.getSecurity();
+
+// A change that needs re-verification: step up first, then make it.
+await direct.stepUpWithTotp(code);
+await direct.regenerateRecoveryCodes();
+```
+
+- **Profile:** `getProfile()`, and `updateProfile({ firstName, lastName, version })` with the `version` the profile carried, which is refused with `409` when someone saved since. The identity the client holds follows the profile either call answers with, so `getIdentity()` and the session snapshot show a new name, or a new address after an email change, with no request of their own.
+- **Password and email:** `changePassword({ currentPassword, newPassword })`, `setPassword(newPassword)` for a person with none, `requestEmailChange({ newEmail, currentPassword })` and `confirmEmailChange(code)`.
+- **Sessions:** `listSessions({ page, take })`, `revokeSession(id)`, `revokeOtherSessions()` and `revokeAllSessions()`. Ending every session ends this one too: memory is cleared and `onSessionEnd` is called with the code `session_revoked`.
+- **Second factors:** `listMfaFactors()`, `startTotpEnrollment()` then `verifyTotpEnrollment({ enrollmentToken, code, label })`, `addSecurityKey({ label })`, `addSignInPasskey({ label })`, `removeMfaFactor(id)` and `regenerateRecoveryCodes()`. A first second factor answers with recovery codes: show them once.
+- **Trusted devices:** `listTrustedDevices()`, `revokeTrustedDevice(id)` and `revokeAllTrustedDevices()`.
+- **What the screen may offer:** `getSecurity()` names the second factors the person can add, whether they can set or change a password or the email, the step-up proofs they can give in the order to offer them, and the providers they can link.
+- **Linked accounts:** `listLinkedAccounts()`, `linkSocialAccount(provider, { returnUrl, returnTo, currentPassword })` and `unlinkSocialAccount(id, { currentPassword })`. Linking sends the browser to the provider and back to `returnUrl`, one of the Environment's **Redirect URLs**, where `start()` answers `{ status: "linked", provider, returnTo }` or `error`. The return's `state` is checked as a sign-in's is, and `start()` restores the session as on any page load.
+- **Invitations:** `getInvitation(token)` and `acceptInvitation({ token, firstName, lastName, password })`. While the invited person is signed in here, their session proves who they are and no password is needed.
+- **Emailed links:** `checkEmailVerificationLink(token)` and `checkPasswordResetLink(token)` say what a link would do without spending it, and `resendVerificationLink(token)` mails a new one in place of an expired one.
+- **Organizations:** `switchOrganization(id)` moves the session into another of the person's organizations and answers like a sign-in step, a second factor included.
+
+**The step-up proof.** Changing a password, the email, a factor, the recovery codes or a linked account asks the person to prove themselves again first. `stepUpWithTotp`, `stepUpWithRecoveryCode`, `stepUpWithPassword`, `stepUpWithEmailCode` (after `sendStepUpEmailCode`) and `stepUpWithPasskey` each answer with `expires_at`, and `getSecurity().step_up_proofs` says which to offer. The client holds the proof in memory only, never in `sessionStorage` or `localStorage`, and sends it as `x-mfa-step-up-token` on exactly the calls the API reads it on. It checks the expiry when a call is made, with no timer, and drops the proof once it has expired, on sign-out, and whenever the session ends or changes organization. `hasStepUp()` says whether one is held. A call made without one is refused with the API's code: step up and call again.
+
+With `session: "server"`, these calls go to `baseUrl`, your server, with no token, as the sign-in calls do; your server adds the person's token. The calls that send an email take a `language`, the one your form is shown in: `signUp`, `requestEmailCode`, `resendVerificationEmail`, `requestPasswordReset`, `requestPasswordResetCode`, `sendMfaEmailCode` and `resendVerificationLink` when signing in, and `requestEmailChange`, `sendStepUpEmailCode`, `verifyTotpEnrollment`, `addSecurityKey`, `addSignInPasskey`, `removeMfaFactor`, `regenerateRecoveryCodes` and `acceptInvitation` on the account. The email is written in it when the Environment offers that language, as on the hosted pages. `signInWithEmailCode`, `signInWithSocial` and `signInWithSso` take an `organization` to start the session in.
+
 ## Sessions
 
 A Hosted Login session ends a fixed time after sign-in, however often it refreshes: 30 days by default, set per Environment from 1 to 90 days (**Public app session lifetime**). Then `getAccessToken()` returns `null` and `onSessionEnd` is called.

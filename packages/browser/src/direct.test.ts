@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  type CanopyDirectClient,
   type CanopyDirectClientOptions,
   createCanopyDirectClient,
   SERVER_HELD_SESSION,
@@ -161,6 +162,7 @@ function harness(
 
   return {
     client,
+    fetch,
     calls,
     navigations,
     replaced,
@@ -1384,5 +1386,1328 @@ describe("publicBaseUrl in the browser's own session", () => {
       BASE,
     ]);
     expect(await h.client.getAccessToken()).toMatch(/\./);
+  });
+});
+
+describe("the account calls", () => {
+  const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+  const b64 = (text: string) => Buffer.from(text).toString("base64url");
+  const PROOF = "step-up-proof-1";
+  const PROFILE = {
+    id: IDENTITY.id,
+    email: IDENTITY.email,
+    first_name: "Ada",
+    last_name: "Lovelace",
+    avatar_url: null,
+    email_verified: true,
+    has_password: true,
+    email_managed_by_sso: false,
+    name_managed: false,
+    version: 4,
+    created_at: "2026-01-01T00:00:00.000Z",
+  };
+  const FACTOR = {
+    id: "factor-1",
+    type: "webauthn",
+    label: "YubiKey",
+    enrolled_at: "2026-01-01T00:00:00.000Z",
+    last_used_at: null,
+    webauthn_rp_id: "acme.test",
+    second_factor: true,
+  };
+  const ENROLLED = {
+    factor: FACTOR,
+    recovery_codes: null,
+    recovery_codes_generation: null,
+  };
+  const PAGE = {
+    items: [
+      {
+        id: "session-1",
+        ip_address: null,
+        user_agent: null,
+        is_current: true,
+        created_at: "2026-01-01T00:00:00.000Z",
+        expires_at: "2026-02-01T00:00:00.000Z",
+      },
+    ],
+    pagination: {
+      page: 2,
+      take: 50,
+      item_count: 51,
+      page_count: 2,
+      has_previous_page: true,
+      has_next_page: false,
+    },
+  };
+  const ATTESTATION = {
+    id: b64("key-1"),
+    rawId: b64("key-1"),
+    type: "public-key",
+    response: {
+      clientDataJSON: b64("client-data"),
+      attestationObject: b64("attestation"),
+      transports: ["usb"],
+    },
+    clientExtensionResults: {},
+  };
+  const ASSERTION = {
+    id: b64("cred-1"),
+    rawId: b64("cred-1"),
+    type: "public-key",
+    response: {
+      clientDataJSON: b64("client-data"),
+      authenticatorData: b64("auth-data"),
+      signature: b64("signature"),
+    },
+    clientExtensionResults: {},
+  };
+
+  const proofExpiry = () => new Date(NOW + 300_000).toISOString();
+  const stepUpAnswer = () =>
+    json({ data: { step_up_token: PROOF, expires_at: proofExpiry() } });
+  const noContent = () => new Response(null, { status: 204 });
+  const message = () => json({ data: { message: "ok" } });
+  const creationOptions = () =>
+    json({
+      data: {
+        enrollment_token: "enroll-1",
+        options: {
+          rp: { name: "Acme" },
+          user: { id: b64("user-1"), name: "ada", displayName: "Ada" },
+          challenge: b64("challenge"),
+          pubKeyCredParams: [{ alg: -7, type: "public-key" }],
+        },
+      },
+    });
+
+  function webAuthn() {
+    return {
+      get: vi.fn(() =>
+        Promise.resolve({
+          id: b64("cred-1"),
+          rawId: bytes("cred-1"),
+          type: "public-key",
+          response: {
+            clientDataJSON: bytes("client-data"),
+            authenticatorData: bytes("auth-data"),
+            signature: bytes("signature"),
+            userHandle: null,
+          },
+          getClientExtensionResults: () => ({}),
+        }),
+      ),
+      create: vi.fn(() =>
+        Promise.resolve({
+          id: b64("key-1"),
+          rawId: bytes("key-1"),
+          type: "public-key",
+          authenticatorAttachment: null,
+          response: {
+            clientDataJSON: bytes("client-data"),
+            attestationObject: bytes("attestation"),
+            getTransports: () => ["usb"],
+          },
+          getClientExtensionResults: () => ({}),
+        }),
+      ),
+    };
+  }
+
+  interface Sent {
+    route: string;
+    method: string;
+    body?: unknown;
+    query?: Record<string, string>;
+    /** The access token rides as the bearer. Default true. */
+    bearer?: boolean;
+    /** The step-up proof rides in `x-mfa-step-up-token`. */
+    stepUp?: boolean;
+    ifMatch?: string;
+    credentials?: "include";
+  }
+
+  interface Case {
+    name: string;
+    call: (client: CanopyDirectClient) => Promise<unknown>;
+    answers: Routes;
+    sends: Sent[];
+    returns?: unknown;
+  }
+
+  const CASES: Case[] = [
+    {
+      name: "getProfile",
+      call: (c) => c.getProfile(),
+      answers: { me: () => json({ data: PROFILE }) },
+      sends: [{ route: "me", method: "GET" }],
+      returns: PROFILE,
+    },
+    {
+      name: "updateProfile",
+      call: (c) =>
+        c.updateProfile({ firstName: "Ada", lastName: "King", version: 4 }),
+      answers: { me: () => json({ data: { ...PROFILE, version: 5 } }) },
+      sends: [
+        {
+          route: "me",
+          method: "PATCH",
+          body: { first_name: "Ada", last_name: "King" },
+          ifMatch: "4",
+        },
+      ],
+      returns: { ...PROFILE, version: 5 },
+    },
+    {
+      name: "getSecurity",
+      call: (c) => c.getSecurity(),
+      answers: {
+        "me/security": () => json({ data: { step_up_proofs: ["totp"] } }),
+      },
+      sends: [{ route: "me/security", method: "GET" }],
+      returns: { step_up_proofs: ["totp"] },
+    },
+    {
+      name: "changePassword",
+      call: (c) =>
+        c.changePassword({
+          currentPassword: "old one",
+          newPassword: "new one",
+        }),
+      answers: { "change-password": message },
+      sends: [
+        {
+          route: "change-password",
+          method: "POST",
+          body: { current_password: "old one", new_password: "new one" },
+          stepUp: true,
+        },
+      ],
+    },
+    {
+      name: "setPassword",
+      call: (c) => c.setPassword("a first one"),
+      answers: { "set-password": message },
+      sends: [
+        {
+          route: "set-password",
+          method: "POST",
+          body: { new_password: "a first one" },
+          stepUp: true,
+        },
+      ],
+    },
+    {
+      name: "requestEmailChange",
+      call: (c) =>
+        c.requestEmailChange({
+          newEmail: "ada@new.test",
+          currentPassword: "old one",
+        }),
+      answers: { "change-email": message },
+      sends: [
+        {
+          route: "change-email",
+          method: "POST",
+          body: { new_email: "ada@new.test", current_password: "old one" },
+          stepUp: true,
+        },
+      ],
+    },
+    {
+      name: "confirmEmailChange",
+      call: (c) => c.confirmEmailChange("123456"),
+      answers: { "change-email/confirm": message },
+      sends: [
+        {
+          route: "change-email/confirm",
+          method: "POST",
+          body: { code: "123456" },
+        },
+      ],
+    },
+    {
+      name: "listSessions",
+      call: (c) => c.listSessions({ page: 2, take: 50 }),
+      answers: { sessions: () => json(PAGE) },
+      sends: [
+        {
+          route: "sessions",
+          method: "GET",
+          query: { page: "2", take: "50" },
+        },
+      ],
+      returns: PAGE,
+    },
+    {
+      name: "revokeSession",
+      call: (c) => c.revokeSession("session/2"),
+      answers: { "sessions/session%2F2": noContent },
+      sends: [{ route: "sessions/session%2F2", method: "DELETE" }],
+    },
+    {
+      name: "revokeOtherSessions",
+      call: (c) => c.revokeOtherSessions(),
+      answers: {
+        "sessions/revoke-others": () => json({ data: { revoked_count: 2 } }),
+      },
+      sends: [{ route: "sessions/revoke-others", method: "POST", body: {} }],
+      returns: { revoked_count: 2 },
+    },
+    {
+      name: "revokeAllSessions",
+      call: (c) => c.revokeAllSessions(),
+      answers: { "sessions/revoke-all": noContent },
+      sends: [{ route: "sessions/revoke-all", method: "POST", body: {} }],
+    },
+    {
+      name: "listMfaFactors",
+      call: (c) => c.listMfaFactors(),
+      answers: {
+        "mfa/factors": () => json({ items: [{ ...FACTOR, allowed: true }] }),
+      },
+      sends: [{ route: "mfa/factors", method: "GET" }],
+      returns: [{ ...FACTOR, allowed: true }],
+    },
+    {
+      name: "startTotpEnrollment",
+      call: (c) => c.startTotpEnrollment(),
+      answers: {
+        "mfa/totp/enroll/start": () =>
+          json({
+            data: {
+              enrollment_token: "enroll-1",
+              otpauth_uri: "otpauth://totp/x",
+              manual_entry_key: "ABC",
+            },
+          }),
+      },
+      sends: [
+        {
+          route: "mfa/totp/enroll/start",
+          method: "POST",
+          body: {},
+          stepUp: true,
+        },
+      ],
+      returns: {
+        enrollment_token: "enroll-1",
+        otpauth_uri: "otpauth://totp/x",
+        manual_entry_key: "ABC",
+      },
+    },
+    {
+      name: "verifyTotpEnrollment",
+      call: (c) =>
+        c.verifyTotpEnrollment({
+          enrollmentToken: "enroll-1",
+          code: "123456",
+          label: "Phone",
+        }),
+      answers: {
+        "mfa/totp/enroll/verify": () =>
+          json({
+            data: {
+              factor: { ...FACTOR, type: "totp" },
+              recovery_codes: ["code-1"],
+              recovery_codes_generation: 1,
+            },
+          }),
+      },
+      sends: [
+        {
+          route: "mfa/totp/enroll/verify",
+          method: "POST",
+          body: {
+            enrollment_token: "enroll-1",
+            code: "123456",
+            label: "Phone",
+          },
+        },
+      ],
+      returns: {
+        factor: { ...FACTOR, type: "totp" },
+        recovery_codes: ["code-1"],
+        recovery_codes_generation: 1,
+      },
+    },
+    {
+      name: "addSecurityKey",
+      call: (c) => c.addSecurityKey({ label: "YubiKey" }),
+      answers: {
+        "mfa/webauthn/enroll/options": creationOptions,
+        "mfa/webauthn/enroll/verify": () => json({ data: ENROLLED }),
+      },
+      sends: [
+        {
+          route: "mfa/webauthn/enroll/options",
+          method: "POST",
+          body: { use: "second_factor" },
+          stepUp: true,
+        },
+        {
+          route: "mfa/webauthn/enroll/verify",
+          method: "POST",
+          body: {
+            enrollment_token: "enroll-1",
+            response: ATTESTATION,
+            label: "YubiKey",
+          },
+        },
+      ],
+      returns: ENROLLED,
+    },
+    {
+      name: "addSignInPasskey",
+      call: (c) => c.addSignInPasskey({ label: "MacBook" }),
+      answers: {
+        "mfa/webauthn/enroll/options": creationOptions,
+        "mfa/webauthn/enroll/verify": () => json({ data: ENROLLED }),
+      },
+      sends: [
+        {
+          route: "mfa/webauthn/enroll/options",
+          method: "POST",
+          body: { use: "sign_in" },
+          stepUp: true,
+        },
+        {
+          route: "mfa/webauthn/enroll/verify",
+          method: "POST",
+          body: {
+            enrollment_token: "enroll-1",
+            response: ATTESTATION,
+            label: "MacBook",
+          },
+        },
+      ],
+      returns: ENROLLED,
+    },
+    {
+      name: "removeMfaFactor",
+      call: (c) => c.removeMfaFactor("factor-1"),
+      answers: { "mfa/factors/factor-1": noContent },
+      sends: [
+        { route: "mfa/factors/factor-1", method: "DELETE", stepUp: true },
+      ],
+    },
+    {
+      name: "regenerateRecoveryCodes",
+      call: (c) => c.regenerateRecoveryCodes(),
+      answers: {
+        "mfa/recovery-codes/regenerate": () =>
+          json({
+            data: { recovery_codes: ["a", "b"], recovery_codes_generation: 3 },
+          }),
+      },
+      sends: [
+        {
+          route: "mfa/recovery-codes/regenerate",
+          method: "POST",
+          body: {},
+          stepUp: true,
+        },
+      ],
+      returns: { recovery_codes: ["a", "b"], recovery_codes_generation: 3 },
+    },
+    {
+      name: "listTrustedDevices",
+      call: (c) => c.listTrustedDevices(),
+      answers: { "mfa/trusted-devices": () => json({ items: [] }) },
+      sends: [{ route: "mfa/trusted-devices", method: "GET" }],
+      returns: [],
+    },
+    {
+      name: "revokeTrustedDevice",
+      call: (c) => c.revokeTrustedDevice("device-1"),
+      answers: { "mfa/trusted-devices/device-1": noContent },
+      sends: [{ route: "mfa/trusted-devices/device-1", method: "DELETE" }],
+    },
+    {
+      name: "revokeAllTrustedDevices",
+      call: (c) => c.revokeAllTrustedDevices(),
+      answers: { "mfa/trusted-devices": noContent },
+      sends: [
+        {
+          route: "mfa/trusted-devices",
+          method: "DELETE",
+          credentials: "include",
+        },
+      ],
+    },
+    {
+      name: "stepUpWithTotp",
+      call: (c) => c.stepUpWithTotp("123456"),
+      answers: {},
+      sends: [
+        {
+          route: "mfa/step-up",
+          method: "POST",
+          body: { factor: "totp", code: "123456" },
+        },
+      ],
+      returns: { expires_at: new Date(NOW + 300_000).toISOString() },
+    },
+    {
+      name: "stepUpWithRecoveryCode",
+      call: (c) => c.stepUpWithRecoveryCode("abcd-efgh"),
+      answers: {},
+      sends: [
+        {
+          route: "mfa/step-up",
+          method: "POST",
+          body: { factor: "recovery_code", code: "abcd-efgh" },
+        },
+      ],
+    },
+    {
+      name: "stepUpWithPassword",
+      call: (c) => c.stepUpWithPassword("old one"),
+      answers: {},
+      sends: [
+        {
+          route: "mfa/step-up",
+          method: "POST",
+          body: { factor: "password", password: "old one" },
+        },
+      ],
+    },
+    {
+      name: "sendStepUpEmailCode",
+      call: (c) => c.sendStepUpEmailCode(),
+      answers: { "mfa/step-up/email": noContent },
+      sends: [{ route: "mfa/step-up/email", method: "POST", body: {} }],
+    },
+    {
+      name: "stepUpWithEmailCode",
+      call: (c) => c.stepUpWithEmailCode("12345678"),
+      answers: {},
+      sends: [
+        {
+          route: "mfa/step-up",
+          method: "POST",
+          body: { factor: "email_code", code: "12345678" },
+        },
+      ],
+    },
+    {
+      name: "stepUpWithPasskey",
+      call: (c) => c.stepUpWithPasskey(),
+      answers: {
+        "mfa/step-up/webauthn/options": () =>
+          json({
+            data: {
+              transit_token: "transit-1",
+              options: { challenge: b64("challenge") },
+            },
+          }),
+        "mfa/step-up/webauthn/verify": stepUpAnswer,
+      },
+      sends: [
+        { route: "mfa/step-up/webauthn/options", method: "POST", body: {} },
+        {
+          route: "mfa/step-up/webauthn/verify",
+          method: "POST",
+          body: { transit_token: "transit-1", response: ASSERTION },
+        },
+      ],
+      returns: { expires_at: new Date(NOW + 300_000).toISOString() },
+    },
+    {
+      name: "listLinkedAccounts",
+      call: (c) => c.listLinkedAccounts(),
+      answers: { "social-links": () => json({ items: [] }) },
+      sends: [{ route: "social-links", method: "GET" }],
+      returns: [],
+    },
+    {
+      name: "linkSocialAccount",
+      call: (c) =>
+        c.linkSocialAccount("google", {
+          returnUrl: "https://app.acme.test/account",
+          currentPassword: "old one",
+        }),
+      answers: {
+        "social-links/google/start": () =>
+          json({ data: { authorization_url: "https://accounts.test/auth" } }),
+      },
+      sends: [
+        {
+          route: "social-links/google/start",
+          method: "POST",
+          body: {
+            return_url: "https://app.acme.test/account",
+            state: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/) as unknown,
+            current_password: "old one",
+          },
+          stepUp: true,
+        },
+      ],
+    },
+    {
+      name: "unlinkSocialAccount",
+      call: (c) =>
+        c.unlinkSocialAccount("link-1", { currentPassword: "old one" }),
+      answers: { "social-links/link-1": noContent },
+      sends: [
+        {
+          route: "social-links/link-1",
+          method: "DELETE",
+          body: { current_password: "old one" },
+          stepUp: true,
+        },
+      ],
+    },
+    {
+      name: "getInvitation",
+      call: (c) => c.getInvitation("invite-1"),
+      answers: {
+        "invite-info": () => json({ data: { intent: "grant" } }),
+      },
+      sends: [
+        {
+          route: "invite-info",
+          method: "POST",
+          body: { token: "invite-1" },
+          bearer: false,
+        },
+      ],
+      returns: { intent: "grant" },
+    },
+    {
+      name: "acceptInvitation",
+      call: (c) => c.acceptInvitation({ token: "invite-1" }),
+      answers: { "accept-invite": message },
+      sends: [
+        { route: "accept-invite", method: "POST", body: { token: "invite-1" } },
+      ],
+    },
+    {
+      name: "checkEmailVerificationLink",
+      call: (c) => c.checkEmailVerificationLink("link-token"),
+      answers: {
+        "verify-email/check": () => json({ data: { state: "expired" } }),
+      },
+      sends: [
+        {
+          route: "verify-email/check",
+          method: "POST",
+          body: { token: "link-token" },
+          bearer: false,
+        },
+      ],
+      returns: "expired",
+    },
+    {
+      name: "checkPasswordResetLink",
+      call: (c) => c.checkPasswordResetLink("link-token"),
+      answers: {
+        "reset-password/check": () => json({ data: { state: "used" } }),
+      },
+      sends: [
+        {
+          route: "reset-password/check",
+          method: "POST",
+          body: { token: "link-token" },
+          bearer: false,
+        },
+      ],
+      returns: "used",
+    },
+    {
+      name: "resendVerificationLink",
+      call: (c) => c.resendVerificationLink("link-token", { language: "fr" }),
+      answers: { "verify-email/resend-link": message },
+      sends: [
+        {
+          route: "verify-email/resend-link",
+          method: "POST",
+          body: { publishable_key: KEY, token: "link-token", language: "fr" },
+          bearer: false,
+        },
+      ],
+    },
+    {
+      name: "switchOrganization",
+      call: (c) => c.switchOrganization("org-2"),
+      answers: {},
+      sends: [
+        {
+          route: "switch-organization",
+          method: "POST",
+          body: { org_id: "org-2" },
+          bearer: false,
+          credentials: "include",
+        },
+      ],
+    },
+  ];
+
+  /** Signed in, with a step-up proof held, and the calls so far set aside. */
+  async function signedInWithProof(
+    answers: Routes,
+    overrides: Partial<CanopyDirectClientOptions> = {},
+  ) {
+    const h = harness(
+      {
+        "mfa/step-up": stepUpAnswer,
+        "switch-organization": () => h.session({ org_id: "org-2" }),
+        ...answers,
+      },
+      { webAuthn: webAuthn(), ...overrides },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await h.client.stepUpWithTotp("000000");
+
+    return { ...h, before: h.calls.length };
+  }
+
+  it.each(CASES)(
+    "$name sends exactly its request, and the proof only where the API reads it",
+    async (testCase) => {
+      const h = await signedInWithProof(testCase.answers);
+      const token = await h.client.getAccessToken();
+      const result = await testCase.call(h.client);
+      const sent = h.calls.slice(h.before);
+
+      expect(sent).toHaveLength(testCase.sends.length);
+
+      testCase.sends.forEach((expected, index) => {
+        const call = sent[index] as Call;
+        const url = new URL(call.url);
+
+        expect(call.route).toBe(expected.route);
+        expect(url.origin + url.pathname).toBe(
+          `${BASE}/v1/identity/auth/${expected.route}`,
+        );
+        expect(call.method).toBe(expected.method);
+        expect(call.body).toEqual(expected.body);
+        expect(Object.fromEntries(url.searchParams)).toEqual(
+          expected.query ?? {},
+        );
+        expect(call.headers.get("authorization")).toBe(
+          expected.bearer === false ? null : `Bearer ${token}`,
+        );
+        expect(call.headers.get("x-mfa-step-up-token")).toBe(
+          expected.stepUp ? PROOF : null,
+        );
+        expect(call.headers.get("if-match")).toBe(expected.ifMatch ?? null);
+        expect(call.credentials).toBe(expected.credentials);
+      });
+
+      if ("returns" in testCase) {
+        expect(result).toEqual(testCase.returns);
+      }
+    },
+  );
+
+  it.each(CASES)("$name throws the API's refusal", async (testCase) => {
+    const refused = () => refusal("account.refused", 403);
+    const h = harness(
+      Object.fromEntries(
+        [...Object.keys(testCase.answers), testCase.sends[0]?.route ?? ""].map(
+          (route) => [route, refused],
+        ),
+      ),
+      { webAuthn: webAuthn() },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+
+    const before = h.calls.length;
+
+    await expect(testCase.call(h.client)).rejects.toMatchObject({
+      code: "account.refused",
+      status: 403,
+    });
+    expect(h.calls.slice(before)).toHaveLength(1);
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.navigations).toHaveLength(0);
+  });
+
+  it("refuses the calls that need a session while nobody is signed in, sending nothing", async () => {
+    const h = harness({}, { webAuthn: webAuthn() });
+
+    await expect(h.client.getProfile()).rejects.toMatchObject({
+      code: "login_required",
+    });
+    await expect(h.client.stepUpWithTotp("123456")).rejects.toMatchObject({
+      code: "login_required",
+    });
+    await expect(h.client.switchOrganization("org-2")).rejects.toMatchObject({
+      code: "login_required",
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  describe("the identity held", () => {
+    it("follows a rename, and tells listeners once, with no request of its own", async () => {
+      const h = await signedInWithProof({
+        me: () => json({ data: { ...PROFILE, last_name: "King", version: 5 } }),
+      });
+      const listener = vi.fn();
+
+      h.client.subscribe(listener);
+
+      await h.client.updateProfile({
+        firstName: "Ada",
+        lastName: "King",
+        version: 4,
+      });
+
+      expect(h.calls.slice(h.before)).toHaveLength(1);
+      expect(h.client.getIdentity()).toEqual({
+        ...IDENTITY,
+        last_name: "King",
+      });
+      expect(h.client.getSnapshot().identity).toEqual({
+        ...IDENTITY,
+        last_name: "King",
+      });
+      expect(listener).toHaveBeenCalledTimes(1);
+    });
+
+    it("follows the address a profile read answers with after an email change", async () => {
+      const h = await signedInWithProof({
+        me: () => json({ data: { ...PROFILE, email: "ada@new.test" } }),
+      });
+
+      await h.client.getProfile();
+
+      expect(h.client.getIdentity()).toEqual({
+        ...IDENTITY,
+        email: "ada@new.test",
+      });
+      expect(h.client.isSignedIn()).toBe(true);
+    });
+
+    it("tells nobody when a profile read answers what is already held", async () => {
+      const h = await signedInWithProof({ me: () => json({ data: PROFILE }) });
+      const listener = vi.fn();
+
+      h.client.subscribe(listener);
+
+      await h.client.getProfile();
+
+      expect(listener).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("the step-up proof", () => {
+    it("is attached until it expires, then dropped, checked only when a call is made", async () => {
+      const h = await signedInWithProof({ "change-password": message });
+      const change = () =>
+        h.client.changePassword({ currentPassword: "a", newPassword: "b" });
+
+      expect(h.client.hasStepUp()).toBe(true);
+
+      await change();
+      h.advance(299);
+      await change();
+      h.advance(1);
+
+      expect(h.client.hasStepUp()).toBe(false);
+
+      await change();
+
+      expect(
+        h.calls
+          .slice(h.before)
+          .map((call) => call.headers.get("x-mfa-step-up-token")),
+      ).toEqual([PROOF, PROOF, null]);
+    });
+
+    it("is gone after sign-out, and after a new sign-in", async () => {
+      const h = await signedInWithProof({ "change-password": message });
+
+      await h.client.signOut();
+
+      expect(h.client.hasStepUp()).toBe(false);
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      await h.client.changePassword({ currentPassword: "a", newPassword: "b" });
+
+      expect(h.calls.at(-1)?.headers.get("x-mfa-step-up-token")).toBeNull();
+    });
+
+    it("is gone when the session ends on a refused refresh", async () => {
+      const h = await signedInWithProof({
+        refresh: () => refusal("auth.invalid_refresh_token", 401),
+      });
+
+      await expect(h.client.refresh()).rejects.toBeInstanceOf(CanopyAuthError);
+      expect(h.client.hasStepUp()).toBe(false);
+    });
+
+    it("is never written to sessionStorage or localStorage", async () => {
+      const session = new MemoryStorage();
+      const local = new MemoryStorage();
+
+      vi.stubGlobal("sessionStorage", session);
+      vi.stubGlobal("localStorage", local);
+
+      const h = harness({
+        "mfa/step-up": stepUpAnswer,
+        "social-links/google/start": () =>
+          json({ data: { authorization_url: "https://accounts.test/auth" } }),
+      });
+      // No `storage` option: the client reads the global `sessionStorage`.
+      const client = createCanopyDirectClient({
+        publishableKey: KEY,
+        baseUrl: BASE,
+        navigate: () => undefined,
+        fetch: h.fetch,
+        now: () => NOW,
+      });
+
+      await client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+      await client.stepUpWithTotp("123456");
+      await client.linkSocialAccount("google", {
+        returnUrl: "https://app.acme.test/account",
+      });
+
+      const written = JSON.stringify([...session.written, ...local.written]);
+
+      expect(session.written).toHaveLength(1);
+      expect(local.written).toHaveLength(0);
+      expect(written).not.toContain(PROOF);
+      expect(h.calls.at(-1)?.headers.get("x-mfa-step-up-token")).toBe(PROOF);
+    });
+  });
+
+  it("ends the local session when every session is revoked, and calls onSessionEnd once", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = await signedInWithProof(
+      { "sessions/revoke-all": noContent },
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+
+    await h.client.revokeAllSessions();
+
+    expect(ended).toHaveLength(1);
+    expect(ended[0]?.code).toBe("session_revoked");
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(h.client.hasStepUp()).toBe(false);
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "signed-out",
+      error: { code: "session_revoked" },
+    });
+    expect(await h.client.getAccessToken()).toBeNull();
+    expect(h.calls.slice(h.before).map((call) => call.route)).toEqual([
+      "sessions/revoke-all",
+    ]);
+  });
+
+  it("keeps the session when ending every session is refused", async () => {
+    const h = await signedInWithProof({
+      "sessions/revoke-all": () => refusal("request.rate_limited", 429),
+    });
+
+    await expect(h.client.revokeAllSessions()).rejects.toBeInstanceOf(
+      CanopyAuthError,
+    );
+    expect(h.client.isSignedIn()).toBe(true);
+  });
+
+  describe("switchOrganization", () => {
+    it("keeps the new token, drops what was held for the old one, and the proof", async () => {
+      const h = await signedInWithProof({});
+      const before = await h.client.getAccessToken();
+
+      const step = await h.client.switchOrganization("org-2");
+
+      expect(step).toMatchObject({ status: "signed-in", identity: IDENTITY });
+      expect(await h.client.getAccessToken()).not.toBe(before);
+      expect(h.client.getClaims()?.org_id).toBe("org-2");
+      expect(h.client.hasStepUp()).toBe(false);
+    });
+
+    it("answers a second factor the organization asks for, keeping the session", async () => {
+      const h = await signedInWithProof({
+        "switch-organization": () =>
+          json({
+            data: {
+              requires_mfa_challenge: true,
+              expires_in: 0,
+              mfa_challenge: {
+                challenge_token: "challenge-1",
+                available_factors: ["totp"],
+                expires_at: "2027-01-01T00:00:00.000Z",
+              },
+            },
+          }),
+      });
+
+      const step = await h.client.switchOrganization("org-2");
+
+      expect(step).toEqual({
+        status: "mfa-required",
+        challengeToken: "challenge-1",
+        factors: ["totp"],
+        expiresAt: "2027-01-01T00:00:00.000Z",
+        identity: IDENTITY,
+      });
+      expect(h.client.isSignedIn()).toBe(true);
+    });
+  });
+
+  describe("a social account link's return", () => {
+    async function linkStarted(returnTo?: string) {
+      const h = await signedInWithProof({
+        "social-links/google/start": () =>
+          json({ data: { authorization_url: "https://accounts.test/auth" } }),
+      });
+
+      await h.client.linkSocialAccount("google", {
+        returnUrl: "https://app.acme.test/account",
+        ...(returnTo === undefined ? {} : { returnTo }),
+      });
+
+      const state = h.calls.at(-1)?.body?.["state"] as string;
+
+      return { ...h, state };
+    }
+
+    it("sends the browser to the provider, then answers linked and restores the session", async () => {
+      const h = await linkStarted("/settings");
+
+      expect(h.navigations).toEqual(["https://accounts.test/auth"]);
+
+      const again = createCanopyDirectClient({
+        publishableKey: KEY,
+        baseUrl: BASE,
+        storage: h.storage,
+        navigate: () => undefined,
+        replaceUrl: (url) => h.replaced.push(url),
+        fetch: () => Promise.resolve(h.session()),
+        now: () => NOW,
+      });
+      const result = await again.start({
+        url: `https://app.acme.test/account?tab=2&linked=google&state=${h.state}`,
+      });
+
+      expect(result).toEqual({
+        status: "linked",
+        provider: "google",
+        returnTo: "/settings",
+      });
+      expect(h.replaced).toEqual(["https://app.acme.test/account?tab=2"]);
+      expect(again.isSignedIn()).toBe(true);
+      expect(h.storage.items.size).toBe(0);
+    });
+
+    it("reports the error a link's return carries", async () => {
+      const h = await linkStarted();
+      const before = h.calls.length;
+
+      const result = await h.client.handleRedirect(
+        `https://app.acme.test/account?error=social.provider_account_in_use&state=${h.state}`,
+      );
+
+      expect(result).toMatchObject({
+        status: "error",
+        error: { code: "social.provider_account_in_use" },
+      });
+      expect(h.calls).toHaveLength(before);
+      expect(h.client.isSignedIn()).toBe(true);
+    });
+
+    it("refuses a link return with a state this browser did not start", async () => {
+      const h = await linkStarted();
+      const before = h.calls.length;
+
+      const result = await h.client.handleRedirect(
+        "https://app.acme.test/account?linked=google&state=forged",
+      );
+
+      expect(result).toMatchObject({
+        status: "error",
+        error: { code: "state_mismatch" },
+      });
+      expect(h.calls).toHaveLength(before);
+    });
+
+    it("refuses a sign-in's state on a link return, and a link's state on a sign-in return", async () => {
+      const h = await linkStarted();
+
+      h.client.signInWithSocial("google", {
+        returnUrl: "https://app.acme.test/return",
+      });
+
+      const signInState = new URL(
+        h.navigations.at(-1) as string,
+      ).searchParams.get("state");
+      const before = h.calls.length;
+      const asLink = await h.client.handleRedirect(
+        `https://app.acme.test/account?linked=google&state=${signInState}`,
+      );
+      const asSignIn = await h.client.handleRedirect(
+        `https://app.acme.test/return?sso_token=sso-1&state=${h.state}`,
+      );
+
+      expect(asLink).toMatchObject({ error: { code: "state_mismatch" } });
+      expect(asSignIn).toMatchObject({ error: { code: "state_mismatch" } });
+      expect(h.calls).toHaveLength(before);
+    });
+  });
+
+  describe("organization and language", () => {
+    it("sends the organization on the emailed-code sign-in and on a social or SSO return", async () => {
+      const h = harness({
+        "login/email-otp/verify": () => h.session(),
+        "sso/authenticate": () => h.session(),
+      });
+
+      await h.client.signInWithEmailCode({
+        email: IDENTITY.email,
+        code: "123456",
+        organization: "org-1",
+      });
+      h.client.signInWithSso({
+        connectionId: "conn-1",
+        type: "oidc",
+        returnUrl: "https://app.acme.test/return",
+        organization: "org-2",
+      });
+
+      const state = new URL(h.navigations[0] as string).searchParams.get(
+        "state",
+      );
+
+      await h.client.handleRedirect(
+        `https://app.acme.test/return?sso_token=sso-1&state=${state}`,
+      );
+
+      expect(h.calls.map((call) => call.body?.["organization"])).toEqual([
+        "org-1",
+        "org-2",
+      ]);
+      expect(
+        new URL(h.navigations[0] as string).searchParams.has("organization"),
+      ).toBe(false);
+    });
+
+    it("sends the language on every call that sends an email", async () => {
+      const h = harness({
+        register: message,
+        "login/email-otp/start": message,
+        "resend-verification": message,
+        "forgot-password": message,
+        "forgot-password-code": message,
+        "mfa/challenge/email-otp/send": message,
+        "verify-email/resend-link": message,
+      });
+
+      await h.client.signUp({
+        email: "a@b.test",
+        password: "long password",
+        language: "fr",
+      });
+      await h.client.requestEmailCode({ email: "a@b.test", language: "fr" });
+      await h.client.resendVerificationEmail("a@b.test", { language: "fr" });
+      await h.client.requestPasswordReset("a@b.test", { language: "fr" });
+      await h.client.requestPasswordResetCode("a@b.test", { language: "fr" });
+      await h.client.sendMfaEmailCode("challenge-1", { language: "fr" });
+      await h.client.resendVerificationLink("token-1", { language: "fr" });
+
+      expect(h.calls).toHaveLength(7);
+      expect(h.calls.every((call) => call.body?.["language"] === "fr")).toBe(
+        true,
+      );
+    });
+
+    it("sends the language on every account call that sends an email", async () => {
+      const h = await signedInWithProof({
+        "change-email": message,
+        "mfa/step-up/email": noContent,
+        "mfa/totp/enroll/verify": () => json({ data: ENROLLED }),
+        "mfa/webauthn/enroll/options": () =>
+          json({
+            data: {
+              enrollment_token: "enroll-1",
+              options: {
+                challenge: b64("challenge"),
+                rp: { id: "acme.test", name: "Acme" },
+                user: { id: b64("user-1"), name: "ada", displayName: "Ada" },
+                pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+              },
+            },
+          }),
+        "mfa/webauthn/enroll/verify": () => json({ data: ENROLLED }),
+        "mfa/factors/factor-1": noContent,
+        "mfa/recovery-codes/regenerate": () =>
+          json({
+            data: { recovery_codes: ["a"], recovery_codes_generation: 2 },
+          }),
+        "accept-invite": message,
+      });
+
+      await h.client.requestEmailChange({
+        newEmail: "ada@new.test",
+        language: "fr",
+      });
+      await h.client.sendStepUpEmailCode({ language: "fr" });
+      await h.client.verifyTotpEnrollment({
+        enrollmentToken: "enroll-1",
+        code: "123456",
+        label: "Phone",
+        language: "fr",
+      });
+      await h.client.addSecurityKey({ label: "Key", language: "fr" });
+      await h.client.removeMfaFactor("factor-1", { language: "fr" });
+      await h.client.regenerateRecoveryCodes({ language: "fr" });
+      await h.client.acceptInvitation({ token: "invite-1", language: "fr" });
+
+      const sent = h.calls.slice(h.before);
+      const withLanguage = sent.filter(
+        (call) => !call.url.endsWith("mfa/webauthn/enroll/options"),
+      );
+
+      expect(sent).toHaveLength(8);
+      expect(withLanguage).toHaveLength(7);
+      expect(
+        withLanguage.every((call) => call.body?.["language"] === "fr"),
+      ).toBe(true);
+    });
+
+    it("removes a factor with no body when no language is named", async () => {
+      const h = await signedInWithProof({ "mfa/factors/factor-1": noContent });
+
+      await h.client.removeMfaFactor("factor-1");
+
+      const [sent] = h.calls.slice(h.before);
+
+      expect(sent?.method).toBe("DELETE");
+      expect(sent?.body).toBeUndefined();
+    });
+  });
+});
+
+describe("the account calls in a session the page's server holds", () => {
+  const PROXY = "https://app.acme.test/auth/direct";
+
+  function serverHeld(routes: Routes, onSessionEnd?: () => void) {
+    const calls: Call[] = [];
+    const answers: Routes = {
+      login: () =>
+        json({ data: { requires_mfa_challenge: false, identity: IDENTITY } }),
+      "mfa/step-up": () =>
+        json({
+          data: {
+            step_up_token: "proof-1",
+            expires_at: new Date(NOW + 300_000).toISOString(),
+          },
+        }),
+      ...routes,
+    };
+    const fetch = vi.fn(
+      async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        const call: Call = {
+          route: url
+            .slice(`${PROXY}/v1/identity/auth/`.length)
+            .split("?")[0] as string,
+          url,
+          method: init?.method ?? "GET",
+          body:
+            typeof init?.body === "string"
+              ? (JSON.parse(init.body) as Record<string, unknown>)
+              : undefined,
+          headers: new Headers(init?.headers),
+          credentials: init?.credentials,
+        };
+
+        calls.push(call);
+
+        const answer = answers[call.route];
+
+        return answer ? answer(call) : refusal("not_found", 404);
+      },
+    );
+    const client = createCanopyDirectClient({
+      publishableKey: KEY,
+      baseUrl: PROXY,
+      publicBaseUrl: "https://canopy.acme.test",
+      session: "server",
+      storage: new MemoryStorage(),
+      navigate: () => undefined,
+      replaceUrl: () => undefined,
+      fetch,
+      now: () => NOW,
+      ...(onSessionEnd ? { onSessionEnd } : {}),
+    });
+
+    return { client, calls };
+  }
+
+  it("sends them to the page's server, with its cookie and no token", async () => {
+    const h = serverHeld({
+      me: () => json({ data: { version: 1 } }),
+      "change-password": () => json({ data: { message: "ok" } }),
+      sessions: () => json({ items: [], pagination: {} }),
+      "mfa/factors": () => json({ items: [] }),
+      "social-links": () => json({ items: [] }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+
+    const before = h.calls.length;
+
+    await h.client.getProfile();
+    await h.client.updateProfile({
+      firstName: "Ada",
+      lastName: "King",
+      version: 1,
+    });
+    await h.client.stepUpWithPassword("x");
+    await h.client.changePassword({ currentPassword: "x", newPassword: "y" });
+    await h.client.listSessions();
+    await h.client.listMfaFactors();
+    await h.client.listLinkedAccounts();
+
+    const sent = h.calls.slice(before);
+
+    expect(sent.map((call) => `${call.method} ${call.route}`)).toEqual([
+      "GET me",
+      "PATCH me",
+      "POST mfa/step-up",
+      "POST change-password",
+      "GET sessions",
+      "GET mfa/factors",
+      "GET social-links",
+    ]);
+    expect(
+      sent.every((call) => call.url.startsWith(`${PROXY}/v1/identity/auth/`)),
+    ).toBe(true);
+    expect(
+      sent.every((call) => call.headers.get("authorization") === null),
+    ).toBe(true);
+    expect(sent.every((call) => call.credentials === "include")).toBe(true);
+    expect(sent[1]?.headers.get("if-match")).toBe("1");
+    expect(sent[3]?.headers.get("x-mfa-step-up-token")).toBe("proof-1");
+  });
+
+  it("ends the local session when every session is revoked", async () => {
+    const ended = vi.fn();
+    const h = serverHeld(
+      { "sessions/revoke-all": () => new Response(null, { status: 204 }) },
+      ended,
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await h.client.revokeAllSessions();
+
+    expect(h.calls.at(-1)?.headers.get("authorization")).toBeNull();
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(ended).toHaveBeenCalledTimes(1);
   });
 });

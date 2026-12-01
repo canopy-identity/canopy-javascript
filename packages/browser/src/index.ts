@@ -20,6 +20,7 @@ export {
   type DirectIdentity,
   type DirectSessionSnapshot,
   type DirectSignInResult,
+  type EmailOptions,
   type MfaEnrollmentFactor,
   type MfaFactor,
   type SignInStep,
@@ -47,3 +48,22 @@ export type {
 export type { IdTokenClaims } from "./id-token.js";
 export type { PermissionCheck, PermissionState } from "./permissions.js";
 export type { Organization, OrganizationsState } from "./organizations.js";
+export type {
+  AccountFactor,
+  AccountProfile,
+  AccountSecurity,
+  AccountSession,
+  AccountSessionsPage,
+  EmailVerificationLinkState,
+  EnrolledFactor,
+  FactorEnrolled,
+  InvitationInfo,
+  LinkedAccount,
+  PageInfo,
+  PasswordResetLinkState,
+  RecoveryCodes,
+  StepUpHeld,
+  StepUpProofKind,
+  TotpEnrollmentStart,
+  TrustedDevice,
+} from "./account.js";
