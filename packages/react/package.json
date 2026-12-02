@@ -1,6 +1,6 @@
 {
   "name": "@canopy-io/react",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Official React SDK for Canopy: a provider, hooks and components over @canopy-io/browser for signing a single-page app in through Canopy's hosted login and deciding what it shows.",
   "license": "MIT",
   "author": "Canopy Identity Inc.",
@@ -77,7 +77,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@canopy-io/browser": "^0.6.0"
+    "@canopy-io/browser": "^0.7.0"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"

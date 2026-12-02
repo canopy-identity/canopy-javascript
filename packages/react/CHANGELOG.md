@@ -1,5 +1,23 @@
 # @canopy-io/react
 
+## 0.3.0
+
+### Minor Changes
+
+- e9172c9: `<AccountForm>`, on its own import path, `@canopy-io/react/account-form`: the embedded account form (`mountAccount` from `@canopy-io/browser/account-form`) in one `<div>`. It takes `client`, or `publishableKey` and `baseUrl`, and every option `mountAccount` takes: `language`, `initialScreen` (`"security"` or `"profile"`), `appearance`, `returnUrl`, `onSessionEnded` and `onScreenChange`, plus `className`, `style`, `id` and a `fallback` shown until the first screen is drawn. A new `language` or `initialScreen` is shown where the form stands; a new client, key, base URL, `appearance` or `returnUrl` mounts it again. Rendering again with the same props sends nothing. The entry also exports the browser form's types, its handle and `SESSION_ENDED_EVENT`. An app that imports only one of the two forms bundles only that one.
+- 8a1f492: **Breaking:** `<SignInForm>` moves to its own import path, `@canopy-io/react/sign-in-form`, and is no longer exported from `@canopy-io/react`. That path also re-exports `@canopy-io/browser/sign-in-form` (`mountSignIn`, `SIGNED_IN_EVENT` and the form's types), which `@canopy-io/react` no longer re-exports. The provider, hooks, components, both clients and the errors stay on `@canopy-io/react`, so an app that never imports the form no longer bundles it. The package is now built for ES2022 rather than ES2020.
+
+### Patch Changes
+
+- a747547: `<SignInForm>` passes `organization` to the form: its type took the prop, but the form never received it. A new `organization` mounts the form again, as a new `returnUrl` does, since the form's handle cannot change it.
+- Updated dependencies [ef254d1]
+- Updated dependencies [e9172c9]
+- Updated dependencies [bf8e975]
+- Updated dependencies [8d8ca31]
+- Updated dependencies [a747547]
+- Updated dependencies [8a1f492]
+  - @canopy-io/browser@0.7.0
+
 ## 0.2.0
 
 ### Minor Changes

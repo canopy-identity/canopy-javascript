@@ -1,5 +1,23 @@
 # @canopy-io/angular
 
+## 0.3.0
+
+### Minor Changes
+
+- e9172c9: `CanopyAccountFormComponent` (`<canopy-account-form>`), standalone, on its own import path, `@canopy-io/angular/account-form`: the embedded account form (`mountAccount` from `@canopy-io/browser/account-form`) inside the element. It takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen` (`"security"` or `"profile"`), `appearance` and `returnUrl`; `(sessionEnded)` and `(screenChange)` run change detection with or without zone.js. A new `language` or `initialScreen` is shown where the form stands; a new client, key, base URL, `appearance` or `returnUrl` mounts it again. Change detection with the same inputs sends nothing. On the server it renders its empty element. An app that imports only one of the two forms bundles only that one.
+- a747547: `<canopy-sign-in-form>` takes `organization` (an organization's id), which the form signs straight into on every way in that takes one. A new `organization` mounts the form again, as a new `returnUrl` does, since the form's handle cannot change it.
+- 8a1f492: **Breaking:** `CanopySignInFormComponent` (`<canopy-sign-in-form>`) moves to a secondary entry point, `@canopy-io/angular/sign-in-form`, and is no longer exported from `@canopy-io/angular`. That entry point also re-exports `@canopy-io/browser/sign-in-form` (`mountSignIn`, `SIGNED_IN_EVENT` and the form's types), which `@canopy-io/angular` no longer re-exports. The providers, services, guard, interceptor, directives, both clients and the errors stay on `@canopy-io/angular`, so an app that never imports the form no longer bundles it.
+
+### Patch Changes
+
+- Updated dependencies [ef254d1]
+- Updated dependencies [e9172c9]
+- Updated dependencies [bf8e975]
+- Updated dependencies [8d8ca31]
+- Updated dependencies [a747547]
+- Updated dependencies [8a1f492]
+  - @canopy-io/browser@0.7.0
+
 ## 0.2.0
 
 ### Minor Changes
