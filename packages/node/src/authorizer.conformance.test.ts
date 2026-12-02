@@ -20,6 +20,11 @@ import { fakeClient } from "./testing/fake-client.js";
  * reason, the same sets and the same per-node permissions. A machine client's checks are replayed as a service
  * token's, so its grants must be read from the client's own endpoint. `npm run generate` refreshes the file;
  * `generate:check` fails when Canopy has published new rules.
+ *
+ * The vectors name no deny on a check, so a refusal by a deny is held to what
+ * they do say: the deny it names is one of the holder's deny roots for the
+ * permission, at the check's `effective_node` where the vector gives one (the
+ * API answers the deny's node there). Every other answer names none.
  */
 
 interface Vector {
@@ -69,6 +74,11 @@ interface Vector {
     scope: "node" | "app_wide";
     node?: string;
     allowed: boolean;
+    /**
+     * `evaluate`'s `effective_node_id`. On a node-scoped refusal by a deny,
+     * the deny's node; null for `app_wide`.
+     */
+    effective_node: string | null;
     sdk_reason: string | null;
   }>;
   machine_client_checks?: Array<{
@@ -179,7 +189,11 @@ function authorizerFor(vector: Vector): LocalAuthorizer {
 async function decide(
   authorizer: LocalAuthorizer,
   check: Vector["checks"][number],
-): Promise<{ allowed: boolean; reason: string | null }> {
+): Promise<{
+  allowed: boolean;
+  reason: string | null;
+  deny_id: string | null;
+}> {
   try {
     return await authorizer.evaluate({
       identity_id: check.identity,
@@ -189,7 +203,7 @@ async function decide(
     });
   } catch (error) {
     if (error instanceof CanopyError && error.code === "identity.not_found") {
-      return { allowed: false, reason: "identity_unknown" };
+      return { allowed: false, reason: "identity_unknown", deny_id: null };
     }
 
     throw error;
@@ -198,6 +212,35 @@ async function decide(
 
 const sorted = (values: string[] | null) =>
   values === null ? null : [...values].sort();
+
+/**
+ * Hold a decision's `deny_id` to the vector: on a refusal by a deny, one of
+ * the holder's deny roots for the permission, at `effectiveNode` when the
+ * vector names it; on every other answer, none.
+ */
+function expectDenyNamed(
+  vector: Vector,
+  holder: string,
+  check: { permission: string; sdk_reason: string | null },
+  denyId: string | null,
+  effectiveNode: string | null,
+): void {
+  if (check.sdk_reason !== "denied") {
+    expect(denyId).toBeNull();
+
+    return;
+  }
+
+  const named = (vector.deny_roots?.[holder] ?? []).find(
+    (root) => root.permission === check.permission && root.deny === denyId,
+  );
+
+  expect(named, `${holder} is refused by deny ${String(denyId)}`).toBeDefined();
+
+  if (effectiveNode !== null) {
+    expect(named?.node).toBe(effectiveNode);
+  }
+}
 
 describe("LocalAuthorizer — Canopy's conformance vectors", () => {
   it("replays the model version this package understands", () => {
@@ -214,10 +257,22 @@ describe("LocalAuthorizer — Canopy's conformance vectors", () => {
           check,
         ]),
       )("decides %s", async (_label, check) => {
-        expect(await decide(authorizerFor(vector), check)).toEqual({
+        const decision = await decide(authorizerFor(vector), check);
+
+        expect({
+          allowed: decision.allowed,
+          reason: decision.reason,
+        }).toEqual({
           allowed: check.allowed,
           reason: check.sdk_reason,
         });
+        expectDenyNamed(
+          vector,
+          check.identity,
+          check,
+          decision.deny_id,
+          check.scope === "node" ? check.effective_node : null,
+        );
       });
 
       it.each(
@@ -226,18 +281,28 @@ describe("LocalAuthorizer — Canopy's conformance vectors", () => {
           check,
         ]),
       )("decides machine client %s", async (_label, check) => {
-        expect(
-          await authorizerFor(vector).evaluate({
-            identity_id: check.machine_client,
-            principal_type: "service",
-            permission: check.permission,
-            scope: check.scope,
-            ...(check.node ? { node_id: check.node } : {}),
-          }),
-        ).toEqual({
+        const decision = await authorizerFor(vector).evaluate({
+          identity_id: check.machine_client,
+          principal_type: "service",
+          permission: check.permission,
+          scope: check.scope,
+          ...(check.node ? { node_id: check.node } : {}),
+        });
+
+        expect({
+          allowed: decision.allowed,
+          reason: decision.reason,
+        }).toEqual({
           allowed: check.allowed,
           reason: check.sdk_reason,
         });
+        expectDenyNamed(
+          vector,
+          check.machine_client,
+          check,
+          decision.deny_id,
+          null,
+        );
       });
 
       it.each(

@@ -7,7 +7,11 @@ import {
 import type { Reflector } from "@nestjs/core";
 import { describe, expect, it, vi } from "vitest";
 
-import type { LocalAuthorizer } from "@canopy-io/node";
+import {
+  CanopyAuthorizerError,
+  type LocalAuthorizer,
+  type LocalDecisionEvent,
+} from "@canopy-io/node";
 
 import { CanopyGuard } from "./canopy.guard.js";
 import type { CanopyModuleOptions } from "./options.js";
@@ -91,6 +95,8 @@ function harness(config: {
   throwingNodeResolver?: boolean;
   resolveOrg?: (request: unknown) => string | null | undefined;
   attachTokenAs?: string;
+  onDecision?: (event: LocalDecisionEvent) => void;
+  onDenied?: (event: LocalDecisionEvent) => void;
 }) {
   const evaluate = vi.fn(
     config.evaluate ?? (() => Promise.resolve({ allowed: true })),
@@ -132,6 +138,10 @@ function harness(config: {
     ...(config.attachTokenAs === undefined
       ? {}
       : { attachTokenAs: config.attachTokenAs }),
+    ...(config.onDecision === undefined
+      ? {}
+      : { onDecision: config.onDecision }),
+    ...(config.onDenied === undefined ? {} : { onDenied: config.onDenied }),
   };
 
   const guard = new CanopyGuard(reflector, authorizer, options);
@@ -891,5 +901,393 @@ describe("bounding the call", () => {
     });
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
+  });
+});
+
+/**
+ * One hook sees every refusal. The authorizer reports its own verdicts; what
+ * the guard refuses before or instead of a verdict it reports itself, once,
+ * with the reason. A check that could not be decided is not a refusal.
+ */
+describe("reporting the guard's own refusals to the hooks", () => {
+  function canopyError(statusCode: number, code: string | null, path: string) {
+    return Object.assign(new Error(`canopy said ${statusCode}`), {
+      name: "CanopyError",
+      statusCode,
+      code,
+      isAuthFailure: statusCode === 401 || statusCode === 403,
+      isRateLimited: statusCode === 429,
+      request: { method: "GET", path },
+    });
+  }
+
+  const ORG_REQUIREMENT: PermissionRequirement = {
+    permission: "invoices.view",
+    scope: "org",
+  };
+
+  const IDENTITY_GRANTS = "/api/v1/identities/idn_1/grants";
+
+  const refusals: Array<{
+    title: string;
+    config: Parameters<typeof harness>[0];
+    reason: string;
+    query: Record<string, unknown>;
+    message: RegExp;
+  }> = [
+    {
+      title: "no identity resolves",
+      config: { requirement: NODE_REQUIREMENT, request: {} },
+      reason: "identity_missing",
+      query: { identity_id: "", permission: "orders.refund", scope: "node" },
+      message: /No identity on the request/,
+    },
+    {
+      title: "the identity resolver throws",
+      config: {
+        requirement: { permission: "reports.view", scope: "app_wide" },
+        request: {},
+        throwingIdentityResolver: true,
+      },
+      reason: "identity_missing",
+      query: { identity_id: "", permission: "reports.view", scope: "app_wide" },
+      message: /No identity on the request/,
+    },
+    {
+      title: "no node resolves",
+      config: {
+        requirement: NODE_REQUIREMENT,
+        request: { user: { sub: "idn_1" } },
+      },
+      reason: "node_missing",
+      query: {
+        identity_id: "idn_1",
+        permission: "orders.refund",
+        scope: "node",
+      },
+      message: /No node on the request/,
+    },
+    {
+      title: "resolveNode was never configured",
+      config: {
+        requirement: NODE_REQUIREMENT,
+        request: { user: { sub: "idn_1" }, params: { nodeId: "nod_1" } },
+        withoutNodeResolver: true,
+      },
+      reason: "node_missing",
+      query: {
+        identity_id: "idn_1",
+        permission: "orders.refund",
+        scope: "node",
+      },
+      message: /configure resolveNode/,
+    },
+    {
+      title: "the node resolver throws",
+      config: {
+        requirement: NODE_REQUIREMENT,
+        request: { user: { sub: "idn_1" } },
+        throwingNodeResolver: true,
+      },
+      reason: "node_missing",
+      query: {
+        identity_id: "idn_1",
+        permission: "orders.refund",
+        scope: "node",
+      },
+      message: /No node on the request/,
+    },
+    {
+      title: "an org check has no org_id",
+      config: {
+        requirement: ORG_REQUIREMENT,
+        request: { user: { sub: "idn_1" }, canopyToken: {} },
+      },
+      reason: "org_missing",
+      query: {
+        identity_id: "idn_1",
+        permission: "invoices.view",
+        scope: "node",
+      },
+      message: /this caller is not acting in one/,
+    },
+    {
+      title: "a staff session has not entered an organization",
+      config: {
+        requirement: ORG_REQUIREMENT,
+        request: {
+          user: { sub: "idn_staff" },
+          canopyToken: { org_scope: "all" },
+        },
+      },
+      reason: "org_missing",
+      query: {
+        identity_id: "idn_staff",
+        permission: "invoices.view",
+        scope: "node",
+      },
+      message: /enters with switch-organization/,
+    },
+    {
+      title: "a configured resolveOrg throws",
+      config: {
+        requirement: ORG_REQUIREMENT,
+        request: { user: { sub: "idn_1" } },
+        resolveOrg: () => {
+          throw new Error("no session");
+        },
+      },
+      reason: "org_missing",
+      query: {
+        identity_id: "idn_1",
+        permission: "invoices.view",
+        scope: "node",
+      },
+      message: /No organization on the request/,
+    },
+    {
+      title: "Canopy does not know the identity",
+      config: {
+        requirement: NODE_REQUIREMENT,
+        request: { user: { sub: "idn_1" }, params: { nodeId: "nod_1" } },
+        evaluate: () =>
+          Promise.reject(
+            canopyError(404, "identity.not_found", IDENTITY_GRANTS),
+          ),
+      },
+      reason: "identity_unknown",
+      query: {
+        identity_id: "idn_1",
+        permission: "orders.refund",
+        scope: "node",
+        node_id: "nod_1",
+      },
+      message: /Could not evaluate the permission/,
+    },
+    {
+      title: "Canopy does not know the machine client of a service token",
+      config: {
+        requirement: { permission: "reports.view", scope: "app_wide" },
+        request: {
+          user: { sub: "cli_1" },
+          canopyToken: { type: "service" },
+        },
+        evaluate: () =>
+          Promise.reject(
+            canopyError(
+              404,
+              "oauth_client.not_found",
+              "/api/v1/oauth-clients/cli_1/grants",
+            ),
+          ),
+      },
+      reason: "identity_unknown",
+      query: {
+        identity_id: "cli_1",
+        principal_type: "service",
+        permission: "reports.view",
+        scope: "app_wide",
+      },
+      message: /Could not evaluate the permission/,
+    },
+    {
+      title: "Canopy does not know the client acting on a delegated token",
+      config: {
+        requirement: NODE_REQUIREMENT,
+        request: {
+          user: { sub: "idn_1" },
+          params: { nodeId: "nod_1" },
+          canopyToken: { type: "delegated", act: { sub: "cli_1" } },
+        },
+        evaluate: () =>
+          Promise.reject(
+            canopyError(
+              404,
+              "oauth_client.not_found",
+              "/api/v1/oauth-clients/cli_1/grants",
+            ),
+          ),
+      },
+      reason: "acting_client_not_granted",
+      query: {
+        identity_id: "idn_1",
+        acting_client_id: "cli_1",
+        permission: "orders.refund",
+        scope: "node",
+        node_id: "nod_1",
+      },
+      message: /Could not evaluate the permission/,
+    },
+  ];
+
+  it.each(refusals.map((refusal) => [refusal.title, refusal]))(
+    "tells each hook once when %s",
+    async (_title, refusal) => {
+      const logged = vi
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
+      const onDecision = vi.fn<(event: LocalDecisionEvent) => void>();
+      const onDenied = vi.fn<(event: LocalDecisionEvent) => void>();
+      const { guard, context } = harness({
+        ...refusal.config,
+        onDecision,
+        onDenied,
+      });
+
+      const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as Error).message).toMatch(refusal.message);
+      expect(onDecision).toHaveBeenCalledTimes(1);
+      expect(onDenied).toHaveBeenCalledTimes(1);
+
+      const event = onDenied.mock.calls[0]?.[0];
+
+      expect(onDecision.mock.calls[0]?.[0]).toBe(event);
+      expect(event?.query).toEqual(refusal.query);
+      expect(event?.decision).toEqual({
+        allowed: false,
+        reason: refusal.reason,
+        deny_id: null,
+      });
+      expect(event?.durationMs).toBeGreaterThanOrEqual(0);
+
+      logged.mockRestore();
+    },
+  );
+
+  it.each(refusals.map((refusal) => [refusal.title, refusal]))(
+    "refuses the same way when the hooks throw and %s",
+    async (_title, refusal) => {
+      const logged = vi
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
+      const { guard, context } = harness({
+        ...refusal.config,
+        onDecision: () => {
+          throw new Error("audit sink down");
+        },
+        onDenied: () => {
+          throw new Error("pager down");
+        },
+      });
+
+      const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as Error).message).toMatch(refusal.message);
+
+      logged.mockRestore();
+    },
+  );
+
+  it("leaves the authorizer's own denial to the authorizer, so it is reported once", async () => {
+    const onDecision = vi.fn();
+    const onDenied = vi.fn();
+    const { guard, context } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: { user: { sub: "idn_1" }, params: { nodeId: "nod_1" } },
+      evaluate: () => Promise.resolve({ allowed: false }),
+      onDecision,
+      onDenied,
+    });
+
+    await expect(guard.canActivate(context)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+    // The fake stands in for the authorizer, which fires the hooks itself.
+    expect(onDecision).not.toHaveBeenCalled();
+    expect(onDenied).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "Canopy cannot be reached",
+      new Error("ECONNREFUSED"),
+      ServiceUnavailableException,
+    ],
+    [
+      "Canopy answers 5xx",
+      canopyError(503, null, IDENTITY_GRANTS),
+      ServiceUnavailableException,
+    ],
+    [
+      "Canopy rate-limits",
+      canopyError(429, null, IDENTITY_GRANTS),
+      ServiceUnavailableException,
+    ],
+    [
+      "the API key is rejected",
+      canopyError(401, "auth.invalid", IDENTITY_GRANTS),
+      InternalServerErrorException,
+    ],
+    [
+      "the grants endpoint is not served",
+      canopyError(404, "request.not_found", IDENTITY_GRANTS),
+      InternalServerErrorException,
+    ],
+    [
+      "Canopy rejects the question",
+      canopyError(400, "validation.failed", IDENTITY_GRANTS),
+      InternalServerErrorException,
+    ],
+    [
+      "the hierarchy cannot be read",
+      new CanopyAuthorizerError(
+        "authorizer.hierarchy_incomplete",
+        "cannot see the node",
+      ),
+      InternalServerErrorException,
+    ],
+  ])(
+    "reports nothing to the hooks when %s, which is not a refusal",
+    async (_title, failure, expected) => {
+      const logged = vi
+        .spyOn(Logger.prototype, "error")
+        .mockImplementation(() => undefined);
+      const onDecision = vi.fn();
+      const onDenied = vi.fn();
+      const { guard, context } = harness({
+        requirement: NODE_REQUIREMENT,
+        request: { user: { sub: "idn_1" }, params: { nodeId: "nod_1" } },
+        evaluate: () => Promise.reject(failure),
+        onDecision,
+        onDenied,
+      });
+
+      expect(
+        await guard.canActivate(context).catch((e: unknown) => e),
+      ).toBeInstanceOf(expected);
+      expect(onDenied).not.toHaveBeenCalled();
+      expect(onDecision).not.toHaveBeenCalled();
+
+      logged.mockRestore();
+    },
+  );
+
+  it("reports nothing to the hooks when the caller hangs up", async () => {
+    const response = fakeResponse();
+    const onDecision = vi.fn();
+    const onDenied = vi.fn();
+    const { guard, context } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: { user: { sub: "idn_1" }, params: { nodeId: "nod_1" } },
+      response,
+      evaluate: (_query, options) =>
+        new Promise((_resolve, reject) => {
+          options?.signal?.addEventListener("abort", () => {
+            reject(options.signal?.reason as Error);
+          });
+          response.emitClose();
+        }),
+      onDecision,
+      onDenied,
+    });
+
+    const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+    expect((error as Error).name).toBe("AbortError");
+    expect(onDecision).not.toHaveBeenCalled();
+    expect(onDenied).not.toHaveBeenCalled();
   });
 });

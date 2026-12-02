@@ -456,22 +456,44 @@ up to five minutes (`300_000`); a longer value throws when the authorizer is
 created. Shortening it below the gap between a user's requests saves nothing:
 every request then finds the cache expired and refetches.
 
-Each answer carries a reason when it is no, from what the grant roots and the
-tree can say: `permission_not_held`, `outside_grants`, `expired`,
-`not_yet_effective`, `denied`, or `node_missing` for a `node` check with no
-node. The
+Each answer is `{ allowed, reason, deny_id }`, and carries a reason when it is
+no, from what the grant roots and the tree can say: `permission_not_held`,
+`outside_grants`, `expired`, `not_yet_effective`, `denied`,
+`acting_client_not_granted`, or `node_missing` for a `node` check with no
+node. `deny_id` names the deny that refused when the reason is `denied`, and is
+null otherwise. The
 grant roots are read with their windows, so a grant that ends sooner than the
 TTL is dropped at its boundary, not at the next expiry. `onDecision` and
-`onDenied` hooks hear every verdict after it is reached, never awaited and
-never able to change it, for audit trails and alerting without a fork of the
-guard.
+`onDenied` hooks hear every verdict after it is reached, with the question and
+the whole answer, `deny_id` included, never awaited and never able to change
+it, for audit trails and alerting without a fork of the guard.
+
+Three more reasons are never answered by `evaluate`; a guard reports them to
+the same hooks when it refuses a request before there is a question to put,
+so one hook sees every refusal (`@canopy-io/nestjs` does): `identity_missing`
+(no identity on the request, reported with an empty `identity_id`),
+`org_missing` (an organization check on a request acting in none), and
+`identity_unknown` (Canopy answered `404` for the subject's grants). An
+exhaustive `switch` over `LocalDenialReason` needs all ten.
 
 A deny refuses a permission at a node and everything beneath it, whatever the
 grants allow. The grants read carries the identity's deny roots beside its
 grant roots, already resolved by Canopy (the roles it holds, the exception
 roles that spare it), so a check refuses with `denied` when a deny root for
-the permission is at the node or above it, before any grant is looked at. An
-`app_wide` check holds while one grant in effect stands clear of every deny.
+the permission is at the node or above it, before any grant is looked at. A
+machine client's check follows the API's order for clients instead: the grants
+first, so a client granted nothing on the lineage is refused as not granted
+(`permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`, or
+`acting_client_not_granted` when it acts for a person) and names no deny, and
+a deny refuses it only where a grant would otherwise allow. An
+`app_wide` check holds while one grant in effect stands clear of every deny,
+and reads the grants first for both kinds.
+The refusal names the same deny the API's `evaluate` answers in `deny_id`
+and its `403` carries in `error.data.deny_id`: on a `node` check, the deny at
+the node nearest the root on the lineage; on an `app_wide` check, the deny
+root with the lowest node id; and where several denies share that node, the
+lowest deny id. So a refusal logged in-process and one the API answers name
+the same deny.
 Denies ride the same cache and TTL as grants: a deny created or deleted
 reaches this authorizer within `ttlMs`, and at once through `applyEvent`,
 which drops the one person a deny names and everything for a deny on a role,
@@ -512,7 +534,11 @@ await authorizer.evaluate({
 ```ts
 const authorizer = new LocalAuthorizer(canopy.client, {
   onDenied: ({ query, decision }) =>
-    audit.record("denied", { ...query, reason: decision.reason }),
+    audit.record("denied", {
+      ...query,
+      reason: decision.reason,
+      deny_id: decision.deny_id,
+    }),
 });
 ```
 

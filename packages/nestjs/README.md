@@ -293,13 +293,58 @@ export class OrdersService {
 
 It is the same [`@canopy-io/node`](../node) client, with its retry policy, pagination and typed errors.
 
+## When the node is on a row
+
+`resolveNode` reads the request, synchronously, and is set once for the module, so `@RequirePermission` cannot check at a node your database stores on the resource: a document whose `node_id` is a column on its row. For that, inject the authorizer the guard uses and check in the handler, after loading the row:
+
+```ts
+import {
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { CANOPY_AUTHORIZER, type LocalAuthorizer } from "@canopy-io/nestjs";
+
+@Injectable()
+export class DocumentsService {
+  constructor(
+    @Inject(CANOPY_AUTHORIZER) private readonly authorizer: LocalAuthorizer,
+    private readonly documents: DocumentsRepository,
+  ) {}
+
+  async publish(identityId: string, documentId: string) {
+    const document = await this.documents.findById(documentId);
+
+    if (!document) {
+      throw new NotFoundException();
+    }
+
+    const decision = await this.authorizer.evaluate({
+      identity_id: identityId,
+      permission: "documents.publish",
+      node_id: document.node_id,
+    });
+
+    if (!decision.allowed) {
+      throw new ForbiddenException();
+    }
+
+    return this.documents.publish(document);
+  }
+}
+```
+
+The check is answered in your process from the same cached grants and hierarchy as the guard's, and `decision.reason` and `decision.deny_id` say why when it refuses. Take `identityId` from the verified token, as `resolveIdentity` does. A check the authorizer cannot decide throws rather than refusing, and so does one for a subject Canopy does not know; `authorizationErrorStatus` from `@canopy-io/node` maps the error to the status the guard answers for it (`403`, `503` or `500`, as under [Failing closed](#failing-closed)).
+
 ## Failing closed
 
 There is no path through `CanopyGuard` that allows a request whose decision is unknown. Each of these ends the request:
 
 - no identity resolves, including when a resolver throws on an unauthenticated request — `403`
 - a `node` check with no node, or with no `resolveNode` configured — `403`
-- the identity holds the permission nowhere, or nowhere on this node's lineage — `403`
+- an `org` check on a request acting in no organization, including a staff session that has not entered one: `403`
+- the identity holds the permission nowhere, or nowhere on this node's lineage, or a deny refuses it: `403`
 - Canopy has never heard of the identity (`404`) — `403`
 - a cache miss cannot be filled because Canopy is unreachable, rate-limiting, or answers `5xx` — `503`, deliberately not `403`, because "we could not decide" is not "you are not allowed"
 - Canopy rejects the API key (`401`/`403`), or refuses the read (other `4xx`) — `500`, because a misconfiguration is not a temporary condition and no retry will fix it
@@ -311,6 +356,34 @@ A held answer is never served past its window to paper over an outage. Once it e
 Everything except the caller hanging up is logged with its cause before the request is refused.
 
 The `500` cases are worth alerting on: they mean the integration is broken rather than the service being slow. Reporting them as `503` would bury a bad API key under what looks like an outage.
+
+### Hearing every refusal
+
+`onDecision` hears every decision the guard reaches, allowed or not, and `onDenied` every refusal, each once, with the question, the answer and how long it took. Both are never awaited, and a hook that throws is ignored: observation cannot change a verdict.
+
+```ts
+CanopyModule.forRoot({
+  // ...
+  onDenied: ({ query, decision }) =>
+    audit.record("denied", {
+      ...query,
+      reason: decision.reason,
+      deny_id: decision.deny_id,
+    }),
+});
+```
+
+Every `403` above reaches them, with the reason that says which it was:
+
+- no identity resolves: `identity_missing`, with an empty `identity_id`
+- a `node` check with no node: `node_missing`
+- an `org` check with no organization: `org_missing`
+- Canopy has never heard of the identity: `identity_unknown`; of the client acting for it on a delegated token: `acting_client_not_granted`
+- a refusal on the grants and the hierarchy: `permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`, `acting_client_not_granted`, or `denied` with the deny that refused in `deny_id`, the same id the API names for it
+
+The query carries what was known at that point: the permission and the scope always, the identity and the node once they resolved. `deny_id` is null on every refusal but `denied`.
+
+The `503` and `500` cases, and a caller hanging up, reach neither hook: Canopy did not decide, so there is no verdict to hear. They are logged, as above, and are what to alert on as an outage or a broken integration.
 
 ## How the decision is reached
 

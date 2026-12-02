@@ -102,10 +102,23 @@ const CHANGES_PAGE_SIZE = 200;
  *   must not pass.
  * - `denied`: a deny refuses the permission, at the node or above it, or,
  *   for `app_wide`, over every grant in effect. No grant beneath a deny
- *   undoes it.
+ *   undoes it. In the API's order: an identity's deny refuses on a node
+ *   before any grant is read; a machine client's refuses only where a grant
+ *   in effect would otherwise allow, so a client granted nothing there is
+ *   refused as not granted. `app_wide` reads the grants first for both.
  * - `acting_client_not_granted`: the identity holds the permission, but the
  *   machine client acting for it (`acting_client_id`) does not. A delegated
  *   token reaches only what both hold.
+ *
+ * Three more are never answered by `evaluate`. They are what a guard reports
+ * to the decision hooks when it refuses a request before there is a question
+ * to put, so one hook sees every refusal (`@canopy-io/nestjs` reports them):
+ *
+ * - `identity_missing`: no identity could be read off the request.
+ * - `org_missing`: an organization check, and the request acts in no
+ *   organization.
+ * - `identity_unknown`: Canopy does not know the subject (its grants read
+ *   answered `404`), which is a denial rather than an outage.
  */
 export type LocalDenialReason =
   | "permission_not_held"
@@ -114,15 +127,34 @@ export type LocalDenialReason =
   | "not_yet_effective"
   | "node_missing"
   | "denied"
-  | "acting_client_not_granted";
+  | "acting_client_not_granted"
+  | "identity_missing"
+  | "org_missing"
+  | "identity_unknown";
 
 /** The answer to a check: the verdict, and why when it is no. */
 export interface LocalDecision {
   allowed: boolean;
   reason: LocalDenialReason | null;
+  /**
+   * The deny that refuses, when `reason` is `denied`; null otherwise. The
+   * same id the API's `evaluate` answers and its `403` carries in
+   * `error.data.deny_id`: on a `node` check the deny at the node nearest the
+   * root on the lineage, and for `app_wide` the first deny root for the
+   * permission by node id. Where several denies share that node, the lowest
+   * id.
+   */
+  deny_id: string | null;
 }
 
-/** What a decision hook receives, after the verdict is in. */
+/**
+ * What a decision hook receives, after the verdict is in.
+ *
+ * `query` holds what was known when the verdict was reached. A guard that
+ * refuses before an identity resolves (`identity_missing`) reports an empty
+ * `identity_id`, and one that refuses for want of a node or an organization
+ * reports no `node_id`.
+ */
 export interface LocalDecisionEvent {
   query: LocalAuthorizationQuery;
   decision: LocalDecision;
@@ -283,11 +315,18 @@ type GrantRoots = Map<string, GrantWindow[]>;
 
 /**
  * Permission → the nodes a deny refuses it at, each reaching everything
- * beneath it. Canopy resolves the denies for the subject before sending them
- * (the roles it holds, the exception roles that spare it), so a root here
- * binds without further reading.
+ * beneath it, → the deny named there. Canopy resolves the denies for the
+ * subject before sending them (the roles it holds, the exception roles that
+ * spare it), so a root here binds without further reading.
+ *
+ * One id per node, the lowest, rather than every deny at it: a decision names
+ * one deny, and where several share a node the API names the lowest id, so
+ * the rest could never be named.
  */
-type DenyRoots = Map<string, Set<string>>;
+type DenyRoots = Map<string, Map<string, string>>;
+
+/** One permission's deny roots: node → the deny named there. */
+type DeniedAt = ReadonlyMap<string, string>;
 
 /** What one read of a subject's grants answers. */
 interface Holdings {
@@ -397,6 +436,19 @@ function nextWindowEdge(holdings: Holdings, now: number): number {
   return edge;
 }
 
+/** An allow, built per check, since the caller and the hooks each hold it. */
+function allow(): LocalDecision {
+  return { allowed: true, reason: null, deny_id: null };
+}
+
+/** A refusal, naming the deny only when one refuses. */
+function refusal(
+  reason: LocalDenialReason,
+  denyId: string | null = null,
+): LocalDecision {
+  return { allowed: false, reason, deny_id: denyId };
+}
+
 /** Whether a grant window is in effect at `now`. */
 function inEffect(window: GrantWindow, now: number): boolean {
   return (
@@ -417,20 +469,54 @@ function reasonAmong(
 
 /** Whether a deny root is on a lineage: at the node or above it. */
 function refusedOn(
-  denied: ReadonlySet<string> | undefined,
+  denied: DeniedAt | undefined,
   lineage: Iterable<string>,
 ): boolean {
+  return denyOn(denied, lineage) !== null;
+}
+
+/**
+ * The deny that refuses on a lineage, or null: the one at the node nearest
+ * the root, as the API names it. The lineage runs nearest first, so the last
+ * deny met on the way up is the one named.
+ */
+function denyOn(
+  denied: DeniedAt | undefined,
+  lineage: Iterable<string>,
+): string | null {
   if (!denied) {
-    return false;
+    return null;
   }
 
+  let named: string | null = null;
+
   for (const node of lineage) {
-    if (denied.has(node)) {
-      return true;
+    named = denied.get(node) ?? named;
+  }
+
+  return named;
+}
+
+/**
+ * The deny an `app_wide` refusal names: the deny root with the lowest node
+ * id, as the API orders a subject's deny roots (by permission, node, then
+ * deny) and names the first. Ids compare as the API's UUIDs do, by their
+ * lowercase text.
+ */
+function firstDeny(denied: DeniedAt | undefined): string | null {
+  if (!denied) {
+    return null;
+  }
+
+  let node: string | null = null;
+
+  for (const candidate of denied.keys()) {
+    if (node === null || candidate < node) {
+      node = candidate;
     }
   }
 
-  return false;
+  return node === null ? null : (denied.get(node) ?? null);
 }
 
 export interface ReplayChangesOptions {
@@ -873,7 +959,7 @@ export class LocalAuthorizer {
    */
   private excludedBeneath(
     parents: Map<string, string | null>,
-    denied: ReadonlySet<string> | undefined,
+    denied: DeniedAt | undefined,
     roots: readonly string[],
   ): string[] {
     if (!denied || roots.length === 0) {
@@ -883,7 +969,7 @@ export class LocalAuthorizer {
     const rootSet = new Set(roots);
     const excluded: string[] = [];
 
-    for (const node of denied) {
+    for (const node of denied.keys()) {
       if (!parents.has(node)) {
         throw this.hierarchyIncomplete(node);
       }
@@ -966,12 +1052,12 @@ export class LocalAuthorizer {
 
     // Named but empty: there is no client to ask, so nothing it holds counts.
     if (query.acting_client_id === "") {
-      return { allowed: false, reason: "acting_client_not_granted" };
+      return refusal("acting_client_not_granted");
     }
 
     // A delegated token: the person allows, so the client acting for them
     // must allow too. Its own refusal is reported as its own, unless a deny
-    // binds it, which names itself.
+    // refuses it where it is granted, which names itself and the deny.
     const its = await this.decideFor({
       identity_id: query.acting_client_id,
       principal_type: "service",
@@ -984,10 +1070,7 @@ export class LocalAuthorizer {
       return its;
     }
 
-    return {
-      allowed: false,
-      reason: its.reason === "denied" ? "denied" : "acting_client_not_granted",
-    };
+    return its.reason === "denied" ? its : refusal("acting_client_not_granted");
   }
 
   private async decideFor(
@@ -1003,61 +1086,92 @@ export class LocalAuthorizer {
 
     if ((query.scope ?? "node") === "app_wide") {
       if (held.length === 0) {
-        return { allowed: false, reason: "permission_not_held" };
+        return refusal("permission_not_held");
       }
 
       const standing = held.filter((window) => inEffect(window, now));
 
       if (standing.length === 0) {
-        return { allowed: false, reason: reasonAmong(held, now) };
+        return refusal(reasonAmong(held, now));
       }
 
       // Held anywhere while one grant in effect stands clear of every deny.
       return (await this.anyClearOf(denied, standing))
-        ? { allowed: true, reason: null }
-        : { allowed: false, reason: "denied" };
+        ? allow()
+        : refusal("denied", firstDeny(denied));
     }
 
-    if (held.length === 0 && !denied) {
-      return { allowed: false, reason: "permission_not_held" };
+    // The API asks the two kinds in a different order on a node. An identity
+    // is refused by a deny at the node or above it before any grant is read,
+    // so a deny answers even where nothing is granted. A machine client is
+    // refused by a deny only once a grant in effect on the lineage would
+    // allow, so a client granted nothing there is refused as not granted,
+    // naming no deny.
+    const grantsFirst = query.principal_type === "service";
+
+    if (held.length === 0 && (grantsFirst || !denied)) {
+      return refusal("permission_not_held");
     }
 
     if (!query.node_id) {
-      return { allowed: false, reason: "node_missing" };
+      return refusal("node_missing");
     }
 
-    // A deny at the node or above it refuses before any grant is read, and
-    // no grant beneath it undoes it.
-    if (denied && refusedOn(denied, await this.lineageOf(query.node_id))) {
-      return { allowed: false, reason: "denied" };
+    if (!grantsFirst) {
+      // No grant beneath a deny undoes it.
+      const denyId = denied
+        ? denyOn(denied, await this.lineageOf(query.node_id))
+        : null;
+
+      if (denyId !== null) {
+        return refusal("denied", denyId);
+      }
+
+      if (held.length === 0) {
+        return refusal("permission_not_held");
+      }
     }
 
-    if (held.length === 0) {
-      return { allowed: false, reason: "permission_not_held" };
+    const granted = await this.grantedAt(held, query.node_id, now);
+
+    if (!granted.allowed || !grantsFirst || !denied) {
+      return granted;
     }
 
+    const denyId = denyOn(denied, await this.lineageOf(query.node_id));
+
+    return denyId === null ? granted : refusal("denied", denyId);
+  }
+
+  /**
+   * Whether a grant in effect reaches the node, from the grants alone: the
+   * answer before any deny is weighed.
+   */
+  private async grantedAt(
+    held: GrantWindow[],
+    nodeId: string,
+    now: number,
+  ): Promise<LocalDecision> {
     // A grant in effect at the node itself needs no tree at all, which also
     // means an unreachable hierarchy cannot deny a direct grant.
     if (
-      held.some(
-        (window) => window.node === query.node_id && inEffect(window, now),
-      )
+      held.some((window) => window.node === nodeId && inEffect(window, now))
     ) {
-      return { allowed: true, reason: null };
+      return allow();
     }
 
-    const path = await this.lineageOf(query.node_id);
+    const path = await this.lineageOf(nodeId);
     const reachable = held.filter((window) => path.has(window.node));
 
     if (reachable.some((window) => inEffect(window, now))) {
-      return { allowed: true, reason: null };
+      return allow();
     }
 
     if (reachable.length === 0) {
-      return { allowed: false, reason: "outside_grants" };
+      return refusal("outside_grants");
     }
 
-    return { allowed: false, reason: reasonAmong(reachable, now) };
+    return refusal(reasonAmong(reachable, now));
   }
 
   /**
@@ -1066,7 +1180,7 @@ export class LocalAuthorizer {
    * the rest of its subtree. Reads the tree only when there is a deny.
    */
   private async anyClearOf(
-    denied: ReadonlySet<string> | undefined,
+    denied: DeniedAt | undefined,
     windows: GrantWindow[],
   ): Promise<boolean> {
     if (!denied) {
@@ -1382,12 +1496,17 @@ export class LocalAuthorizer {
       ).denies;
 
       for (const deny of read ?? []) {
-        const nodes = denies.get(deny.permission);
+        let nodes = denies.get(deny.permission);
 
-        if (nodes) {
-          nodes.add(deny.node_id);
-        } else {
-          denies.set(deny.permission, new Set([deny.node_id]));
+        if (!nodes) {
+          nodes = new Map();
+          denies.set(deny.permission, nodes);
+        }
+
+        const named = nodes.get(deny.node_id);
+
+        if (named === undefined || deny.deny_id < named) {
+          nodes.set(deny.node_id, deny.deny_id);
         }
       }
 

@@ -287,7 +287,7 @@ describe("LocalAuthorizer — why a check was denied", () => {
         permission: "reports.edit",
         node_id: "frontend",
       }),
-    ).toEqual({ allowed: false, reason: "permission_not_held" });
+    ).toEqual({ allowed: false, reason: "permission_not_held", deny_id: null });
   });
 
   it("says the node is outside the grants", async () => {
@@ -299,7 +299,7 @@ describe("LocalAuthorizer — why a check was denied", () => {
         permission: "reports.view",
         node_id: "field",
       }),
-    ).toEqual({ allowed: false, reason: "outside_grants" });
+    ).toEqual({ allowed: false, reason: "outside_grants", deny_id: null });
   });
 
   it("says a grant on the lineage has expired", async () => {
@@ -313,7 +313,7 @@ describe("LocalAuthorizer — why a check was denied", () => {
         permission: "reports.view",
         node_id: "frontend",
       }),
-    ).toEqual({ allowed: false, reason: "expired" });
+    ).toEqual({ allowed: false, reason: "expired", deny_id: null });
   });
 
   it("says a grant on the lineage has not begun", async () => {
@@ -327,7 +327,7 @@ describe("LocalAuthorizer — why a check was denied", () => {
         permission: "reports.view",
         node_id: "frontend",
       }),
-    ).toEqual({ allowed: false, reason: "not_yet_effective" });
+    ).toEqual({ allowed: false, reason: "not_yet_effective", deny_id: null });
 
     expect(
       await authorizer.evaluate({
@@ -335,7 +335,7 @@ describe("LocalAuthorizer — why a check was denied", () => {
         permission: "reports.view",
         scope: "app_wide",
       }),
-    ).toEqual({ allowed: false, reason: "not_yet_effective" });
+    ).toEqual({ allowed: false, reason: "not_yet_effective", deny_id: null });
   });
 
   it("prefers a grant in effect over one that has ended on the same lineage", async () => {
@@ -350,7 +350,7 @@ describe("LocalAuthorizer — why a check was denied", () => {
         permission: "reports.view",
         node_id: "frontend",
       }),
-    ).toEqual({ allowed: true, reason: null });
+    ).toEqual({ allowed: true, reason: null, deny_id: null });
   });
 });
 
@@ -376,12 +376,12 @@ describe("LocalAuthorizer — decision hooks", () => {
     expect(onDecision).toHaveBeenCalledTimes(2);
     expect(onDecision.mock.calls[0]?.[0]).toMatchObject({
       query: allow,
-      decision: { allowed: true, reason: null },
+      decision: { allowed: true, reason: null, deny_id: null },
     });
     expect(onDenied).toHaveBeenCalledTimes(1);
     expect(onDenied.mock.calls[0]?.[0]).toMatchObject({
       query: deny,
-      decision: { allowed: false, reason: "outside_grants" },
+      decision: { allowed: false, reason: "outside_grants", deny_id: null },
     });
     expect(
       typeof (onDenied.mock.calls[0]?.[0] as LocalDecisionEvent).durationMs,
@@ -404,7 +404,7 @@ describe("LocalAuthorizer — decision hooks", () => {
         permission: "reports.view",
         node_id: "field",
       }),
-    ).toEqual({ allowed: false, reason: "outside_grants" });
+    ).toEqual({ allowed: false, reason: "outside_grants", deny_id: null });
   });
 
   it("fires the hook when a raced check settles too", async () => {
@@ -447,6 +447,7 @@ describe("LocalAuthorizer — a grant that ends before the TTL", () => {
     expect(await authorizer.evaluate(query)).toEqual({
       allowed: false,
       reason: "expired",
+      deny_id: null,
     });
     expect(request).toHaveBeenCalledTimes(2);
   });
