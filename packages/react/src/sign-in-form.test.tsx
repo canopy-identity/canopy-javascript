@@ -1,4 +1,4 @@
-import type * as Browser from "@canopy-io/browser";
+import type * as Browser from "@canopy-io/browser/sign-in-form";
 import { act, cleanup, render } from "@testing-library/react";
 import { StrictMode } from "react";
 import {
@@ -20,7 +20,7 @@ const mounts = vi.hoisted(
     [] as { options: Browser.MountSignInOptions; unmount: Mock<() => void> }[],
 );
 
-vi.mock("@canopy-io/browser", async (importOriginal) => {
+vi.mock("@canopy-io/browser/sign-in-form", async (importOriginal) => {
   const actual = await importOriginal<typeof Browser>();
 
   return {
@@ -247,6 +247,51 @@ describe("SignInForm", () => {
     expect(mounts[3]?.options.returnUrl).toBe(
       "https://app.acme.test/signed-in",
     );
+    expect(forms()).toHaveLength(1);
+  });
+
+  it("signs straight into the organization it is given, and mounts again, once, for another", async () => {
+    vi.stubGlobal("fetch", vi.fn(api.fetch));
+
+    const { rerender } = render(
+      <SignInForm
+        publishableKey={KEY}
+        baseUrl={BASE}
+        id="sign-in"
+        organization="org-1"
+      />,
+    );
+
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]?.options.organization).toBe("org-1");
+
+    rerender(
+      <SignInForm
+        publishableKey={KEY}
+        baseUrl={BASE}
+        id="sign-in"
+        organization="org-1"
+      />,
+    );
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+
+    rerender(
+      <SignInForm
+        publishableKey={KEY}
+        baseUrl={BASE}
+        id="sign-in"
+        organization="org-2"
+      />,
+    );
+    await settle();
+
+    expect(mounts).toHaveLength(2);
+    expect(mounts[0]?.unmount).toHaveBeenCalledTimes(1);
+    expect(mounts[1]?.options.organization).toBe("org-2");
     expect(forms()).toHaveLength(1);
   });
 

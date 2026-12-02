@@ -113,10 +113,8 @@ export class DealComponent {
 ```ts
 import { Component } from "@angular/core";
 import { Router } from "@angular/router";
-import {
-  CanopySignInFormComponent,
-  createCanopyDirectClient,
-} from "@canopy-io/angular";
+import { createCanopyDirectClient } from "@canopy-io/angular";
+import { CanopySignInFormComponent } from "@canopy-io/angular/sign-in-form";
 
 const direct = createCanopyDirectClient({
   publishableKey: "<web publishable key>",
@@ -139,7 +137,9 @@ export class SignInPage {
 }
 ```
 
-The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session, and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
+`<canopy-account-form [client]="direct" (sessionEnded)="gone()" />`, from `@canopy-io/angular/account-form`, draws the hosted security pages the same way for the person signed in with the client. With no session, or once it ends, it says so, emits `sessionEnded` and dispatches `canopy-account:session-ended`, which bubbles out of its element; it does not navigate. An app that imports only one of the forms bundles only that one.
+
+The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session before its own first read and to get the result of a social or SSO return (the form shares that run, and restores the session itself if the app has not), and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
 
 ## API
 
@@ -167,7 +167,57 @@ The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the g
 
 **Component**
 
-- `<canopy-sign-in-form>` (`CanopySignInFormComponent`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
+**`<canopy-sign-in-form>`** (`CanopySignInFormComponent` from `@canopy-io/angular/sign-in-form`, standalone)
+
+The inputs are [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api)'s options, and its callbacks are outputs.
+
+| Input            | Type                                              | Required                                            | Default                                                                             | Description                                                                              |
+| ---------------- | ------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `client`         | `CanopyDirectClient \| undefined`                 | Either `client`, or `publishableKey` with `baseUrl` | None                                                                                | The Direct API client the rest of the app reads the session from.                        |
+| `publishableKey` | `string \| undefined`                             | With `baseUrl`, when there is no `client`           | None                                                                                | The Environment's `web` publishable key, to create a client from.                        |
+| `baseUrl`        | `string \| undefined`                             | With `publishableKey`, when there is no `client`    | None                                                                                | Where the Direct API is.                                                                 |
+| `language`       | `string \| undefined`                             | No                                                  | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it.                                    |
+| `initialScreen`  | `"sign-in" \| "sign-up" \| undefined`             | No                                                  | `"sign-in"`                                                                         | Open on signing in or on signing up.                                                     |
+| `appearance`     | ``Record<`--hp-${string}`, string> \| undefined`` | No                                                  | None: the Environment's own look                                                    | Published `--hp-*` tokens set on the form's root.                                        |
+| `returnUrl`      | `string \| undefined`                             | No                                                  | This page, without its query                                                        | Where a social or SSO sign-in comes back to: one of the Environment's **Redirect URLs**. |
+| `organization`   | `string \| undefined`                             | No                                                  | None                                                                                | An organization's id to sign straight into, on every way in that takes one.              |
+
+| Output         | Type                         | Description                                                                                                                                 |
+| -------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `signedIn`     | `EventEmitter<SignedInStep>` | Someone signed in. The form does not navigate; the app decides what follows.                                                                |
+| `screenChange` | `EventEmitter<SignInScreen>` | The form moved to another screen ([the screen names](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api)). |
+
+**`<canopy-account-form>`** (`CanopyAccountFormComponent` from `@canopy-io/angular/account-form`, standalone)
+
+The inputs are [`mountAccount`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api)'s options, and its callbacks are outputs.
+
+| Input            | Type                                              | Required                                            | Default                                                                             | Description                                                                                    |
+| ---------------- | ------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `client`         | `CanopyDirectClient \| undefined`                 | Either `client`, or `publishableKey` with `baseUrl` | None                                                                                | The Direct API client the person is signed in with.                                            |
+| `publishableKey` | `string \| undefined`                             | With `baseUrl`, when there is no `client`           | None                                                                                | The Environment's `web` publishable key, to create a client from.                              |
+| `baseUrl`        | `string \| undefined`                             | With `publishableKey`, when there is no `client`    | None                                                                                | Where the Direct API is.                                                                       |
+| `language`       | `string \| undefined`                             | No                                                  | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it. Emails the form sends are written in it. |
+| `initialScreen`  | `"security" \| "profile" \| undefined`            | No                                                  | `"security"`                                                                        | Open on the security settings or on the profile.                                               |
+| `appearance`     | ``Record<`--hp-${string}`, string> \| undefined`` | No                                                  | None: the Environment's own look                                                    | Published `--hp-*` tokens set on the form's root.                                              |
+| `returnUrl`      | `string \| undefined`                             | No                                                  | This page, without its query                                                        | Where linking a social account comes back to: one of the Environment's **Redirect URLs**.      |
+
+| Output         | Type                                | Description                                                                                                                                 |
+| -------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sessionEnded` | `EventEmitter<AccountSessionEnded>` | There is no session, or it ended while the form was open. `reason` is `"ended"` or `"signed-out-everywhere"`. The form does not navigate.   |
+| `screenChange` | `EventEmitter<AccountScreen>`       | The form moved to another screen ([the screen names](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api)). |
+
+The outputs run change detection with or without zone.js. In both components a new `language` or `initialScreen` is shown where the form stands; a new client, key, base URL, `appearance`, `returnUrl` or (on `<canopy-sign-in-form>`) `organization` mounts it again. The same `--hp-*` tokens in a new object do not. Change detection with the same inputs sends nothing.
+
+**The handle and the events.** Neither component exposes the [browser form's handle](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api): each holds it, and answers to inputs and outputs instead.
+
+| Browser handle or event                                    | In `<canopy-sign-in-form>` and `<canopy-account-form>`                                                                                                                                       |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                                                    | Not exposed.                                                                                                                                                                                 |
+| `screen`                                                   | `(screenChange)` emits each screen the form moves to.                                                                                                                                        |
+| `setLanguage()`                                            | A new `language` input. Taking it away follows the browser's language again.                                                                                                                 |
+| `showScreen()`                                             | A new `initialScreen` input. Before the first screen is drawn, it replaces only an opening screen: a social return, an emailed link or a social account link the page was opened by is kept. |
+| `unmount()`                                                | Destroying the component.                                                                                                                                                                    |
+| `canopy-sign-in:signed-in`, `canopy-account:session-ended` | `(signedIn)` and `(sessionEnded)`, and the DOM event, which bubbles out of the component's element.                                                                                          |
 
 ## Permissions
 

@@ -1,9 +1,9 @@
+import type { CanopyDirectClient } from "@canopy-io/browser";
 import {
   mountSignIn,
-  type CanopyDirectClient,
   type MountSignInOptions,
   type SignInFormHandle,
-} from "@canopy-io/browser";
+} from "@canopy-io/browser/sign-in-form";
 import {
   useEffect,
   useRef,
@@ -11,6 +11,8 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+
+import { appearanceKey } from "./appearance.js";
 
 type FormOptions = Omit<
   MountSignInOptions,
@@ -44,10 +46,11 @@ interface Mounted {
 
 /**
  * Canopy's embedded sign-in form, drawn inside one `<div>` through the Direct
- * API by `mountSignIn` from `@canopy-io/browser`. It mounts once the element
- * is in the page and unmounts with the component. A new `language` or
- * `initialScreen` is passed to the form where it stands; a new client,
- * publishable key, base URL, `appearance` or `returnUrl` mounts it again.
+ * API by `mountSignIn` from `@canopy-io/browser/sign-in-form`. It mounts once
+ * the element is in the page and unmounts with the component. A new
+ * `language` or `initialScreen` is passed to the form where it stands; a new
+ * client, publishable key, base URL, `appearance`, `returnUrl` or
+ * `organization` mounts it again, as the form's handle cannot change them.
  *
  * Renders the empty element (with the fallback) on the server and does
  * nothing there: the form mounts in an effect.
@@ -61,6 +64,7 @@ export function SignInForm(props: SignInFormProps): ReactNode {
     initialScreen,
     appearance,
     returnUrl,
+    organization,
     className,
     style,
     id,
@@ -95,6 +99,7 @@ export function SignInForm(props: SignInFormProps): ReactNode {
         : { initialScreen: now.initialScreen }),
       ...(now.appearance === undefined ? {} : { appearance: now.appearance }),
       ...(returnUrl === undefined ? {} : { returnUrl }),
+      ...(organization === undefined ? {} : { organization }),
       onSignedIn: (step) => latest.current.onSignedIn?.(step),
       onScreenChange: (screen) => latest.current.onScreenChange?.(screen),
     });
@@ -122,7 +127,7 @@ export function SignInForm(props: SignInFormProps): ReactNode {
       handle.unmount();
       setDrawn(false);
     };
-  }, [client, publishableKey, baseUrl, look, returnUrl]);
+  }, [client, publishableKey, baseUrl, look, returnUrl, organization]);
 
   useEffect(() => {
     const current = mounted.current;
@@ -176,16 +181,5 @@ export function SignInForm(props: SignInFormProps): ReactNode {
     <div ref={element} className={className} style={style} id={id}>
       {drawn ? null : fallback}
     </div>
-  );
-}
-
-/** The same tokens give the same key, whatever object holds them. */
-function appearanceKey(appearance: MountSignInOptions["appearance"]): string {
-  if (!appearance) {
-    return "";
-  }
-
-  return JSON.stringify(
-    Object.entries(appearance).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 }

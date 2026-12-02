@@ -1,0 +1,5 @@
+---
+"@canopy-io/browser": minor
+---
+
+**Breaking:** the embedded sign-in form moves to its own import path, `@canopy-io/browser/sign-in-form`. `mountSignIn`, `SIGNED_IN_EVENT` and the types `MountSignInOptions`, `SignInFormHandle`, `SignInScreen` and `SignedInStep` are no longer exported from `@canopy-io/browser`; import them from `@canopy-io/browser/sign-in-form`. The Hosted Login client, the Direct API client, the errors and every other type stay on `@canopy-io/browser`. An app that never imports the form no longer bundles it: a hosted-sign-in-only app built with esbuild drops from about 73 KB to about 13 KB minified, and a Direct-API-only app from about 79 KB to about 20 KB. The form takes the Direct API client and the errors from the main entry rather than carrying its own copy, so a `CanopyAuthError` is the same class whichever path it came through, in ESM and CommonJS alike. The package is now built for ES2022 rather than ES2020, which keeps `#private` class members as written; that is what lets esbuild drop the classes an app leaves unused.

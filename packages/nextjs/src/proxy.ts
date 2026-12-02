@@ -11,7 +11,7 @@ import {
 import {
   direct,
   endDirectSession,
-  refreshDirectSession,
+  freshSession,
   type ClientOrigin,
 } from "./direct";
 import {
@@ -22,19 +22,18 @@ import {
   discover,
   exchangeCode,
   randomToken,
-  refreshSession,
   revoke,
 } from "./oidc";
 import { safeReturnTo } from "./return-to";
 import {
   applyCookies as apply,
+  cookieNames,
   readSession,
   readTransaction,
   sessionWrites,
-  TRANSACTION_COOKIE,
+  stepUpClear,
+  transactionClear,
   transactionWrite,
-  type CookieWrite,
-  type StoredSession,
 } from "./session";
 
 export interface CanopyProxyOptions extends CanopyNextOptions {
@@ -51,21 +50,27 @@ export interface CanopyProxyOptions extends CanopyNextOptions {
    */
   signInPage?: string;
   /**
+   * How many proxies of your own stand in front of the app and add to
+   * `X-Forwarded-For`: the browser's address is the entry this many places
+   * from the right end of the header, the one your outermost proxy saw.
+   * Entries further left are whatever the caller sent. A positive whole
+   * number; default `1`, the address the nearest proxy saw. With fewer
+   * entries than this, or no header, no address is forwarded at all.
+   */
+  trustedProxyHops?: number;
+  /**
    * The browser's address, which the direct route forwards so Canopy
-   * records and rate-limits the person rather than this server. Defaults to
-   * the first entry of `X-Forwarded-For`. Pass your own when your host does
-   * not set that header itself, since a browser can send any value in it.
+   * records and rate-limits the person rather than this server. Replaces
+   * the `X-Forwarded-For` reading `trustedProxyHops` describes, for a host
+   * that provides the address some other way.
    */
   clientAddress?: (request: NextRequest) => string | undefined;
 }
 
-/** Refresh this long before the access token expires, so a page never meets an expired one. */
-const REFRESH_LEEWAY_SEC = 60;
-
 /**
  * The Next.js proxy (`proxy.ts`, or `middleware.ts` on Next.js 15.5 with
  * `runtime: "nodejs"`). It answers the sign-in, callback and sign-out routes
- * and the embedded form's direct route, refreshes the session shortly before
+ * and the embedded forms' direct route, refreshes the session shortly before
  * its access token expires, and turns a signed-out visitor away from a
  * protected path before anything renders.
  *
@@ -84,13 +89,21 @@ export function canopyProxy(
     );
   }
 
+  const hops = options.trustedProxyHops ?? 1;
+
+  if (!Number.isInteger(hops) || hops < 1) {
+    throw new CanopyConfigError(
+      `trustedProxyHops must be a positive whole number, the proxies in front of the app; ${String(options.trustedProxyHops)} is not one.`,
+    );
+  }
+
   let config: CanopyNextConfig | undefined;
 
   return async (request) => {
     config ??= resolveConfig(options);
 
     const { pathname } = request.nextUrl;
-    const client = clientOf(request, options.clientAddress);
+    const client = clientOf(request, hops, options.clientAddress);
 
     if (
       pathname === config.routes.direct ||
@@ -162,14 +175,10 @@ async function callback(
 ): Promise<NextResponse> {
   const params = request.nextUrl.searchParams;
   const transaction = await readTransaction(
-    request.cookies.get(TRANSACTION_COOKIE)?.value,
+    request.cookies.get(cookieNames(config).transaction)?.value,
     config,
   );
-  const cleared: CookieWrite = {
-    name: TRANSACTION_COOKIE,
-    value: "",
-    maxAge: 0,
-  };
+  const cleared = transactionClear(config);
 
   if (!transaction || params.get("state") !== transaction.state) {
     const response = new NextResponse(
@@ -223,6 +232,21 @@ async function signOut(
   config: CanopyNextConfig,
   client: ClientOrigin,
 ): Promise<NextResponse> {
+  // A link on this site's pages, or a typed address or bookmark (`none`),
+  // signs out. Another site's link or form, a sibling subdomain's included
+  // (`same-site`), carries the cookies on a top-level navigation too: it
+  // lands on the home page still signed in. A browser that sends no
+  // `Sec-Fetch-Site` signs out as asked.
+  const fetchSite = request.headers.get("sec-fetch-site");
+
+  if (
+    fetchSite !== null &&
+    fetchSite !== "same-origin" &&
+    fetchSite !== "none"
+  ) {
+    return NextResponse.redirect(`${config.appUrl}/`);
+  }
+
   const session = await readSession(request.cookies, config);
   const landing = `${config.appUrl}${config.afterSignOutPath}`;
 
@@ -239,7 +263,14 @@ async function signOut(
 
     const response = NextResponse.redirect(landing);
 
-    apply(response, await sessionWrites(null, request.cookies, config), config);
+    apply(
+      response,
+      [
+        ...(await sessionWrites(null, request.cookies, config)),
+        stepUpClear(config),
+      ],
+      config,
+    );
 
     return response;
   }
@@ -271,7 +302,14 @@ async function signOut(
 
   const response = NextResponse.redirect(destination);
 
-  apply(response, await sessionWrites(null, request.cookies, config), config);
+  apply(
+    response,
+    [
+      ...(await sessionWrites(null, request.cookies, config)),
+      stepUpClear(config),
+    ],
+    config,
+  );
 
   return response;
 }
@@ -287,14 +325,26 @@ async function pass(
   client: ClientOrigin,
   signInPath: string | null,
 ): Promise<NextResponse> {
-  let session = await readSession(request.cookies, config);
-  let writes: CookieWrite[] = [];
+  const { session, writes, unavailable } = await freshSession(
+    request.cookies,
+    config,
+    client,
+  );
 
-  if (session && session.exp - nowSec() <= REFRESH_LEEWAY_SEC) {
-    const refreshed = await tryRefresh(config, session, client);
-
-    session = refreshed;
-    writes = await sessionWrites(refreshed, request.cookies, config);
+  // The access token has expired and Canopy could not refresh it just now:
+  // the session is kept for the next request, and a protected page is not
+  // rendered without it. An open page renders, signed out for this request.
+  if (unavailable && signInPath !== null) {
+    return new NextResponse(unavailable.message, {
+      status: unavailable.status,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+        ...(unavailable.retryAfter
+          ? { "Retry-After": unavailable.retryAfter }
+          : {}),
+      },
+    });
   }
 
   if (!session && signInPath !== null) {
@@ -334,47 +384,17 @@ async function pass(
 }
 
 /**
- * The refreshed session, or null when Canopy no longer honours it: through
- * the Direct API for a session the embedded form opened, through the token
- * endpoint for a Hosted Login one.
- */
-async function tryRefresh(
-  config: CanopyNextConfig,
-  session: StoredSession,
-  client: ClientOrigin,
-): Promise<StoredSession | null> {
-  try {
-    return session.via === "direct"
-      ? await refreshDirectSession(config, session, client)
-      : await refreshSession(config, session);
-  } catch (caught) {
-    // A missing key is the app's to fix, not the person's session ending.
-    if (caught instanceof CanopyConfigError) {
-      throw caught;
-    }
-
-    if (
-      caught instanceof CanopySessionError &&
-      caught.code === "connection_failed"
-    ) {
-      // Canopy could not be reached: keep the session while its token is
-      // still valid, and try again on the next request.
-      return session.exp > nowSec() ? session : null;
-    }
-
-    return null;
-  }
-}
-
-/**
  * The browser's address and user agent, which Canopy records for a call
  * this server makes on its behalf.
  */
 function clientOf(
   request: NextRequest,
+  hops: number,
   clientAddress: CanopyProxyOptions["clientAddress"],
 ): ClientOrigin {
-  const ip = (clientAddress ?? firstForwardedFor)(request)?.trim();
+  const ip = (
+    clientAddress ? clientAddress(request) : forwardedFor(request, hops)
+  )?.trim();
 
   return {
     ip: ip === "" ? undefined : ip,
@@ -382,8 +402,23 @@ function clientOf(
   };
 }
 
-function firstForwardedFor(request: NextRequest): string | undefined {
-  return request.headers.get("x-forwarded-for")?.split(",")[0];
+/**
+ * The `X-Forwarded-For` entry `hops` places from the right: the address the
+ * outermost of the app's own proxies saw. Every proxy adds its peer to the
+ * right end, so entries further left are the caller's to choose, and none is
+ * taken from there. Undefined with fewer entries than `hops`, or no header.
+ */
+function forwardedFor(request: NextRequest, hops: number): string | undefined {
+  const entries = request.headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .map((entry) => entry.trim());
+
+  if (!entries || entries.length < hops) {
+    return undefined;
+  }
+
+  return entries[entries.length - hops];
 }
 
 function isProtected(
@@ -403,8 +438,4 @@ function isProtected(
 
     return base === "" || pathname === base || pathname.startsWith(`${base}/`);
   });
-}
-
-function nowSec(): number {
-  return Math.floor(Date.now() / 1000);
 }

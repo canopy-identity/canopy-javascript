@@ -107,7 +107,7 @@ export default canopyProxy({ protect: ["/reports"], signInPage: "/sign-in" });
 ```tsx
 // app/sign-in/page.tsx, a server component
 import { signInFormProps } from "@canopy-io/nextjs";
-import { SignInForm } from "@canopy-io/nextjs/client";
+import { SignInForm } from "@canopy-io/nextjs/sign-in-form";
 
 export default async function SignInPage({
   searchParams,
@@ -116,26 +116,100 @@ export default async function SignInPage({
 }) {
   const { returnTo } = await searchParams;
 
-  return <SignInForm {...signInFormProps()} returnTo={returnTo ?? "/"} />;
+  return <SignInForm {...await signInFormProps()} returnTo={returnTo ?? "/"} />;
 }
 ```
 
-After a sign-in the form goes to `returnTo` and refreshes the route, so server components render signed in. `auth()` and everything below work the same after either kind of sign-in.
+After a sign-in the form goes to `returnTo` and refreshes the route, so server components render signed in. `auth()` and everything below work the same after either kind of sign-in. On an invitation for someone else, the form knows who is signed in (`signInFormProps()` names them) and offers **Sign out**, which ends the session through the proxy.
+
+## Embedded account form
+
+`<AccountForm>` draws Canopy's security pages for the signed-in person inside a page of your app, through the same proxy route: the proxy adds the session's access token to each call and keeps the step-up proof, so neither reaches the browser.
+
+```tsx
+// app/account/page.tsx, a server component
+import { accountFormProps } from "@canopy-io/nextjs";
+import { AccountForm } from "@canopy-io/nextjs/account-form";
+
+export default async function AccountPage() {
+  return <AccountForm {...await accountFormProps()} />;
+}
+```
+
+The form serves a session the embedded sign-in form opened. A security key or passkey added through it is bound to your app's domain, which the hosted pages' challenge cannot use, so for a person signed in through Hosted Login, link to Canopy's hosted security page instead: `accountFormProps()` throws `CanopyConfigError` for such a session, and the proxy refuses the account calls with `403` `hosted_session`.
+
+`accountFormProps()` names the person the session cookie holds, so the form opens for them with no request to find out; with nobody signed in it opens on "session ended" and sends nothing to the proxy. With no session, or once it ends (signing out everywhere included, which also clears the session cookie), the form says so and calls `onSessionEnded`; it does not navigate. If you offer linking social accounts, add the page to the Environment's **Redirect URLs**. The provider sends the browser back there with a single-use `link_code`, which the form claims through the proxy with the session's token (`POST /auth/direct/v1/identity/auth/social-links/complete`), so a link finishes only for the person who started it.
 
 ## API
 
 **Server** (`@canopy-io/nextjs`)
 
-- `canopyProxy(options)` answers `/auth/sign-in`, `/auth/callback`, `/auth/sign-out` and the form's `/auth/direct` (`routes` renames them). On every other request it opens the session cookie, refreshes the access token shortly before it expires, and sends a signed-out visitor from a `protect`ed path to sign in, coming back to the page they asked for. A string in `protect` covers that path and everything under it; a function decides for itself. `signInPage` sends them to your own page instead of Hosted Login.
+- `canopyProxy(options)` answers `/auth/sign-in`, `/auth/callback`, `/auth/sign-out` and the form's `/auth/direct` (`routes` renames them). On every other request it opens the session cookie, refreshes the access token shortly before it expires, and sends a signed-out visitor from a `protect`ed path to sign in, coming back to the page they asked for. A string in `protect` covers that path and everything under it; a function decides for itself. `signInPage` sends them to your own page instead of Hosted Login. `trustedProxyHops` and `clientAddress` say where the browser's address is read (see **The browser's address**).
+- Only Canopy's refusal of the refresh token ends a session: on the Direct API, a `401` or `403` with `auth.invalid_refresh_token`, `auth.refresh_token_revoked`, `auth.refresh_token_expired`, `auth.user_not_active`, `auth.account_deactivated`, `auth.organization_membership_required` or `organization.staff_entry_refused`, or a successful refresh that delivers no new refresh token to this server; on Hosted Login, `400` `invalid_grant`. Any other failure (a `429`, a server error, a timeout, an answer that is not Canopy's) keeps the session and its cookies: the request goes on with the access token while it is valid, and once it has expired a protected page and the form's account calls are answered `429` (with `Retry-After`) or `502`, and an open page renders signed out for that request. The next request tries the refresh again.
 - `auth()`, in a server component, route handler or server action, returns `isSignedIn`, `userId`, `user` (for display), `claims` (the verified access token's), `organization` (`{ orgId, orgRoles, orgScope }`), `accessToken` for calling your own API, and `can(permission, { nodeId })`.
-- `signInFormProps()` returns what the form needs from the server: the publishable key, Canopy's origin and the proxy's route. Never the secret key or the cookie secret.
+- `signInFormProps()` and `accountFormProps()` (both async) return what each form needs from the server: the publishable key, Canopy's origin, the proxy's route, and `identity`, who the session cookie names (`{ id, email, first_name, last_name }`, or `null`), read from the cookie with no request. Never a token, the secret key or the cookie secret. The cookie's name and address follow Canopy's answer whenever the account form reads or saves the profile.
 - `clientSession(await auth())` is the part of the session a client component may hold.
 - `canopyProxy` and `auth()` take the settings in code instead of the environment (`issuer`, `environmentId`, `clientId`, `clientSecret`, `publishableKey`, `apiKey`, `appUrl`, `secret`), plus `scopes`, `routes`, `afterSignOutPath` and `sessionMaxAgeSec`.
-- Sign-out revokes the refresh token, clears the cookie, ends the session at Canopy and lands on `afterSignOutPath`.
+- Sign-out revokes the refresh token, clears the cookie, ends the session at Canopy and lands on `afterSignOutPath`. It signs out from a link on this site's own pages, or an address typed or bookmarked; another site's link to it, a sibling subdomain's included, lands on the home page still signed in (by the browser's `Sec-Fetch-Site`; a browser that sends none signs out).
+- The cookies are encrypted and HttpOnly, on `/` with no `Domain`. Over HTTPS each name carries the `__Host-` prefix and the `Secure` flag, so only this host can set one: `__Host-canopy_session.0` (`.1` and on, up to `.7`, for a session too large for one cookie), `__Host-canopy_tx` for a Hosted Login sign-in in progress, `__Host-canopy_device` for a remembered device and `__Host-canopy_step_up` for a step-up proof. Over HTTP (local development) the names go without the prefix. Each value is sealed for its own cookie and opens in no other.
+
+**Sign-in form** (`@canopy-io/nextjs/sign-in-form`)
+
+`<SignInForm>` (`SignInFormProps`). The first four props are what `signInFormProps()` returns: spread it in, and the app passes none of them itself.
+
+| Prop             | Type                                 | Required                      | Default                                                                             | Description                                                                                                                                 |
+| ---------------- | ------------------------------------ | ----------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publishableKey` | `string`                             | Yes, from `signInFormProps()` | None                                                                                | The Environment's `web` publishable key.                                                                                                    |
+| `canopyOrigin`   | `string`                             | Yes, from `signInFormProps()` | None                                                                                | Canopy's origin, where the browser reads the form's configuration, words and CSS.                                                           |
+| `directPath`     | `string`                             | Yes, from `signInFormProps()` | None                                                                                | The proxy's direct route, where the form's calls go. A value that is not a path on this site throws a `TypeError`.                          |
+| `identity`       | `DirectIdentity \| null`             | Yes, from `signInFormProps()` | None                                                                                | Who the session cookie names as signed in (`{ id, email, first_name, last_name }`), or `null`. Another person mounts the form again.        |
+| `returnTo`       | `string`                             | No                            | `"/"`                                                                               | A path on this site to go to after a sign-in. Anything else is `/`.                                                                         |
+| `language`       | `string`                             | No                            | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it.                                                                                       |
+| `initialScreen`  | `"sign-in" \| "sign-up"`             | No                            | `"sign-in"`                                                                         | Open on signing in or on signing up.                                                                                                        |
+| `organization`   | `string`                             | No                            | None                                                                                | An organization's id to sign straight into, on every way in that takes one. The proxy passes it on with each sign-in.                       |
+| `appearance`     | ``Record<`--hp-${string}`, string>`` | No                            | None: the Environment's own look                                                    | Published `--hp-*` tokens set on the form's root.                                                                                           |
+| `returnUrl`      | `string`                             | No                            | This page, without its query                                                        | Where a social or SSO sign-in comes back to: one of the Environment's **Redirect URLs**.                                                    |
+| `onSignedIn`     | `(step: SignedInStep) => void`       | No                            | Go to `returnTo` and refresh the route                                              | Called after a sign-in in place of going to `returnTo`.                                                                                     |
+| `onScreenChange` | `(screen: SignInScreen) => void`     | No                            | None                                                                                | The form moved to another screen ([the screen names](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api)). |
+| `fallback`       | `ReactNode`                          | No                            | `null`                                                                              | Shown until the form has drawn its first screen.                                                                                            |
+| `className`      | `string`                             | No                            | None                                                                                | Set on the `<div>` the form is drawn in.                                                                                                    |
+
+Rendering again with the same keys and the same person sends nothing.
+
+**Account form** (`@canopy-io/nextjs/account-form`)
+
+`<AccountForm>` (`AccountFormProps`). The first four props are what `accountFormProps()` returns: spread it in, and the app passes none of them itself.
+
+| Prop             | Type                                   | Required                       | Default                                                                             | Description                                                                                                                                 |
+| ---------------- | -------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publishableKey` | `string`                               | Yes, from `accountFormProps()` | None                                                                                | The Environment's `web` publishable key.                                                                                                    |
+| `canopyOrigin`   | `string`                               | Yes, from `accountFormProps()` | None                                                                                | Canopy's origin, where the browser reads the form's configuration, words and CSS.                                                           |
+| `directPath`     | `string`                               | Yes, from `accountFormProps()` | None                                                                                | The proxy's direct route, where the form's calls go. A value that is not a path on this site throws a `TypeError`.                          |
+| `identity`       | `DirectIdentity \| null`               | Yes, from `accountFormProps()` | None                                                                                | Who the session cookie names as signed in (`{ id, email, first_name, last_name }`), or `null`. Another person mounts the form again.        |
+| `language`       | `string`                               | No                             | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it. Emails the form sends are written in it.                                              |
+| `initialScreen`  | `"security" \| "profile"`              | No                             | `"security"`                                                                        | Open on the security settings or on the profile.                                                                                            |
+| `appearance`     | ``Record<`--hp-${string}`, string>``   | No                             | None: the Environment's own look                                                    | Published `--hp-*` tokens set on the form's root.                                                                                           |
+| `returnUrl`      | `string`                               | No                             | This page, without its query                                                        | Where linking a social account comes back to: one of the Environment's **Redirect URLs**.                                                   |
+| `onSessionEnded` | `(ended: AccountSessionEnded) => void` | No                             | None                                                                                | There is no session, or it ended while the form was open. `ended.reason` is `"ended"` or `"signed-out-everywhere"`.                         |
+| `onScreenChange` | `(screen: AccountScreen) => void`      | No                             | None                                                                                | The form moved to another screen ([the screen names](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api)). |
+| `fallback`       | `ReactNode`                            | No                             | `null`                                                                              | Shown until the form has drawn its first screen.                                                                                            |
+| `className`      | `string`                               | No                             | None                                                                                | Set on the `<div>` the form is drawn in.                                                                                                    |
+
+Rendering again for the same person sends nothing; another person mounts the form again.
+
+**The handle and the events.** Neither component takes a ref: each is `@canopy-io/react`'s component of the same name around a client of its own, which holds the [browser form's handle](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) and exposes it through props.
+
+| Browser handle or event                                    | In `<SignInForm>` and `<AccountForm>`                                                                                                                                                       |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                                                    | `fallback` is shown until it settles.                                                                                                                                                       |
+| `screen`                                                   | `onScreenChange` is called with each screen the form moves to.                                                                                                                              |
+| `setLanguage()`                                            | A new `language` prop. Taking it away follows the browser's language again.                                                                                                                 |
+| `showScreen()`                                             | A new `initialScreen` prop. Before the first screen is drawn, it replaces only an opening screen: a social return, an emailed link or a social account link the page was opened by is kept. |
+| `unmount()`                                                | Unmounting the component.                                                                                                                                                                   |
+| `canopy-sign-in:signed-in`, `canopy-account:session-ended` | `onSignedIn` and `onSessionEnded`, and the DOM event, which bubbles out of the component's `<div>`.                                                                                         |
 
 **Client** (`@canopy-io/nextjs/client`)
 
-- `<SignInForm>` takes `signInFormProps()` and `returnTo` (a path on this site; anything else goes to `/`), plus `onSignedIn`, `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `fallback` and `className`. Rendering again sends nothing.
 - `<CanopySessionProvider session>` and `useCanopySession()` give client components the session from the server. They hold no token and send no request.
 
 ```tsx
@@ -162,10 +236,23 @@ export default async function RootLayout({
 
 **The form's proxy route**
 
-- It forwards only the calls the form makes, only from a page whose `Origin` is `CANOPY_APP_URL`, with the configured publishable key and secret key. Of the browser's own, only its address, user agent and language go with them: no cookie and no `Authorization`. The tokens are sealed into the cookie and taken out of the answer.
-- Canopy records and rate-limits each sign-in by the browser's address, which the proxy reads from the first entry of `X-Forwarded-For`. When your host does not set that header itself, pass `clientAddress: (request) => …` to `canopyProxy` with the address your host does provide.
+- It forwards only the calls the two forms make, each by its method and path (an id in the path must be one), and answers anything else `404`. It takes them only from this site's own pages: `Sec-Fetch-Site`, when the browser sends it, must be `same-origin`, and `Origin` must be `CANOPY_APP_URL`. A browser sends no `Origin` on a same-origin `GET`, so a `GET` passes without one only on the browser's `Sec-Fetch-Site: same-origin`. A body must be one JSON object of at most 64 KB. Every answer is `Cache-Control: no-store`.
+- It sends them with the configured publishable key and secret key, and the session's access token as `Authorization: Bearer` on the signed-in person's own calls and on reading or accepting an invitation. Of the browser's own, only its address, user agent and language go with them, and `If-Match` on a profile save: no cookie and no `Authorization` of its own. Tokens are sealed into the cookie and taken out of every answer. An answer carrying any other field whose name ends in `token`, or any value shaped like a JWT, is refused with `500`; only a ceremony's own handle (`challenge_token`, `enrollment_token`, `passkey_token`, `transit_token`) reaches the page.
+- A forwarded call refreshes the session first when its access token is within a minute of expiring, as a page request does: one refresh, shared by the calls that need it together, and judged the same way. Without a session, the account calls are answered `401` `login_required`; with a Hosted Login session, `403` `hosted_session`, and nothing is sent to Canopy. When Canopy refuses an account call because the session is over (`auth.invalid_token`, `auth.missing_token`, `auth.no_account_context`, `auth.account_deactivated`), the session cookie and the step-up proof are cleared with that answer.
+- The step-up proof is taken out of the step-up answers and kept in its own encrypted cookie, `__Host-canopy_step_up` over HTTPS: HttpOnly, `SameSite=Strict`, on `/` as the prefix requires, and kept for the proof's remaining life (at most five minutes). It goes only on the calls the API reads it on, and only for the person who earned it. The page receives the proof's `expires_at`. `DELETE /auth/direct/v1/identity/auth/mfa/step-up` drops it.
+- `POST /auth/direct/v1/identity/auth/logout` ends the session at Canopy and clears its cookies without a redirect, for the forms' **Sign out**. Ending every session clears the session cookie and the step-up proof the same way, and revoking every trusted device clears the remembered device.
 - Where the Environment requires CAPTCHA, the form shows `<canopy-captcha>`: load its script on the sign-in page from `<Canopy's origin>/auth/static/canopy-captcha.js`.
 - A remembered device (**Remember this device** on the second-factor challenge) is kept in its own encrypted cookie and offered on this browser's next sign-in.
+
+## The browser's address
+
+Canopy records each sign-in, session and audit entry with the browser's address and rate-limits each person by it, so the proxy forwards it with every call (`X-Canopy-Client-IP`, honoured only beside the secret key). It reads it from `X-Forwarded-For`, where each proxy in front of the app adds the address it saw to the right end. Everything left of what your own proxies added is whatever the caller sent, so the proxy counts from the right: `trustedProxyHops` (default `1`) is how many proxies of yours add to the header, and the address is the entry that many places from the right end. With fewer entries than that, or no header, it forwards no address, and Canopy records and rate-limits the call by this server's own address, as one caller for every person on the app.
+
+- Vercel, and other platforms that replace the header with the address they saw: `1`.
+- One reverse proxy (nginx with `$proxy_add_x_forwarded_for`, a cloud load balancer) that appends to it: `1`.
+- A CDN in front of such a reverse proxy, both appending: `2`.
+
+Set too low, the address is one of your own proxies' (the CDN's edge), so many people share one rate limit and the records name the proxy. Set too high, it is an entry the caller wrote, so a caller picks a new address for every request, escapes the per-person limits and writes the address the records keep. Where the app can also be reached without passing through your proxies, the caller writes the whole header: close that path, or pass `clientAddress: (request) => …` with the address your host provides some other way, which replaces the header's reading.
 
 ## Permissions
 
@@ -184,8 +271,8 @@ These checks decide what a page shows. Your API still verifies the access token 
 ## Errors
 
 - `CanopyConfigError`: something the package needs is missing or wrong, such as an unset environment variable or, on a custom auth domain, no `CANOPY_ENVIRONMENT_ID`. Its message names what is missing.
-- `CanopySessionError`: Canopy refused or could not answer a sign-in, a refresh or a sign-out. `code` is Canopy's error (`invalid_grant`), or `connection_failed` when no answer could be read.
-- The form's proxy route answers a failure to reach Canopy with `502` in Canopy's `{ error }` shape.
+- `CanopySessionError`: Canopy refused or could not answer a sign-in, a refresh or a sign-out. `code` is Canopy's error (`invalid_grant`), or `connection_failed` when no answer could be read. `refusesSession` is true only when Canopy refused the refresh token itself; `status` and `retryAfter` are Canopy's answer's.
+- The form's proxy route answers a failure to reach Canopy with `502` in Canopy's `{ error }` shape, and a rate limit on a refresh it needed with `429` and `Retry-After`.
 
 ## Learn more
 

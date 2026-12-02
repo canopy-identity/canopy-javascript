@@ -34,12 +34,19 @@ export class CanopyAuthError extends Error {
   readonly status: number | undefined;
   /** Seconds to wait before asking again, from a `429`'s `Retry-After`. */
   readonly retryAfterSeconds: number | undefined;
+  /**
+   * What the refusal says beyond its code, when it says more: the API's
+   * `error.data`, such as the `effective_to` an `invite.window_ended`
+   * carries.
+   */
+  readonly data: Record<string, unknown> | undefined;
 
   constructor(
     code: string,
     description?: string,
     status?: number,
     retryAfterSeconds?: number,
+    data?: Record<string, unknown>,
   ) {
     super(description ? `${code}: ${description}` : code);
 
@@ -47,6 +54,7 @@ export class CanopyAuthError extends Error {
     this.description = description;
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.data = data;
   }
 
   /**

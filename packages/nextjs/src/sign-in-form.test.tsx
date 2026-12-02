@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SignInForm } from "./client";
+import { SignInForm } from "./sign-in-form";
 
 const router = vi.hoisted(() => ({ replace: vi.fn(), refresh: vi.fn() }));
 
@@ -13,6 +13,7 @@ const PROPS = {
   publishableKey: "pk_test_1",
   canopyOrigin: CANOPY,
   directPath: "/auth/direct",
+  identity: null,
 };
 const IDENTITY = {
   id: "identity_1",
@@ -23,6 +24,8 @@ const IDENTITY = {
 
 /** Each request the form sent, by its path, from the page to Canopy or to the proxy. */
 let requests: string[];
+/** The body of each request the form sent, by its path. */
+let bodies: Map<string, unknown>;
 
 function answer(data: unknown): Response {
   return new Response(JSON.stringify({ data }), {
@@ -33,11 +36,12 @@ function answer(data: unknown): Response {
 
 beforeEach(() => {
   requests = [];
+  bodies = new Map();
   router.replace.mockClear();
   router.refresh.mockClear();
   vi.stubGlobal(
     "fetch",
-    vi.fn((input: string | URL | Request) => {
+    vi.fn((input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(
         typeof input === "string"
           ? input
@@ -48,6 +52,10 @@ beforeEach(() => {
       );
 
       requests.push(`${url.origin}${url.pathname}`);
+
+      if (typeof init?.body === "string") {
+        bodies.set(url.pathname, JSON.parse(init.body) as unknown);
+      }
 
       switch (url.pathname) {
         case "/v1/identity/auth/config":
@@ -202,6 +210,31 @@ describe("SignInForm", () => {
     );
     expect(router.replace).not.toHaveBeenCalled();
     expect(router.refresh).not.toHaveBeenCalled();
+  });
+
+  it("signs straight into the organization it is given, through the direct route, and reports each screen", async () => {
+    const onScreenChange = vi.fn();
+
+    render(
+      <SignInForm
+        {...PROPS}
+        organization="org_1"
+        onScreenChange={onScreenChange}
+        onSignedIn={() => undefined}
+      />,
+    );
+    await settle();
+
+    expect(onScreenChange).toHaveBeenCalledWith("login");
+
+    await signIn();
+
+    expect(bodies.get("/auth/direct/v1/identity/auth/login")).toEqual(
+      expect.objectContaining({
+        email: IDENTITY.email,
+        organization: "org_1",
+      }),
+    );
   });
 
   it("refuses a direct path on another site", () => {

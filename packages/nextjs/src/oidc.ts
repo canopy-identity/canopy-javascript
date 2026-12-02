@@ -18,17 +18,33 @@ interface TokenResponse {
 
 /**
  * Canopy refused or could not answer a sign-in, a refresh or a sign-out.
- * `code` is Canopy's OAuth error (`invalid_grant`), or `connection_failed`
- * when no answer could be read.
+ * `code` is Canopy's error (`invalid_grant`), or `connection_failed` when no
+ * answer could be read. `refusesSession` is true only when Canopy refused
+ * the refresh token itself, which ends the session; any other failure (a
+ * rate limit, a server error, no answer) leaves it to be tried again.
+ * `status` is Canopy's HTTP status, when it answered, and `retryAfter` its
+ * `Retry-After`.
  */
 export class CanopySessionError extends Error {
   override readonly name = "CanopySessionError";
 
+  readonly refusesSession: boolean;
+  readonly status: number | undefined;
+  readonly retryAfter: string | null;
+
   constructor(
     readonly code: string,
     message: string,
+    detail: {
+      refusesSession?: boolean;
+      status?: number;
+      retryAfter?: string | null;
+    } = {},
   ) {
     super(message);
+    this.refusesSession = detail.refusesSession ?? false;
+    this.status = detail.status;
+    this.retryAfter = detail.retryAfter ?? null;
   }
 }
 
@@ -113,6 +129,7 @@ export function refreshSession(
       new CanopySessionError(
         "invalid_grant",
         "The session has no refresh token.",
+        { refusesSession: true },
       ),
     );
   }
@@ -216,9 +233,19 @@ async function tokenRequest(
 
   if (!response.ok || !body?.access_token) {
     throw new CanopySessionError(
-      body?.error ?? "token_request_failed",
-      body?.error_description ??
-        `Canopy's token endpoint answered ${response.status}.`,
+      typeof body?.error === "string" ? body.error : "token_request_failed",
+      typeof body?.error_description === "string"
+        ? body.error_description
+        : `Canopy's token endpoint answered ${response.status}.`,
+      {
+        // RFC 6749 §5.2: a refused grant, the refresh token invalid,
+        // expired or revoked, is `400` `invalid_grant`. A refused client,
+        // a rate limit or a server error says nothing about the token.
+        refusesSession:
+          response.status === 400 && body?.error === "invalid_grant",
+        status: response.status,
+        retryAfter: response.headers.get("retry-after"),
+      },
     );
   }
 
