@@ -16,14 +16,14 @@ import {
 } from "./oidc";
 import {
   applyCookies,
-  DEVICE_COOKIE,
+  cookieNames,
+  deviceClear,
   deviceWrite,
   isDirectIdentity,
   readDevice,
   readSession,
   readStepUp,
   sessionWrites,
-  STEP_UP_COOKIE,
   stepUpClear,
   stepUpWrite,
   type CookieReader,
@@ -68,6 +68,11 @@ interface Route {
   endsSession?: true;
   /** A success ends every remembered device, this browser's included. */
   endsDevice?: true;
+  /**
+   * A success answers with the person's profile, which keeps the name and
+   * address the session cookie holds current.
+   */
+  profile?: true;
   /** Answered here, never sent to Canopy. */
   own?: "sign-out" | "clear-step-up";
 }
@@ -131,8 +136,8 @@ const ROUTES: ReadonlyMap<string, Route> = routeTable([
   ["POST invite-info", { kind: "either" }],
   ["POST accept-invite", { kind: "either" }],
   // The signed-in person's own account.
-  ["GET me", { kind: "account" }],
-  ["PATCH me", { kind: "account", ifMatch: true }],
+  ["GET me", { kind: "account", profile: true }],
+  ["PATCH me", { kind: "account", ifMatch: true, profile: true }],
   ["GET me/security", { kind: "account" }],
   ["POST change-password", { kind: "account", stepUp: true }],
   ["POST set-password", { kind: "account", stepUp: true }],
@@ -158,6 +163,7 @@ const ROUTES: ReadonlyMap<string, Route> = routeTable([
   ["POST mfa/step-up/webauthn/verify", { kind: "account", issuesStepUp: true }],
   ["GET social-links", { kind: "account" }],
   ["POST social-links/:provider/start", { kind: "account", stepUp: true }],
+  ["POST social-links/complete", { kind: "account" }],
   ["DELETE social-links/:id", { kind: "account", stepUp: true }],
   // Answered here.
   ["POST logout", { kind: "either", own: "sign-out" }],
@@ -175,10 +181,35 @@ const SESSION_FIELDS = [
 ];
 
 /**
- * The fields that are, or carry, a credential: the session's, the ID
- * token, and a step-up proof. None of them is ever sent to the page.
+ * The fields ending in `token` the page may receive: each one a single
+ * ceremony's handle, which the forms send back to finish that ceremony and
+ * which opens no session. Every other field whose name ends in `token`, at
+ * any depth and in any case, is a credential and never reaches the page,
+ * so one the API adds under a new name is held back until it is listed
+ * here. The list is what `@canopy-io/browser` reads from the answers.
  */
-const CREDENTIAL_FIELDS = [...SESSION_FIELDS, "id_token", "step_up_token"];
+const CEREMONY_TOKEN_FIELDS = new Set([
+  // A sign-in's second-factor challenge (`mfa_challenge.challenge_token`),
+  // sent back with the code, the recovery code or the security key.
+  "challenge_token",
+  // A second factor's enrollment in progress, at sign-in
+  // (`mfa_enrollment.enrollment_token`) and in the account form, sent back
+  // with the first code or the new security key.
+  "enrollment_token",
+  // A passkey sign-in's ceremony, from `login/passkey/options` to
+  // `login/passkey/verify`.
+  "passkey_token",
+  // A security-key step-up's ceremony, from `mfa/step-up/webauthn/options`
+  // to `mfa/step-up/webauthn/verify`.
+  "transit_token",
+]);
+
+/**
+ * A JWT (JWS compact form): a header that is a JSON object, so begins
+ * `eyJ`, a payload, and a signature, each base64url. A host name or a
+ * version (`app.example.com`, `1.2.3`) has the dots but not the header.
+ */
+const JWT = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 
 /**
  * What the browser receives of a signed-in answer: what the form draws the
@@ -212,6 +243,29 @@ const SESSION_OVER_CODES = new Set([
   "auth.missing_token",
   "auth.no_account_context",
   "auth.account_deactivated",
+]);
+
+/**
+ * The Direct API refresh route's refusals that end the session, each
+ * `401` or `403`: the refresh token is unknown, belongs to an OAuth
+ * client, or its Account is deleted (`auth.invalid_refresh_token`); it was
+ * revoked, or replayed, which revokes every session
+ * (`auth.refresh_token_revoked`); it expired (`auth.refresh_token_expired`);
+ * the identity is inactive (`auth.user_not_active`), or its Environment or
+ * membership is gone (`auth.account_deactivated`); the Environment requires
+ * an organization membership the identity no longer has
+ * (`auth.organization_membership_required`), or its organization now
+ * refuses staff (`organization.staff_entry_refused`). Any other answer, a
+ * `429` and a `5xx` above all, leaves the session to be refreshed again.
+ */
+const REFRESH_REFUSED_CODES = new Set([
+  "auth.invalid_refresh_token",
+  "auth.refresh_token_revoked",
+  "auth.refresh_token_expired",
+  "auth.user_not_active",
+  "auth.account_deactivated",
+  "auth.organization_membership_required",
+  "organization.staff_entry_refused",
 ]);
 
 /** An `If-Match` naming a version, quoted or not. */
@@ -309,9 +363,20 @@ export async function direct(
     route.kind === "account" || route.kind === "either"
       ? await freshSession(request.cookies, config, client)
       : { session: null, writes: [] };
-  const { session } = fresh;
+  const { session, unavailable } = fresh;
 
   let { writes } = fresh;
+
+  // There is a session, but its access token has expired and Canopy could
+  // not refresh it just now: the call is not sent without it, and the
+  // session is kept for the next one.
+  if (unavailable) {
+    return reply(
+      unavailable.status,
+      { error: { code: unavailable.code, message: unavailable.message } },
+      unavailable.retryAfter,
+    );
+  }
 
   if (!session && route.kind === "account") {
     return withCookies(
@@ -336,7 +401,7 @@ export async function direct(
 
     if (route.device) {
       const device = await readDevice(
-        request.cookies.get(DEVICE_COOKIE)?.value,
+        request.cookies.get(cookieNames(config).device)?.value,
         config,
       );
 
@@ -357,7 +422,7 @@ export async function direct(
 
   if (session && route.stepUp) {
     const stepUp = await readStepUp(
-      request.cookies.get(STEP_UP_COOKIE)?.value,
+      request.cookies.get(cookieNames(config).stepUp)?.value,
       subjectOf(session),
       config,
     );
@@ -387,7 +452,7 @@ export async function direct(
   }
 
   if (answer.clearsDevice) {
-    writes.push(deviceClear());
+    writes.push(deviceClear(config));
   }
 
   if (answer.status < 200 || answer.status >= 300) {
@@ -437,7 +502,17 @@ export async function direct(
   }
 
   if (route.endsDevice) {
-    writes.push(deviceClear());
+    writes.push(deviceClear(config));
+  }
+
+  if (route.profile && session?.via === "direct") {
+    writes = await withProfile(
+      request.cookies,
+      writes,
+      session,
+      answer.body,
+      config,
+    );
   }
 
   return withCookies(
@@ -448,17 +523,38 @@ export async function direct(
 }
 
 /**
+ * Canopy could not refresh a session whose access token has expired: it
+ * answered `429`, a server error, or nothing this server could read. The
+ * session is kept for a later request; this one is answered with this.
+ */
+export interface RefreshUnavailable {
+  status: 429 | 502;
+  code: string;
+  message: string;
+  retryAfter: string | null;
+}
+
+/**
  * The session in `cookies`, refreshed first when its access token is within
  * a minute of expiring, and the cookie writes that keep (or clear) it. The
  * same path for a page and for a call the direct route forwards: a token
  * that is still valid sends nothing to Canopy, and requests in this process
  * that refresh the same session share one call.
+ *
+ * Only Canopy's refusal of the refresh token itself ends the session. When
+ * the refresh fails any other way the cookies are left as they are: the
+ * request goes on with the access token while it is still valid, and once
+ * it has expired `session` is null and `unavailable` says why.
  */
 export async function freshSession(
   cookies: CookieReader,
   config: CanopyNextConfig,
   client: ClientOrigin,
-): Promise<{ session: StoredSession | null; writes: CookieWrite[] }> {
+): Promise<{
+  session: StoredSession | null;
+  writes: CookieWrite[];
+  unavailable?: RefreshUnavailable;
+}> {
   const session = await readSession(cookies, config);
 
   if (!session || session.exp - nowSec() > REFRESH_LEEWAY_SEC) {
@@ -466,14 +562,30 @@ export async function freshSession(
   }
 
   const refreshed = await tryRefresh(config, session, client);
-  const writes = await sessionWrites(refreshed, cookies, config);
 
-  if (!refreshed) {
-    // The session ended: the step-up proof it earned goes with it.
-    writes.push(stepUpClear(config));
+  if (refreshed.outcome === "refreshed") {
+    return {
+      session: refreshed.session,
+      writes: await sessionWrites(refreshed.session, cookies, config),
+    };
   }
 
-  return { session: refreshed, writes };
+  if (refreshed.outcome === "refused") {
+    // The session ended: the step-up proof it earned goes with it.
+    return {
+      session: null,
+      writes: [
+        ...(await sessionWrites(null, cookies, config)),
+        stepUpClear(config),
+      ],
+    };
+  }
+
+  if (session.exp > nowSec()) {
+    return { session, writes: [] };
+  }
+
+  return { session: null, writes: [], unavailable: refreshed.unavailable };
 }
 
 /**
@@ -498,7 +610,7 @@ async function sessionEnded(
   );
   const ending = new Set([
     ...cleared.map((write) => write.name),
-    STEP_UP_COOKIE,
+    cookieNames(config).stepUp,
   ]);
 
   return [
@@ -509,35 +621,109 @@ async function sessionEnded(
 }
 
 /**
- * The refreshed session, or null when Canopy no longer honours it: through
- * the Direct API for a session the embedded form opened, through the token
- * endpoint for a Hosted Login one.
+ * The writes that keep the session with who it names brought up to date
+ * from Canopy's answer to `GET me` or `PATCH me`, when that answer is the
+ * session's own identity and its name or address changed. Only Canopy's
+ * answer is read, never what the page sent. Any write of the session
+ * already made for this call (a refresh's) is replaced by the new one.
+ */
+async function withProfile(
+  cookies: CookieReader,
+  writes: CookieWrite[],
+  session: DirectSession,
+  body: unknown,
+  config: CanopyNextConfig,
+): Promise<CookieWrite[]> {
+  const profile = isRecord(body) ? body["data"] : undefined;
+
+  if (!isDirectIdentity(profile) || profile.id !== session.who.id) {
+    return writes;
+  }
+
+  const who = identityOf(profile);
+
+  if (
+    who.email === session.who.email &&
+    who.first_name === session.who.first_name &&
+    who.last_name === session.who.last_name
+  ) {
+    return writes;
+  }
+
+  const chunk = `${cookieNames(config).session}.`;
+  const rewritten = await sessionWrites(
+    { ...session, who },
+    {
+      getAll: () => [
+        ...cookies.getAll(),
+        ...writes.map(({ name, value }) => ({ name, value })),
+      ],
+    },
+    config,
+  );
+
+  return [
+    ...writes.filter((write) => !write.name.startsWith(chunk)),
+    ...rewritten,
+  ];
+}
+
+/**
+ * The refreshed session; `refused` when Canopy refused the refresh token
+ * itself; `unavailable` when it could not answer the refresh just now.
+ * Through the Direct API for a session the embedded form opened, through
+ * the token endpoint for a Hosted Login one.
  */
 async function tryRefresh(
   config: CanopyNextConfig,
   session: StoredSession,
   client: ClientOrigin,
-): Promise<StoredSession | null> {
+): Promise<
+  | { outcome: "refreshed"; session: StoredSession }
+  | { outcome: "refused" }
+  | { outcome: "unavailable"; unavailable: RefreshUnavailable }
+> {
   try {
-    return session.via === "direct"
-      ? await refreshDirectSession(config, session, client)
-      : await refreshSession(config, session);
+    return {
+      outcome: "refreshed",
+      session:
+        session.via === "direct"
+          ? await refreshDirectSession(config, session, client)
+          : await refreshSession(config, session),
+    };
   } catch (caught) {
     // A missing key is the app's to fix, not the person's session ending.
     if (caught instanceof CanopyConfigError) {
       throw caught;
     }
 
-    if (
-      caught instanceof CanopySessionError &&
-      caught.code === "connection_failed"
-    ) {
-      // Canopy could not be reached: keep the session while its token is
-      // still valid, and try again on the next request.
-      return session.exp > nowSec() ? session : null;
+    if (caught instanceof CanopySessionError && caught.refusesSession) {
+      return { outcome: "refused" };
     }
 
-    return null;
+    if (caught instanceof CanopySessionError && caught.status === 429) {
+      return {
+        outcome: "unavailable",
+        unavailable: {
+          status: 429,
+          code: caught.code,
+          message: "Canopy is limiting requests. Try again shortly.",
+          retryAfter: caught.retryAfter,
+        },
+      };
+    }
+
+    // A server error, a timeout, an answer that is not Canopy's: the
+    // session stands, and the next request tries again.
+    return {
+      outcome: "unavailable",
+      unavailable: {
+        status: 502,
+        code: "connection_failed",
+        message: "Canopy could not be reached.",
+        retryAfter: null,
+      },
+    };
   }
 }
 
@@ -709,20 +895,33 @@ export function refreshDirectSession(
 
       const data = (answer.body as { data?: unknown }).data;
 
-      if (answer.status < 200 || answer.status >= 300 || !isRecord(data)) {
+      if (answer.status < 200 || answer.status >= 300) {
+        const { code } = refusalOf(answer.body).error;
+
         throw new CanopySessionError(
-          refusalOf(answer.body).error.code,
+          code,
           `Canopy's refresh answered ${answer.status}.`,
+          {
+            refusesSession:
+              (answer.status === 401 || answer.status === 403) &&
+              REFRESH_REFUSED_CODES.has(code),
+            status: answer.status,
+            retryAfter: answer.retryAfter,
+          },
         );
       }
 
-      const at = data["access_token"];
-      const rt = data["refresh_token"];
+      const at = isRecord(data) ? data["access_token"] : undefined;
+      const rt = isRecord(data) ? data["refresh_token"] : undefined;
 
-      if (typeof at !== "string" || typeof rt !== "string") {
+      // Canopy accepted the refresh token, and so has spent it, but handed
+      // the new one elsewhere: the secret key is not of the session's
+      // Environment. The spent token cannot be used again.
+      if (!isRecord(data) || typeof at !== "string" || typeof rt !== "string") {
         throw new CanopySessionError(
           "session_not_delivered",
           "Canopy's refresh carried no refresh token for this server.",
+          { refusesSession: true, status: answer.status },
         );
       }
 
@@ -1039,10 +1238,6 @@ async function rememberedDevice(
   return deviceWrite({ token, exp }, config);
 }
 
-function deviceClear(): CookieWrite {
-  return { name: DEVICE_COOKIE, value: "", maxAge: 0 };
-}
-
 /** A signed-in answer as the browser receives it: the allowed fields, and the identity. */
 function signedInView(data: Record<string, unknown>): Record<string, unknown> {
   const view: Record<string, unknown> = {};
@@ -1199,8 +1394,16 @@ async function bytesOf(request: NextRequest): Promise<Uint8Array | null> {
   return bytes;
 }
 
-/** Whether a credential field sits anywhere inside `value`, at any depth. */
+/**
+ * Whether a credential sits anywhere inside `value`, at any depth: a field
+ * whose name ends in `token`, whatever its case, that is not a ceremony's
+ * handle, or a string shaped like a JWT, under any name.
+ */
 function carriesCredential(value: unknown): boolean {
+  if (typeof value === "string") {
+    return JWT.test(value);
+  }
+
   if (Array.isArray(value)) {
     return value.some(carriesCredential);
   }
@@ -1210,8 +1413,13 @@ function carriesCredential(value: unknown): boolean {
   }
 
   return Object.entries(value).some(
-    ([field, inner]) =>
-      CREDENTIAL_FIELDS.includes(field) || carriesCredential(inner),
+    ([field, inner]) => isCredentialField(field) || carriesCredential(inner),
+  );
+}
+
+function isCredentialField(field: string): boolean {
+  return (
+    field.toLowerCase().endsWith("token") && !CEREMONY_TOKEN_FIELDS.has(field)
   );
 }
 

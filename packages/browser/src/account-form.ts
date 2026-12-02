@@ -33,7 +33,7 @@ import {
   copyBox,
   copyButton,
   customContent,
-  downloadLink,
+  DownloadFile,
   dropStylesheet,
   emptyState,
   type Field,
@@ -254,7 +254,12 @@ type State = { alert?: FormMessage | undefined } & (
       expired?: boolean;
     }
   | { page: "add-webauthn"; passkey: boolean; failed?: boolean }
-  | { page: "codes"; codes: string[]; done: FormMessage; ackError?: boolean }
+  | {
+      page: "codes";
+      codes: string[];
+      done: FormMessage | undefined;
+      ackError?: boolean;
+    }
   | { page: "confirm"; kind: "sign_out_everywhere" | "revoke_all_devices" }
   | { page: "ended" }
   | { page: "signed-out" }
@@ -305,7 +310,14 @@ const FIELD_HINTS: Record<AccountField, string> = {
   code: "stepUp.check_code",
 };
 
-/** The words the security page shows for a refused link or unlink, by the refusal's code. */
+/**
+ * The words the security page shows for a refused link or unlink, by the
+ * refusal's code. Any other code reads as a link that did not work
+ * (`failed`), as it does on that page: a link code that is spent, expired
+ * or another's (`social.link_code_invalid`, `social.link_code_not_yours`)
+ * has no words of its own there, by design, and neither has a claim made
+ * with nobody signed in (`login_required`).
+ */
 const LINKED_ACCOUNT_REFUSALS: Record<string, string> = {
   "social.link_taken": "linkTaken",
   "social.provider_already_linked": "alreadyLinked",
@@ -317,6 +329,15 @@ const LINKED_ACCOUNT_REFUSALS: Record<string, string> = {
   "mfa.step_up_email_code_not_offered": "codeNotOffered",
   "mfa.email_otp_rate_limited": "codeTooSoon",
 };
+
+/** The refusals whose sentence names the provider, as the security page lists them. */
+const NAMED_REFUSALS: ReadonlySet<string> = new Set([
+  "linkTaken",
+  "alreadyLinked",
+  "providerOff",
+  "providerUnreachable",
+  "failed",
+]);
 
 /** The browser and the operating system a user-agent string names, as the hosted page reads them. */
 const BROWSERS: [RegExp, string][] = [
@@ -358,7 +379,9 @@ function sessionEnded(error: unknown): boolean {
 function isLinkReturn(url: URL): boolean {
   const params = url.searchParams;
 
-  return params.has("state") && (params.has("linked") || params.has("error"));
+  return (
+    params.has("state") && (params.has("link_code") || params.has("error"))
+  );
 }
 
 function first(table: [RegExp, string][], value: string): string | null {
@@ -424,6 +447,8 @@ class AccountForm {
   #leaving = false;
   #ending = false;
   #disposed = false;
+  /** The recovery codes' file, while the screen that shows them is shown. */
+  readonly #codesFile = new DownloadFile();
 
   constructor(element: HTMLElement, options: MountAccountOptions) {
     if (!options.client && !(options.publishableKey && options.baseUrl)) {
@@ -559,27 +584,28 @@ class AccountForm {
       const result = await this.#client.start();
 
       if (result.status === "linked") {
-        return this.#overview((data) => ({
-          tone: "success",
-          text: this.#t("authHosted.mfaManage.notices.account_linked", {
-            name:
-              data.links.find((link) => link.slug === result.provider)?.label ??
+        return this.#overview((data) =>
+          this.#notice(
+            "account_linked",
+            data.links.find((link) => link.slug === result.provider)?.label ??
               result.provider,
-          }),
-        }));
+          ),
+        );
       }
 
       if (result.status === "error") {
         const refusal = result.error;
         const slug = result.provider;
 
-        // Named as the page offering the provider names it.
+        // Named as the page offering the provider names it, or as the
+        // account already linked there does.
         return this.#overview((data) =>
           this.#linkRefusal(
             refusal,
             data.security.linkable_social_providers.find(
               (provider) => provider.slug === slug,
             )?.label ??
+              data.links.find((link) => link.slug === slug)?.label ??
               slug ??
               "",
           ),
@@ -596,7 +622,9 @@ class AccountForm {
   }
 
   /** The security settings, read afresh, with the message `alert` writes from them. */
-  async #overview(alert?: (data: Overview) => FormMessage): Promise<State> {
+  async #overview(
+    alert?: (data: Overview) => FormMessage | undefined,
+  ): Promise<State> {
     const client = this.#client;
     const [security, profile, factors, devices, sessions, links] =
       await Promise.all([
@@ -646,6 +674,7 @@ class AccountForm {
     });
 
     this.#shown = null;
+    this.#codesFile.release();
     this.#root.removeAttribute("aria-busy");
     this.#root.removeAttribute("data-page");
     this.#root.lang = held?.language ?? FALLBACK_WORDS.language;
@@ -697,6 +726,10 @@ class AccountForm {
     this.#disposed = true;
     this.#unsubscribe();
     this.#root.remove();
+    this.#codesFile.release();
+    // A proof earned in the form leaves with it, so app code cannot ride on
+    // it once the form is gone; the page's server drops one it holds.
+    this.#client.clearStepUp();
 
     if (this.#stylesheet !== undefined) {
       dropStylesheet(this.#stylesheet);
@@ -808,6 +841,11 @@ class AccountForm {
       ].filter((node): node is Node => node !== null),
     );
     this.#frame(this.#words);
+
+    // Leaving the recovery codes screen revokes the file made for it.
+    if (state.page !== "codes") {
+      this.#codesFile.release();
+    }
 
     if (this.#shown !== screen) {
       this.#shown = screen;
@@ -1024,15 +1062,29 @@ class AccountForm {
   /** Back to the security settings, saying what the action did. */
   async #done(key: string, name?: string): Promise<void> {
     this.#forget();
-    this.#go(
-      await this.#overview(() => ({
-        tone: "success",
-        text: this.#m(
-          `notices.${key}`,
-          name === undefined ? undefined : { name },
-        ),
-      })),
-    );
+    this.#go(await this.#overview(() => this.#notice(key, name)));
+  }
+
+  /**
+   * The success alert for what an action did, as the security page draws
+   * it: a notice that names something (`name` given) is drawn only with a
+   * name, trimmed and kept short; with an empty one, nothing is said.
+   */
+  #notice(key: string, name?: string): FormMessage | undefined {
+    if (name === undefined) {
+      return { tone: "success", text: this.#m(`notices.${key}`) };
+    }
+
+    const named = name.trim().slice(0, 80);
+
+    if (named === "") {
+      return undefined;
+    }
+
+    return {
+      tone: "success",
+      text: this.#m(`notices.${key}`, { name: named }),
+    };
   }
 
   /**
@@ -1205,13 +1257,25 @@ class AccountForm {
     }
   }
 
-  /** What the security page says about a refused link or unlink. */
+  /**
+   * What the security page says about a refused link or unlink. A sentence
+   * that names the provider is never drawn with no name in it: with none
+   * known (a return this browser did not start names no provider), the form
+   * says only that something went wrong, as the hosted page does.
+   */
   #linkRefusal(error: unknown, name: string): FormMessage {
-    const key = `authHosted.mfaManage.linkedAccounts.refusals.${
-      LINKED_ACCOUNT_REFUSALS[codeOf(error) ?? ""] ?? "failed"
-    }`;
+    const refusal = LINKED_ACCOUNT_REFUSALS[codeOf(error) ?? ""] ?? "failed";
 
-    return { tone: "error", text: this.#t(key, { name }) };
+    if (NAMED_REFUSALS.has(refusal) && name.trim() === "") {
+      return { tone: "error", text: this.#t("authHosted.common.genericError") };
+    }
+
+    return {
+      tone: "error",
+      text: this.#t(`authHosted.mfaManage.linkedAccounts.refusals.${refusal}`, {
+        name,
+      }),
+    };
   }
 
   /** Cancel beside a form's main button, each half the row; Cancel saves nothing. */
@@ -3047,10 +3111,7 @@ class AccountForm {
       this.#go({
         page: "codes",
         codes: result.recovery_codes,
-        done: {
-          tone: "success",
-          text: this.#m("notices.method_added", { name }),
-        },
+        done: this.#notice("method_added", name),
       });
 
       return;
@@ -3199,7 +3260,11 @@ class AccountForm {
             copy: this.#t("authHosted.shell.copy"),
             copied: this.#t("authHosted.shell.copied"),
           }),
-          downloadLink(state.codes, "recovery-codes.txt", tx("download")),
+          this.#codesFile.link(
+            state.codes,
+            "recovery-codes.txt",
+            tx("download"),
+          ),
         ),
         acknowledged.element,
         button(tx("continue")),

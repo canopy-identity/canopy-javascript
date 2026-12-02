@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import type { AcceptedInvitation, InvitationInfo } from "./account.js";
 import {
@@ -458,6 +466,59 @@ async function signInWithPassword(): Promise<void> {
   await settle();
 }
 
+/**
+ * Stand-ins for the browser's file addresses, which jsdom lacks, and a stop
+ * to jsdom's navigation, which it does not implement: what a press would
+ * download is what the link points at when the press ends.
+ */
+function stubFiles() {
+  const files: Blob[] = [];
+  const revoked: string[] = [];
+  const original = {
+    createObjectURL: Object.getOwnPropertyDescriptor(URL, "createObjectURL"),
+    revokeObjectURL: Object.getOwnPropertyDescriptor(URL, "revokeObjectURL"),
+  };
+  const downloads: { href: string; download: string }[] = [];
+  const follow = (event: MouseEvent) => {
+    const link = (event.target as Element).closest("a[download]");
+
+    if (link instanceof HTMLAnchorElement) {
+      downloads.push({ href: link.href, download: link.download });
+      event.preventDefault();
+    }
+  };
+
+  URL.createObjectURL = (file: Blob) => {
+    files.push(file);
+
+    return `blob:https://app.acme.test/${files.length}`;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url);
+  };
+  window.addEventListener("click", follow);
+  onTestFinished(() => {
+    window.removeEventListener("click", follow);
+
+    for (const [name, descriptor] of Object.entries(original)) {
+      if (descriptor) {
+        Object.defineProperty(URL, name, descriptor);
+      } else {
+        Reflect.deleteProperty(URL, name);
+      }
+    }
+  });
+
+  return { files, revoked, downloads };
+}
+
+/** Every attribute value in the form. */
+function attributeValues(): string[] {
+  return Array.from(root().querySelectorAll("*")).flatMap((each) =>
+    Array.from(each.attributes).map((attribute) => attribute.value),
+  );
+}
+
 describe("drawing", () => {
   it("draws nothing until the configuration, text and stylesheet arrive", async () => {
     const client = fakeClient();
@@ -613,9 +674,24 @@ describe("around the card", () => {
         each.getAttribute("rel"),
       ]),
     ).toEqual([
-      [LINKS.support_url, "T(authHosted.shell.needHelp)", "_blank", "noopener"],
-      [LINKS.terms_url, "T(authHosted.shell.terms)", "_blank", "noopener"],
-      [LINKS.privacy_url, "T(authHosted.shell.privacy)", "_blank", "noopener"],
+      [
+        LINKS.support_url,
+        "T(authHosted.shell.needHelp)",
+        "_blank",
+        "noopener noreferrer",
+      ],
+      [
+        LINKS.terms_url,
+        "T(authHosted.shell.terms)",
+        "_blank",
+        "noopener noreferrer",
+      ],
+      [
+        LINKS.privacy_url,
+        "T(authHosted.shell.privacy)",
+        "_blank",
+        "noopener noreferrer",
+      ],
     ]);
     expect(footer?.lastElementChild).toBe(mark);
     expect(mark?.tagName).toBe("SPAN");
@@ -1100,6 +1176,93 @@ describe("sign-in steps", () => {
     expect(page()).toBe("login");
   });
 
+  describe("the recovery codes' file", () => {
+    async function onCodesScreen() {
+      const client = fakeClient();
+
+      client.signInWithPassword.mockResolvedValueOnce({
+        status: "mfa-enrollment-required",
+        enrollmentToken: "enroll-1",
+        factors: ["totp"],
+        totp: { otpauthUri: "otpauth://totp/a", manualEntryKey: "KEY" },
+        identity: IDENTITY,
+      });
+      client.enrollTotp.mockResolvedValueOnce(
+        signedIn({ recoveryCodes: ["aaaa-bbbb", "cccc-dddd"] }),
+      );
+
+      const handle = await mount(client);
+
+      await signInWithPassword();
+      fill("code", "123456");
+      press("T(authHosted.mfaEnroll.verifyAndContinue)");
+      await settle();
+
+      expect(page()).toBe("mfa-enrollment-codes");
+
+      return handle;
+    }
+
+    const download = () =>
+      root().querySelector("a[download]") as HTMLAnchorElement;
+
+    it("is made on the first press, saved under the hosted name, kept for a second press, and revoked once when the screen is left", async () => {
+      const stub = stubFiles();
+      const handle = await onCodesScreen();
+
+      expect(
+        attributeValues().some(
+          (value) => value.includes("aaaa") || value.includes("cccc"),
+        ),
+      ).toBe(false);
+      expect(download().tagName).toBe("A");
+      expect(download().getAttribute("href")).toBe("#");
+      expect(stub.files).toHaveLength(0);
+
+      download().click();
+      // Continue without the box ticked draws the same screen again.
+      press("T(authHosted.recoveryCodes.continue)");
+      download().click();
+
+      expect(stub.files).toHaveLength(1);
+      expect(await stub.files[0]?.text()).toBe("aaaa-bbbb\ncccc-dddd\n");
+      expect(stub.downloads).toEqual([
+        {
+          href: "blob:https://app.acme.test/1",
+          download: "recovery-codes.txt",
+        },
+        {
+          href: "blob:https://app.acme.test/1",
+          download: "recovery-codes.txt",
+        },
+      ]);
+      expect(stub.revoked).toEqual([]);
+
+      (
+        root().querySelector('input[name="acknowledged"]') as HTMLInputElement
+      ).checked = true;
+      press("T(authHosted.recoveryCodes.continue)");
+
+      expect(page()).toBe("login");
+      expect(stub.revoked).toEqual(["blob:https://app.acme.test/1"]);
+
+      handle.unmount();
+
+      expect(stub.revoked).toHaveLength(1);
+    });
+
+    it("is revoked once when the form unmounts on the codes screen", async () => {
+      const stub = stubFiles();
+      const handle = await onCodesScreen();
+
+      download().click();
+      handle.unmount();
+      handle.unmount();
+
+      expect(stub.revoked).toEqual(["blob:https://app.acme.test/1"]);
+    });
+  });
+
   it("sends a fresh link and moves to verify first when the address is unverified", async () => {
     const client = fakeClient();
 
@@ -1377,6 +1540,25 @@ describe("coming back from a social or SSO sign-in", () => {
     expect(root().querySelector('[role="alert"]')?.textContent).toBe(
       "Something went wrong. Please try again.",
     );
+  });
+
+  it("opens as usual on a social account link's return, never taking the link for a sign-in", async () => {
+    history.replaceState(null, "", "/?link_code=c-1&state=s-1");
+
+    const client = fakeClient();
+    const onSignedIn = vi.fn();
+
+    client.status = "loading";
+    client.start.mockResolvedValueOnce({
+      status: "linked",
+      provider: "google",
+      returnTo: undefined,
+    } as never);
+    await mount(client, { onSignedIn });
+
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(onSignedIn).not.toHaveBeenCalled();
+    expect(page()).toBe("login");
   });
 
   it("does not ask the client to redeem anything on an ordinary visit", async () => {

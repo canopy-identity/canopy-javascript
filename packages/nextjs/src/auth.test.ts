@@ -134,7 +134,7 @@ describe("auth()", () => {
 
     expect((await auth()).isSignedIn).toBe(false);
 
-    jar = [{ name: "canopy_session.0", value: "v1.altered" }];
+    jar = [{ name: "__Host-canopy_session.0", value: "v1.altered" }];
 
     expect((await auth()).isSignedIn).toBe(false);
   });

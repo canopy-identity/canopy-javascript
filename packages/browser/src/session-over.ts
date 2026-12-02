@@ -16,3 +16,11 @@ export const SESSION_OVER_CODES: ReadonlySet<string> = new Set([
   "auth.no_account_context",
   "auth.account_deactivated",
 ]);
+
+/**
+ * The code of the refusal for an answer that arrived after the session it
+ * was asked in had ended or become another person's: a sign-in or an
+ * organization switch answered after a sign-out, or a step-up answered
+ * after the session it was given in ended. The answer is not kept.
+ */
+export const SESSION_CHANGED = "session_changed";

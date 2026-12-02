@@ -5,12 +5,10 @@ import { CanopyConfigError, resolveConfig } from "./config";
 import { accountFormProps, signInFormProps } from "./form-props";
 import { canopyProxy } from "./proxy";
 import {
-  DEVICE_COOKIE,
   deviceWrite,
   readSession,
   readStepUp,
   sessionWrites,
-  STEP_UP_COOKIE,
   stepUpWrite,
   type DirectSession,
   type HostedLoginSession,
@@ -28,6 +26,10 @@ import {
   PUBLISHABLE_KEY,
   type FakeCanopy,
 } from "./testing/fake-canopy";
+
+/** The cookies' names on this HTTPS app. */
+const DEVICE_COOKIE = "__Host-canopy_device";
+const STEP_UP_COOKIE = "__Host-canopy_step_up";
 
 /** The cookies the form props read through `next/headers`, set per test. */
 let jar: { name: string; value: string }[] = [];
@@ -158,6 +160,7 @@ const FORWARDED: Forwarded[] = [
     session: "account",
     stepUp: true,
   },
+  { method: "POST", route: "social-links/complete", session: "account" },
   {
     method: "DELETE",
     route: `social-links/${ID}`,
@@ -309,8 +312,24 @@ async function serialised(response: Response): Promise<string> {
   return `${response.status}\n${headers.join("\n")}\n\n${await response.text()}`;
 }
 
+/** The linked account `POST social-links/complete` answers with. */
+const LINKED_ACCOUNT = {
+  id: ID,
+  label: "Google",
+  slug: "google",
+  kind: "google",
+  method: "social",
+  email: "ada@gmail.test",
+  linked_at: "2026-12-01T00:00:00.000Z",
+  last_used_at: null,
+};
+
 /** What Canopy answers each route with, by default: its own shapes. */
 function answerFor(route: string): Promise<Response> {
+  if (route === "social-links/complete") {
+    return Promise.resolve(json({ data: LINKED_ACCOUNT }));
+  }
+
   if (STEP_UP_ROUTES.has(route)) {
     return Promise.resolve(
       json({
@@ -813,7 +832,7 @@ describe("the direct route's account calls", () => {
 });
 
 describe("the step-up proof", () => {
-  it("is kept in an HttpOnly, SameSite=Strict, Secure cookie on the direct route for its remaining life, and the page sees only its expiry", async () => {
+  it("is kept in a __Host- HttpOnly, SameSite=Strict, Secure cookie on / for its remaining life, and the page sees only its expiry", async () => {
     const proxy = canopyProxy();
     const expiresAt = new Date(Date.now() + 240_000).toISOString();
 
@@ -842,7 +861,8 @@ describe("the step-up proof", () => {
       expect(written?.raw).toMatch(/HttpOnly/i);
       expect(written?.raw).toMatch(/SameSite=Strict/i);
       expect(written?.raw).toMatch(/Secure/i);
-      expect(written?.raw).toMatch(/Path=\/auth\/direct(;|$)/);
+      expect(written?.raw).toMatch(/Path=\/(;|$)/);
+      expect(written?.raw).not.toMatch(/Domain=/i);
       expect(maxAge).toBeGreaterThan(235);
       expect(maxAge).toBeLessThanOrEqual(240);
       expect(
@@ -908,7 +928,7 @@ describe("the step-up proof", () => {
     expect(response.status).toBe(204);
     expect(await response.text()).toBe("");
     expect(cleared?.raw).toMatch(/Max-Age=0/);
-    expect(cleared?.raw).toMatch(/Path=\/auth\/direct(;|$)/);
+    expect(cleared?.raw).toMatch(/Path=\/(;|$)/);
     expect(canopy.requests).toHaveLength(0);
   });
 });
@@ -933,12 +953,12 @@ describe("a call that ends the session or the remembered device", () => {
     expect(response.status).toBe(204);
     expect(
       written
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
-    expect(written.some((c) => c.name.startsWith("canopy_session."))).toBe(
-      true,
-    );
+    expect(
+      written.some((c) => c.name.startsWith("__Host-canopy_session.")),
+    ).toBe(true);
     expect(
       written.find((cookie) => cookie.name === STEP_UP_COOKIE)?.raw,
     ).toMatch(/Max-Age=0/);
@@ -1035,7 +1055,7 @@ describe("signing out through the direct route", () => {
     expect(logout[0]?.headers.get("x-api-key")).toBe(API_KEY);
     expect(
       written
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
     expect(
@@ -1090,7 +1110,7 @@ describe("a forwarded call near the access token's expiry", () => {
       {
         getAll: () =>
           setCookies(responses[0] as Response).filter((cookie) =>
-            cookie.name.startsWith("canopy_session."),
+            cookie.name.startsWith("__Host-canopy_session."),
           ),
       },
       resolveConfig(),
@@ -1157,7 +1177,7 @@ describe("a forwarded call near the access token's expiry", () => {
     ]);
     expect(
       written
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
     expect(
@@ -1240,7 +1260,7 @@ describe("who the forms are told is signed in", () => {
   it("is nobody without a session, or with a cookie this app did not seal", async () => {
     expect((await accountFormProps()).identity).toBeNull();
 
-    jar = [{ name: "canopy_session.0", value: "v1.forged" }];
+    jar = [{ name: "__Host-canopy_session.0", value: "v1.forged" }];
 
     expect((await signInFormProps()).identity).toBeNull();
   });
@@ -1326,11 +1346,13 @@ describe("a refusal that says the session is over", () => {
       expect(response.status).toBe(401);
       expect(await response.json()).toMatchObject({ error: { code } });
       expect(
-        written.filter((cookie) => cookie.name.startsWith("canopy_session.")),
+        written.filter((cookie) =>
+          cookie.name.startsWith("__Host-canopy_session."),
+        ),
       ).not.toHaveLength(0);
       expect(
         written
-          .filter((cookie) => cookie.name.startsWith("canopy_session."))
+          .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
           .every((cookie) => /Max-Age=0/.test(cookie.raw)),
       ).toBe(true);
       expect(
@@ -1365,7 +1387,7 @@ describe("a refusal that says the session is over", () => {
         {
           getAll: () =>
             setCookies(response).filter((cookie) =>
-              cookie.name.startsWith("canopy_session."),
+              cookie.name.startsWith("__Host-canopy_session."),
             ),
         },
         resolveConfig(),
@@ -1373,7 +1395,7 @@ describe("a refusal that says the session is over", () => {
     ).toBeNull();
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });
@@ -1614,6 +1636,33 @@ describe("bodies as the Next.js runtime delivers them", () => {
 
     expect((await proxy(empty)).status).toBe(200);
     expect(toCanopy()).toHaveLength(1);
+  });
+
+  it("POST social-links/complete: the link code goes on as streamed, with the bearer, and the linked account comes back whole", async () => {
+    const proxy = canopyProxy();
+
+    canopy.directAnswer = (route) => answerFor(route);
+
+    const response = await proxy(
+      await delivered("POST", "social-links/complete", {
+        kind: "bytes",
+        text: JSON.stringify({ link_code: "code-1" }),
+      }),
+    );
+    const sent = toCanopy();
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: LINKED_ACCOUNT });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.url.href).toBe(
+      `${BASE}/v1/identity/auth/social-links/complete`,
+    );
+    expect(sent[0]?.json).toEqual({ link_code: "code-1" });
+    // The session `delivered` seals: its own access token, as a bearer.
+    expect(sent[0]?.headers.get("authorization")).toMatch(
+      /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/,
+    );
+    expect(sent[0]?.headers.get("x-mfa-step-up-token")).toBeNull();
   });
 
   it("POST and PATCH: an empty stream with no length is no JSON object, and is refused", async () => {

@@ -27,13 +27,13 @@ import {
 import { safeReturnTo } from "./return-to";
 import {
   applyCookies as apply,
+  cookieNames,
   readSession,
   readTransaction,
   sessionWrites,
   stepUpClear,
-  TRANSACTION_COOKIE,
+  transactionClear,
   transactionWrite,
-  type CookieWrite,
 } from "./session";
 
 export interface CanopyProxyOptions extends CanopyNextOptions {
@@ -50,10 +50,19 @@ export interface CanopyProxyOptions extends CanopyNextOptions {
    */
   signInPage?: string;
   /**
+   * How many proxies of your own stand in front of the app and add to
+   * `X-Forwarded-For`: the browser's address is the entry this many places
+   * from the right end of the header, the one your outermost proxy saw.
+   * Entries further left are whatever the caller sent. A positive whole
+   * number; default `1`, the address the nearest proxy saw. With fewer
+   * entries than this, or no header, no address is forwarded at all.
+   */
+  trustedProxyHops?: number;
+  /**
    * The browser's address, which the direct route forwards so Canopy
-   * records and rate-limits the person rather than this server. Defaults to
-   * the first entry of `X-Forwarded-For`. Pass your own when your host does
-   * not set that header itself, since a browser can send any value in it.
+   * records and rate-limits the person rather than this server. Replaces
+   * the `X-Forwarded-For` reading `trustedProxyHops` describes, for a host
+   * that provides the address some other way.
    */
   clientAddress?: (request: NextRequest) => string | undefined;
 }
@@ -80,13 +89,21 @@ export function canopyProxy(
     );
   }
 
+  const hops = options.trustedProxyHops ?? 1;
+
+  if (!Number.isInteger(hops) || hops < 1) {
+    throw new CanopyConfigError(
+      `trustedProxyHops must be a positive whole number, the proxies in front of the app; ${String(options.trustedProxyHops)} is not one.`,
+    );
+  }
+
   let config: CanopyNextConfig | undefined;
 
   return async (request) => {
     config ??= resolveConfig(options);
 
     const { pathname } = request.nextUrl;
-    const client = clientOf(request, options.clientAddress);
+    const client = clientOf(request, hops, options.clientAddress);
 
     if (
       pathname === config.routes.direct ||
@@ -158,14 +175,10 @@ async function callback(
 ): Promise<NextResponse> {
   const params = request.nextUrl.searchParams;
   const transaction = await readTransaction(
-    request.cookies.get(TRANSACTION_COOKIE)?.value,
+    request.cookies.get(cookieNames(config).transaction)?.value,
     config,
   );
-  const cleared: CookieWrite = {
-    name: TRANSACTION_COOKIE,
-    value: "",
-    maxAge: 0,
-  };
+  const cleared = transactionClear(config);
 
   if (!transaction || params.get("state") !== transaction.state) {
     const response = new NextResponse(
@@ -219,6 +232,21 @@ async function signOut(
   config: CanopyNextConfig,
   client: ClientOrigin,
 ): Promise<NextResponse> {
+  // A link on this site's pages, or a typed address or bookmark (`none`),
+  // signs out. Another site's link or form, a sibling subdomain's included
+  // (`same-site`), carries the cookies on a top-level navigation too: it
+  // lands on the home page still signed in. A browser that sends no
+  // `Sec-Fetch-Site` signs out as asked.
+  const fetchSite = request.headers.get("sec-fetch-site");
+
+  if (
+    fetchSite !== null &&
+    fetchSite !== "same-origin" &&
+    fetchSite !== "none"
+  ) {
+    return NextResponse.redirect(`${config.appUrl}/`);
+  }
+
   const session = await readSession(request.cookies, config);
   const landing = `${config.appUrl}${config.afterSignOutPath}`;
 
@@ -297,11 +325,27 @@ async function pass(
   client: ClientOrigin,
   signInPath: string | null,
 ): Promise<NextResponse> {
-  const { session, writes } = await freshSession(
+  const { session, writes, unavailable } = await freshSession(
     request.cookies,
     config,
     client,
   );
+
+  // The access token has expired and Canopy could not refresh it just now:
+  // the session is kept for the next request, and a protected page is not
+  // rendered without it. An open page renders, signed out for this request.
+  if (unavailable && signInPath !== null) {
+    return new NextResponse(unavailable.message, {
+      status: unavailable.status,
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Type": "text/plain; charset=utf-8",
+        ...(unavailable.retryAfter
+          ? { "Retry-After": unavailable.retryAfter }
+          : {}),
+      },
+    });
+  }
 
   if (!session && signInPath !== null) {
     const signInUrl = new URL(signInPath, config.appUrl);
@@ -345,9 +389,12 @@ async function pass(
  */
 function clientOf(
   request: NextRequest,
+  hops: number,
   clientAddress: CanopyProxyOptions["clientAddress"],
 ): ClientOrigin {
-  const ip = (clientAddress ?? firstForwardedFor)(request)?.trim();
+  const ip = (
+    clientAddress ? clientAddress(request) : forwardedFor(request, hops)
+  )?.trim();
 
   return {
     ip: ip === "" ? undefined : ip,
@@ -355,8 +402,23 @@ function clientOf(
   };
 }
 
-function firstForwardedFor(request: NextRequest): string | undefined {
-  return request.headers.get("x-forwarded-for")?.split(",")[0];
+/**
+ * The `X-Forwarded-For` entry `hops` places from the right: the address the
+ * outermost of the app's own proxies saw. Every proxy adds its peer to the
+ * right end, so entries further left are the caller's to choose, and none is
+ * taken from there. Undefined with fewer entries than `hops`, or no header.
+ */
+function forwardedFor(request: NextRequest, hops: number): string | undefined {
+  const entries = request.headers
+    .get("x-forwarded-for")
+    ?.split(",")
+    .map((entry) => entry.trim());
+
+  if (!entries || entries.length < hops) {
+    return undefined;
+  }
+
+  return entries[entries.length - hops];
 }
 
 function isProtected(

@@ -1856,9 +1856,9 @@ describe("the account calls", () => {
     },
     {
       name: "revokeSession",
-      call: (c) => c.revokeSession("session/2"),
-      answers: { "sessions/session%2F2": noContent },
-      sends: [{ route: "sessions/session%2F2", method: "DELETE" }],
+      call: (c) => c.revokeSession("session 2?"),
+      answers: { "sessions/session%202%3F": noContent },
+      sends: [{ route: "sessions/session%202%3F", method: "DELETE" }],
     },
     {
       name: "revokeOtherSessions",
@@ -2584,10 +2584,22 @@ describe("the account calls", () => {
   });
 
   describe("a social account link's return", () => {
+    const LINKED = {
+      id: "link-1",
+      label: "Google",
+      slug: "google",
+      kind: "google",
+      method: "social",
+      email: "ada@gmail.test",
+      linked_at: "2026-12-01T00:00:00.000Z",
+      last_used_at: null,
+    };
+
     async function linkStarted(returnTo?: string) {
       const h = await signedInWithProof({
         "social-links/google/start": () =>
           json({ data: { authorization_url: "https://accounts.test/auth" } }),
+        "social-links/complete": () => json({ data: LINKED }),
       });
 
       await h.client.linkSocialAccount("google", {
@@ -2600,32 +2612,187 @@ describe("the account calls", () => {
       return { ...h, state };
     }
 
-    it("sends the browser to the provider, then answers linked and restores the session", async () => {
+    /** The page the provider sends the browser back to, as a fresh load would find it. */
+    function freshPage(
+      h: Awaited<ReturnType<typeof linkStarted>>,
+      routes: Routes = {},
+    ) {
+      return harness(
+        { "social-links/complete": () => json({ data: LINKED }), ...routes },
+        { storage: h.storage },
+      );
+    }
+
+    it("sends the browser to the provider, then restores the session and claims the link_code once with its bearer", async () => {
       const h = await linkStarted("/settings");
 
       expect(h.navigations).toEqual(["https://accounts.test/auth"]);
 
-      const again = createCanopyDirectClient({
-        publishableKey: KEY,
-        baseUrl: BASE,
-        storage: h.storage,
-        navigate: () => undefined,
-        replaceUrl: (url) => h.replaced.push(url),
-        fetch: () => Promise.resolve(h.session()),
-        now: () => NOW,
+      let cleanedFirst = false;
+      const page = freshPage(h, {
+        "social-links/complete": () => {
+          cleanedFirst = page.replaced.length === 1;
+
+          return json({ data: LINKED });
+        },
       });
-      const result = await again.start({
-        url: `https://app.acme.test/account?tab=2&linked=google&state=${h.state}`,
+      const result = await page.client.start({
+        url: `https://app.acme.test/account?tab=2&link_code=code-1&state=${h.state}`,
       });
+      const claim = page.calls.at(-1) as Call;
 
       expect(result).toEqual({
         status: "linked",
         provider: "google",
         returnTo: "/settings",
       });
-      expect(h.replaced).toEqual(["https://app.acme.test/account?tab=2"]);
-      expect(again.isSignedIn()).toBe(true);
+      expect(page.routesCalled()).toEqual(["refresh", "social-links/complete"]);
+      expect(claim.method).toBe("POST");
+      expect(claim.body).toEqual({ link_code: "code-1" });
+      expect(claim.headers.get("authorization")).toBe(
+        `Bearer ${await page.client.getAccessToken()}`,
+      );
+      expect(cleanedFirst).toBe(true);
+      expect(page.replaced).toEqual(["https://app.acme.test/account?tab=2"]);
+      expect(page.client.isSignedIn()).toBe(true);
       expect(h.storage.items.size).toBe(0);
+    });
+
+    it("claims nothing again on a reload, cleaned or with the return still in the address", async () => {
+      const h = await linkStarted();
+      const url = `https://app.acme.test/account?link_code=code-1&state=${h.state}`;
+      const page = freshPage(h);
+
+      await page.client.start({ url });
+
+      const cleaned = freshPage(h);
+      const reloaded = await cleaned.client.start({
+        url: page.replaced[0] as string,
+      });
+      const replayed = freshPage(h);
+      const again = await replayed.client.start({ url });
+
+      expect(reloaded).toMatchObject({ status: "signed-in" });
+      expect(cleaned.routesCalled()).toEqual(["refresh"]);
+      expect(again).toMatchObject({
+        status: "error",
+        error: { code: "state_mismatch" },
+      });
+      expect(replayed.routesCalled()).toEqual(["refresh"]);
+      expect(
+        [...page.calls, ...cleaned.calls, ...replayed.calls].filter(
+          (call) => call.route === "social-links/complete",
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("claims it with the session already in memory, sending no refresh", async () => {
+      const h = await linkStarted();
+      const before = h.calls.length;
+
+      const result = await h.client.handleRedirect(
+        `https://app.acme.test/account?link_code=code-1&state=${h.state}`,
+      );
+
+      expect(result).toMatchObject({ status: "linked", provider: "google" });
+      expect(h.calls.slice(before).map((call) => call.route)).toEqual([
+        "social-links/complete",
+      ]);
+    });
+
+    it("names the provider it was started for when the answer names none", async () => {
+      const h = await linkStarted();
+      const page = freshPage(h, {
+        "social-links/complete": () =>
+          json({ data: { ...LINKED, slug: null, kind: null } }),
+      });
+
+      const result = await page.client.start({
+        url: `https://app.acme.test/account?link_code=code-1&state=${h.state}`,
+      });
+
+      expect(result).toMatchObject({ status: "linked", provider: "google" });
+    });
+
+    it.each([
+      ["social.link_code_invalid", 400],
+      ["social.link_code_not_yours", 403],
+      ["social.provider_not_enabled", 403],
+      ["social.identity_sso_managed", 403],
+      ["social.link_not_found", 404],
+      ["social.link_taken", 409],
+      ["social.provider_already_linked", 409],
+    ])(
+      "answers %s as an error naming the provider, still signed in",
+      async (code, status) => {
+        const h = await linkStarted("/settings");
+        const page = freshPage(h, {
+          "social-links/complete": () => refusal(code, status),
+        });
+
+        const result = await page.client.start({
+          url: `https://app.acme.test/account?link_code=code-1&state=${h.state}`,
+        });
+
+        expect(result).toMatchObject({
+          status: "error",
+          error: { code, status },
+          returnTo: "/settings",
+          provider: "google",
+        });
+        expect(page.routesCalled()).toEqual([
+          "refresh",
+          "social-links/complete",
+        ]);
+        expect(page.client.isSignedIn()).toBe(true);
+      },
+    );
+
+    it("sends nothing and answers login_required when nobody is signed in any more", async () => {
+      const h = await linkStarted();
+      const page = freshPage(h, {
+        refresh: () => refusal("auth.invalid_refresh_token", 401),
+      });
+
+      const result = await page.client.start({
+        url: `https://app.acme.test/account?link_code=code-1&state=${h.state}`,
+      });
+
+      expect(result).toMatchObject({
+        status: "error",
+        error: { code: "login_required" },
+        provider: "google",
+      });
+      expect(page.routesCalled()).toEqual(["refresh"]);
+      expect(page.client.getSnapshot().status).toBe("signed-out");
+    });
+
+    it("does not report a claim answered after sign-out as linked", async () => {
+      const h = await linkStarted();
+      let answer: () => void = () => undefined;
+
+      const page = freshPage(h, {
+        "social-links/complete": () =>
+          new Promise<Response>((resolve) => {
+            answer = () => resolve(json({ data: LINKED }));
+          }),
+      });
+      const result = page.client.start({
+        url: `https://app.acme.test/account?link_code=code-1&state=${h.state}`,
+      });
+
+      await vi.waitFor(() => {
+        expect(page.routesCalled()).toContain("social-links/complete");
+      });
+      await page.client.signOut();
+      answer();
+
+      expect(await result).toMatchObject({
+        status: "error",
+        error: { code: "session_changed" },
+        provider: "google",
+      });
+      expect(page.client.getSnapshot().status).toBe("signed-out");
     });
 
     it("reports the error a link's return carries, naming the provider it was started for", async () => {
@@ -2650,14 +2817,22 @@ describe("the account calls", () => {
       const before = h.calls.length;
 
       const result = await h.client.handleRedirect(
-        "https://app.acme.test/account?linked=google&state=forged",
+        "https://app.acme.test/account?link_code=code-1&state=forged",
       );
+      const page = freshPage(h);
+      const fresh = await page.client.start({
+        url: "https://app.acme.test/account?link_code=code-1&state=forged",
+      });
 
       expect(result).toMatchObject({
         status: "error",
         error: { code: "state_mismatch" },
       });
+      expect(fresh).toMatchObject({ error: { code: "state_mismatch" } });
       expect(h.calls).toHaveLength(before);
+      // The session is restored as on any page load; the code goes nowhere.
+      expect(page.routesCalled()).toEqual(["refresh"]);
+      expect(page.client.isSignedIn()).toBe(true);
     });
 
     it("refuses a sign-in's state on a link return, and a link's state on a sign-in return", async () => {
@@ -2672,7 +2847,7 @@ describe("the account calls", () => {
       ).searchParams.get("state");
       const before = h.calls.length;
       const asLink = await h.client.handleRedirect(
-        `https://app.acme.test/account?linked=google&state=${signInState}`,
+        `https://app.acme.test/account?link_code=code-1&state=${signInState}`,
       );
       const asSignIn = await h.client.handleRedirect(
         `https://app.acme.test/return?sso_token=sso-1&state=${h.state}`,
@@ -3042,6 +3217,49 @@ describe("the account calls in a session the page's server holds", () => {
     ).toBe(true);
   });
 
+  it("claims a link's code through the page's server, with its cookie and no token", async () => {
+    const h = serverHeld({
+      "social-links/google/start": () =>
+        json({ data: { authorization_url: "https://accounts.test/auth" } }),
+      "social-links/complete": () =>
+        json({
+          data: {
+            id: "link-1",
+            label: "Google",
+            slug: "google",
+            kind: "google",
+            email: null,
+            linked_at: "2026-12-01T00:00:00.000Z",
+            last_used_at: null,
+          },
+        }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await h.client.linkSocialAccount("google", {
+      returnUrl: "https://app.acme.test/account",
+      currentPassword: "x",
+    });
+
+    const state = h.calls.at(-1)?.body?.["state"] as string;
+    const before = h.calls.length;
+    const result = await h.client.start({
+      url: `https://app.acme.test/account?link_code=code-1&state=${state}`,
+    });
+    const sent = h.calls.slice(before);
+
+    expect(result).toMatchObject({ status: "linked", provider: "google" });
+    expect(sent.map((call) => `${call.method} ${call.route}`)).toEqual([
+      "POST social-links/complete",
+    ]);
+    expect(sent[0]?.url).toBe(
+      `${PROXY}/v1/identity/auth/social-links/complete`,
+    );
+    expect(sent[0]?.body).toEqual({ link_code: "code-1" });
+    expect(sent[0]?.headers.get("authorization")).toBeNull();
+    expect(sent[0]?.credentials).toBe("include");
+  });
+
   it("sends nothing with nobody signed in on the page's server", async () => {
     const h = serverHeld({ me: () => json({ data: { version: 1 } }) });
 
@@ -3285,5 +3503,505 @@ describe("invitations", () => {
       code: "invite.expired",
       data: undefined,
     });
+  });
+});
+
+describe("an answer that arrives after its session", () => {
+  const PROOF = "step-up-proof-late";
+  const OTHER = { ...IDENTITY, id: "identity-2", email: "grace@acme.test" };
+  const proof = () =>
+    json({
+      data: {
+        step_up_token: PROOF,
+        expires_at: new Date(NOW + 300_000).toISOString(),
+      },
+    });
+  const noContent = () => new Response(null, { status: 204 });
+
+  /** A response the test hands over when it chooses. */
+  function later() {
+    let answer: (response: Response) => void = () => undefined;
+    const promise = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+
+    return { promise, answer: (response: Response) => answer(response) };
+  }
+
+  async function sent(h: { routesCalled: () => string[] }, route: string) {
+    await vi.waitFor(() => {
+      expect(h.routesCalled()).toContain(route);
+    });
+  }
+
+  async function tokenOf(response: Response): Promise<string> {
+    const body = (await response.clone().json()) as {
+      data: { access_token: string };
+    };
+
+    return body.data.access_token;
+  }
+
+  describe("a step-up", () => {
+    it("is not held when it answers after sign-out, and a restore does not bring it back", async () => {
+      const step = later();
+      const h = harness({
+        "mfa/step-up": () => step.promise,
+        "change-password": () => json({ data: { message: "ok" } }),
+      });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      const stepUp = h.client.stepUpWithTotp("123456");
+
+      await sent(h, "mfa/step-up");
+      await h.client.signOut();
+      step.answer(proof());
+
+      await expect(stepUp).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.hasStepUp()).toBe(false);
+
+      await h.client.start({ url: "https://app.acme.test/" });
+      await h.client.changePassword({ currentPassword: "a", newPassword: "b" });
+
+      expect(h.client.hasStepUp()).toBe(false);
+      expect(h.calls.at(-1)?.headers.get("x-mfa-step-up-token")).toBeNull();
+    });
+
+    it("is not held when the session became another person's while it was out", async () => {
+      const step = later();
+      const h = harness({
+        "mfa/step-up": () => step.promise,
+        refresh: () =>
+          json({
+            data: {
+              access_token: h.token({ sub: OTHER.id }),
+              expires_in: 900,
+              identity: OTHER,
+            },
+          }),
+      });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      const stepUp = h.client.stepUpWithTotp("123456");
+
+      await sent(h, "mfa/step-up");
+      await h.client.refresh();
+      step.answer(proof());
+
+      await expect(stepUp).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.hasStepUp()).toBe(false);
+    });
+
+    it("is not held when an organization switch opened a new session while it was out", async () => {
+      const step = later();
+      const h = harness({
+        "mfa/step-up": () => step.promise,
+        "switch-organization": () => h.session({ org_id: "org-2" }),
+      });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      const stepUp = h.client.stepUpWithTotp("123456");
+
+      await sent(h, "mfa/step-up");
+      await h.client.switchOrganization("org-2");
+      step.answer(proof());
+
+      await expect(stepUp).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.hasStepUp()).toBe(false);
+      expect(h.client.isSignedIn()).toBe(true);
+    });
+
+    it("is dropped by a refresh that names another person, and kept by one that names the same", async () => {
+      let identity = IDENTITY;
+      const h = harness({
+        "mfa/step-up": proof,
+        refresh: () =>
+          json({
+            data: {
+              access_token: h.token({ sub: identity.id }),
+              expires_in: 900,
+              identity,
+            },
+          }),
+      });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      await h.client.stepUpWithTotp("123456");
+      await h.client.refresh();
+
+      expect(h.client.hasStepUp()).toBe(true);
+
+      identity = OTHER;
+      await h.client.refresh();
+
+      expect(h.client.getIdentity()).toEqual(OTHER);
+      expect(h.client.hasStepUp()).toBe(false);
+    });
+
+    it("asks the page's server to drop the proof it kept when the answer came after sign-out, and again before the next call that would carry it when it could not", async () => {
+      const step = later();
+      let clears = 0;
+      const h = harness(
+        {
+          login: () =>
+            json({
+              data: { requires_mfa_challenge: false, identity: IDENTITY },
+            }),
+          "mfa/step-up": (call) => {
+            if (call.method === "DELETE") {
+              clears += 1;
+
+              return clears === 1
+                ? Promise.reject(new TypeError("Failed to fetch"))
+                : noContent();
+            }
+
+            return step.promise;
+          },
+          "change-password": () => json({ data: { message: "ok" } }),
+        },
+        { session: "server" },
+      );
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      const stepUp = h.client.stepUpWithPassword("x");
+
+      await sent(h, "mfa/step-up");
+      await h.client.signOut();
+      step.answer(
+        json({ data: { expires_at: new Date(NOW + 300_000).toISOString() } }),
+      );
+
+      await expect(stepUp).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.hasStepUp()).toBe(false);
+
+      // The request to drop it was sent, and could not be: the next call
+      // the proof would ride on sends it again first.
+      const after = h.calls.length;
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      await h.client.changePassword({ currentPassword: "a", newPassword: "b" });
+
+      expect(
+        h.calls
+          .slice(after - 1)
+          .map((call) => `${call.method} ${call.route} ${call.credentials}`),
+      ).toEqual([
+        "DELETE mfa/step-up include",
+        "POST login include",
+        "DELETE mfa/step-up include",
+        "POST change-password include",
+      ]);
+    });
+  });
+
+  describe("a sign-in", () => {
+    it("is not kept when it answers after sign-out, and the session it opened is signed out", async () => {
+      const login = later();
+      const h = harness({ login: () => login.promise });
+
+      const signIn = h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      await sent(h, "login");
+      await h.client.signOut();
+
+      const answer = h.session();
+      const token = await tokenOf(answer);
+
+      login.answer(answer);
+
+      await expect(signIn).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.isSignedIn()).toBe(false);
+      expect(h.client.getSnapshot().status).toBe("signed-out");
+      expect(await h.client.getAccessToken()).toBeNull();
+
+      const logouts = h.calls.filter((call) => call.route === "logout");
+
+      expect(logouts).toHaveLength(2);
+      expect(logouts[1]?.credentials).toBe("include");
+      expect(logouts[1]?.headers.get("authorization")).toBe(`Bearer ${token}`);
+      expect(logouts[1]?.body).toEqual({});
+    });
+
+    it("is not kept, and signs nothing out, when a second-factor step answers after sign-out", async () => {
+      const login = later();
+      const h = harness({ login: () => login.promise });
+
+      const signIn = h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      await sent(h, "login");
+      await h.client.signOut();
+      login.answer(
+        json({
+          data: {
+            requires_mfa_challenge: true,
+            expires_in: 0,
+            identity: IDENTITY,
+            mfa_challenge: {
+              challenge_token: "challenge-1",
+              available_factors: ["totp"],
+              expires_at: "2027-01-01T00:00:00.000Z",
+            },
+          },
+        }),
+      );
+
+      await expect(signIn).rejects.toMatchObject({ code: "session_changed" });
+      expect(
+        h.routesCalled().filter((route) => route === "logout"),
+      ).toHaveLength(1);
+    });
+
+    it("is signed out through the page's server when it holds the session", async () => {
+      const login = later();
+      const h = harness({ login: () => login.promise }, { session: "server" });
+
+      const signIn = h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      await sent(h, "login");
+      await h.client.signOut();
+      login.answer(
+        json({ data: { requires_mfa_challenge: false, identity: IDENTITY } }),
+      );
+
+      await expect(signIn).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.getSnapshot().status).toBe("signed-out");
+
+      const logouts = h.calls.filter((call) => call.route === "logout");
+
+      expect(logouts).toHaveLength(2);
+      expect(logouts[1]?.credentials).toBe("include");
+      expect(logouts[1]?.headers.get("authorization")).toBeNull();
+    });
+
+    it("is kept for a client that was signed out all along", async () => {
+      const login = later();
+      const h = harness({ login: () => login.promise });
+
+      const signIn = h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      await sent(h, "login");
+      login.answer(h.session());
+
+      await expect(signIn).resolves.toMatchObject({ status: "signed-in" });
+      expect(h.client.isSignedIn()).toBe(true);
+      expect(h.routesCalled()).toEqual(["login"]);
+    });
+  });
+
+  describe("an organization switch", () => {
+    it("is not kept when it answers after sign-out, and the session it opened is signed out", async () => {
+      const move = later();
+      const h = harness({ "switch-organization": () => move.promise });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      const switched = h.client.switchOrganization("org-2");
+
+      await sent(h, "switch-organization");
+      await h.client.signOut();
+
+      const answer = h.session({ org_id: "org-2" });
+      const token = await tokenOf(answer);
+
+      move.answer(answer);
+
+      await expect(switched).rejects.toMatchObject({ code: "session_changed" });
+      expect(h.client.isSignedIn()).toBe(false);
+      expect(h.client.getSnapshot().status).toBe("signed-out");
+      expect(h.calls.at(-1)?.route).toBe("logout");
+      expect(h.calls.at(-1)?.headers.get("authorization")).toBe(
+        `Bearer ${token}`,
+      );
+    });
+  });
+});
+
+describe("a return this browser did not start", () => {
+  it("restores the session as on any page load, and still reports the mismatch", async () => {
+    const h = harness();
+
+    const result = await h.client.start({
+      url: "https://app.acme.test/return?error=access_denied&state=forged",
+    });
+
+    expect(result).toMatchObject({
+      status: "error",
+      error: { code: "state_mismatch" },
+    });
+    expect(h.routesCalled()).toEqual(["refresh"]);
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.client.getSnapshot().status).toBe("signed-in");
+    expect(h.replaced).toEqual(["https://app.acme.test/return"]);
+  });
+});
+
+describe("ids in a request's path", () => {
+  const BAD = ["", ".", "..", "a/b", "a\\b", "%2e%2e", "%2E", "a%2Fb", "a%5Cb"];
+
+  it.each(BAD)("refuses %j, sending nothing", async (bad) => {
+    const h = harness({
+      "social-links/google/start": () =>
+        json({ data: { authorization_url: "https://accounts.test/auth" } }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+
+    const before = h.calls.length;
+    const calls = [
+      () => h.client.revokeSession(bad),
+      () => h.client.removeMfaFactor(bad),
+      () => h.client.revokeTrustedDevice(bad),
+      () => h.client.unlinkSocialAccount(bad),
+      () =>
+        h.client.linkSocialAccount(bad, {
+          returnUrl: "https://app.acme.test/account",
+        }),
+    ];
+
+    for (const call of calls) {
+      await expect(call()).rejects.toBeInstanceOf(TypeError);
+    }
+
+    expect(() =>
+      h.client.signInWithSocial(bad, {
+        returnUrl: "https://app.acme.test/return",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      h.client.signInWithSso({
+        connectionId: bad,
+        type: "saml",
+        returnUrl: "https://app.acme.test/return",
+      }),
+    ).toThrow(TypeError);
+    expect(() =>
+      h.client.signInWithSso({
+        connectionId: "conn-1",
+        type: bad as "saml",
+        returnUrl: "https://app.acme.test/return",
+      }),
+    ).toThrow(TypeError);
+    expect(h.calls).toHaveLength(before);
+    expect(h.navigations).toEqual([]);
+    expect(h.storage.items.size).toBe(0);
+  });
+});
+
+describe("where the browser is sent", () => {
+  async function linking(authorizationUrl: string) {
+    const h = harness({
+      "social-links/google/start": () =>
+        json({ data: { authorization_url: authorizationUrl } }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+
+    const linked = await h.client
+      .linkSocialAccount("google", {
+        returnUrl: "https://app.acme.test/account",
+      })
+      .then(
+        () => null,
+        (caught: unknown) => caught,
+      );
+
+    return { h, linked };
+  }
+
+  it.each([
+    "javascript:alert(document.cookie)",
+    "JavaScript:alert(1)",
+    "data:text/html,<script>alert(1)</script>",
+    "http://accounts.evil.test/auth",
+    "//accounts.evil.test/auth",
+    "not a url",
+  ])("is never %s, from a link's authorization_url", async (address) => {
+    const { h, linked } = await linking(address);
+
+    expect(linked).toBeInstanceOf(CanopyAuthError);
+    expect(linked).toMatchObject({ code: "insecure_redirect" });
+    expect(h.navigations).toEqual([]);
+    expect(h.storage.items.size).toBe(0);
+  });
+
+  it.each([
+    "https://accounts.google.test/o/oauth2/auth?x=1",
+    "http://localhost:4000/auth",
+    "http://127.0.0.1:4000/auth",
+    "http://[::1]:4000/auth",
+  ])("follows %s", async (address) => {
+    const { h, linked } = await linking(address);
+
+    expect(linked).toBeNull();
+    expect(h.navigations).toEqual([address]);
+  });
+
+  it("is not sent to a social or SSO start on plain http off this machine", () => {
+    const h = harness({}, { publicBaseUrl: "http://canopy.acme.test" });
+
+    expect(() =>
+      h.client.signInWithSocial("google", {
+        returnUrl: "https://app.acme.test/return",
+      }),
+    ).toThrow(expect.objectContaining({ code: "insecure_redirect" }));
+    expect(() =>
+      h.client.signInWithSso({
+        connectionId: "conn-1",
+        type: "oidc",
+        returnUrl: "https://app.acme.test/return",
+      }),
+    ).toThrow(expect.objectContaining({ code: "insecure_redirect" }));
+    expect(h.navigations).toEqual([]);
+    expect(h.storage.items.size).toBe(0);
+  });
+
+  it("is sent to a start on a local API over http", () => {
+    const h = harness({}, { publicBaseUrl: "http://localhost:8080" });
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "http://localhost:4200/return",
+    });
+
+    expect(h.navigations[0]).toMatch(
+      /^http:\/\/localhost:8080\/v1\/identity\/auth\/social\/google\/start\?/,
+    );
   });
 });

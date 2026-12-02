@@ -2,7 +2,14 @@
  * Seals a value for a cookie: AES-256-GCM under a key derived from the app's
  * secret, so the browser holds it but can neither read nor change it. A
  * cookie that fails to open is treated as absent.
+ *
+ * Each value is bound to its purpose, the cookie it is sealed for, as the
+ * cipher's additional data: one key seals every cookie, and a value sealed
+ * for one (a step-up proof) never opens as another (a remembered device).
  */
+
+/** What a sealed value is for: the cookie it travels in. */
+export type SealPurpose = "session" | "transaction" | "device" | "step-up";
 
 const VERSION = "v1";
 const IV_BYTES = 12;
@@ -40,10 +47,14 @@ function keyFor(secret: string): Promise<CryptoKey> {
   return key;
 }
 
-export async function seal(value: unknown, secret: string): Promise<string> {
+export async function seal(
+  value: unknown,
+  secret: string,
+  purpose: SealPurpose,
+): Promise<string> {
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
   const sealed = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv, additionalData: boundTo(purpose) },
     await keyFor(secret),
     new TextEncoder().encode(JSON.stringify(value)),
   );
@@ -58,6 +69,7 @@ export async function seal(value: unknown, secret: string): Promise<string> {
 export async function open<T>(
   sealed: string,
   secret: string,
+  purpose: SealPurpose,
 ): Promise<T | null> {
   const [version, body] = sealed.split(".");
 
@@ -68,7 +80,11 @@ export async function open<T>(
   try {
     const bytes = fromBase64Url(body);
     const plain = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: bytes.slice(0, IV_BYTES) },
+      {
+        name: "AES-GCM",
+        iv: bytes.slice(0, IV_BYTES),
+        additionalData: boundTo(purpose),
+      },
       await keyFor(secret),
       bytes.slice(IV_BYTES),
     );
@@ -77,6 +93,11 @@ export async function open<T>(
   } catch {
     return null;
   }
+}
+
+/** The additional data a value of `purpose` is sealed with, and must open with. */
+function boundTo(purpose: SealPurpose): Uint8Array<ArrayBuffer> {
+  return new TextEncoder().encode(`canopy-nextjs ${purpose}`);
 }
 
 export function toBase64Url(bytes: Uint8Array): string {

@@ -31,7 +31,7 @@ import {
   copyButton,
   customContent,
   divider,
-  downloadLink,
+  DownloadFile,
   dropStylesheet,
   type Field,
   field,
@@ -424,6 +424,8 @@ class SignInForm {
   #busy = false;
   #leaving = false;
   #disposed = false;
+  /** The recovery codes' file, while the screen that shows them is shown. */
+  readonly #codesFile = new DownloadFile();
 
   constructor(element: HTMLElement, options: MountSignInOptions) {
     if (!options.client && !(options.publishableKey && options.baseUrl)) {
@@ -729,6 +731,7 @@ class SignInForm {
     });
 
     this.#shown = null;
+    this.#codesFile.release();
     this.#root.removeAttribute("aria-busy");
     this.#root.removeAttribute("data-page");
     this.#root.lang = held?.language ?? FALLBACK_WORDS.language;
@@ -781,6 +784,7 @@ class SignInForm {
     this.#unsubscribe();
     this.#stopAutofill();
     this.#root.remove();
+    this.#codesFile.release();
 
     if (this.#stylesheet !== undefined) {
       dropStylesheet(this.#stylesheet);
@@ -835,6 +839,11 @@ class SignInForm {
       ].filter((node): node is Node => node !== null),
     );
     this.#frame(this.#words);
+
+    // Leaving the recovery codes screen revokes the file made for it.
+    if (state.page !== "mfa-enrollment-codes") {
+      this.#codesFile.release();
+    }
 
     if (this.#shown !== state.page) {
       this.#shown = state.page;
@@ -3400,7 +3409,7 @@ class SignInForm {
             copy: this.#t("authHosted.shell.copy"),
             copied: this.#t("authHosted.shell.copied"),
           }),
-          downloadLink(codes, "recovery-codes.txt", tx("download")),
+          this.#codesFile.link(codes, "recovery-codes.txt", tx("download")),
         ),
         acknowledged.element,
         button(tx("continue")),

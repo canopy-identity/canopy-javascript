@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanopyConfigError, environmentId, resolveConfig } from "./config";
 import { canopyProxy } from "./proxy";
 import {
-  DEVICE_COOKIE,
   deviceWrite,
   readDevice,
   readSession,
@@ -25,6 +24,9 @@ import {
   PUBLISHABLE_KEY,
   type FakeCanopy,
 } from "./testing/fake-canopy";
+
+/** The remembered device's cookie on this HTTPS app. */
+const DEVICE_COOKIE = "__Host-canopy_device";
 
 /** The cookies `signInFormProps()` reads through `next/headers`. */
 let jar: { name: string; value: string }[] = [];
@@ -166,7 +168,7 @@ function asCookies(response: Response): { name: string; value: string }[] {
 
 function sessionCookiesOf(response: Response) {
   return asCookies(response).filter((cookie) =>
-    cookie.name.startsWith("canopy_session."),
+    cookie.name.startsWith("__Host-canopy_session."),
   );
 }
 
@@ -251,7 +253,8 @@ describe("the direct route", () => {
       expect(headersOf(sent?.headers)).toEqual({
         "content-type": "application/json",
         "x-api-key": API_KEY,
-        "x-canopy-client-ip": "203.0.113.7",
+        // The nearest proxy's entry, the right end: the left is the caller's.
+        "x-canopy-client-ip": "10.0.0.1",
         "x-canopy-client-user-agent": "Browser/1.0",
         "accept-language": "es-ES,es;q=0.9",
       });
@@ -529,13 +532,13 @@ describe("a sign-in answer", () => {
     expect(written.every((cookie) => /HttpOnly/i.test(cookie.raw))).toBe(true);
     expect(
       written
-        .filter((cookie) => cookie.name !== "canopy_step_up")
+        .filter((cookie) => cookie.name !== "__Host-canopy_step_up")
         .every((cookie) => /SameSite=lax/i.test(cookie.raw)),
     ).toBe(true);
     // A new session carries no step-up proof of an earlier one.
     expect(
-      written.find((cookie) => cookie.name === "canopy_step_up")?.raw,
-    ).toMatch(/Max-Age=0.*Path=\/auth\/direct|Path=\/auth\/direct.*Max-Age=0/);
+      written.find((cookie) => cookie.name === "__Host-canopy_step_up")?.raw,
+    ).toMatch(/Max-Age=0/);
 
     const stored = await readSession(
       { getAll: () => sessionCookiesOf(response) },
@@ -775,7 +778,7 @@ describe("a Direct API session", () => {
       who: IDENTITY,
     });
     expect(response.headers.get("x-middleware-request-cookie")).toContain(
-      "canopy_session.0=",
+      "__Host-canopy_session.0=",
     );
   });
 
@@ -818,7 +821,7 @@ describe("a Direct API session", () => {
     expect(location.searchParams.get("returnTo")).toBe("/reports/2026?tab=q1");
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });
@@ -831,13 +834,11 @@ describe("a Direct API session", () => {
       await directSession({ exp: Math.floor(Date.now() / 1000) + 30 }),
     );
     const response = await proxy(getTo("/reports", cookies));
-    const kept = await readSession(
-      { getAll: () => sessionCookiesOf(response) },
-      resolveConfig(),
-    );
 
+    expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
-    expect(kept).toMatchObject({ via: "direct", rt: "drt_live" });
+    // Nothing is written: the browser keeps the cookies it holds.
+    expect(setCookies(response)).toEqual([]);
   });
 
   it("signs out through the Direct API's logout, clears the cookie and lands on this site", async () => {
@@ -857,7 +858,7 @@ describe("a Direct API session", () => {
     ).toBe(false);
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });

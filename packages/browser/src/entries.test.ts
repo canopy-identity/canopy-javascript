@@ -185,6 +185,8 @@ describe.each(loaders)("the %s account form entry", (_format, load) => {
       listTrustedDevices: () => Promise.resolve([]),
       listSessions: () => Promise.resolve({ items: [], pagination: {} }),
       listLinkedAccounts: () => Promise.resolve([]),
+      // The form drops any step-up proof as it unmounts.
+      clearStepUp: () => undefined,
     };
     const ended = vi.fn();
     const handle = account.mountAccount(host, {

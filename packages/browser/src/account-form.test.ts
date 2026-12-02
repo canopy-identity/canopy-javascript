@@ -1,5 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 
 import type {
   AccountFactor,
@@ -46,6 +54,19 @@ const WORDING: Record<string, string> = {
   "authHosted.mfaManage.linkedAccounts.link_submit": "Continue to {{name}}",
   "authHosted.mfaManage.linkedAccounts.refusals.linkTaken":
     "That {{name}} account is already linked to someone else here.",
+  "authHosted.mfaManage.linkedAccounts.refusals.alreadyLinked":
+    "You already have a {{name}} account linked. Unlink it before linking another.",
+  "authHosted.mfaManage.linkedAccounts.refusals.ssoManaged":
+    "Your organization's single sign-on manages this account, so it can't link other accounts.",
+  "authHosted.mfaManage.linkedAccounts.refusals.providerOff":
+    "{{name}} isn't available to link right now.",
+  "authHosted.mfaManage.linkedAccounts.refusals.notFound":
+    "That linked account no longer exists.",
+  "authHosted.mfaManage.linkedAccounts.refusals.failed":
+    "We couldn't link {{name}}. Try again.",
+  "authHosted.mfaManage.linkedAccounts.refusals.providerUnreachable":
+    "We couldn't reach {{name}}. Try again.",
+  "authHosted.common.genericError": "Something went wrong. Please try again.",
   "authHosted.errors.tooManyAttempts.title": "Too many attempts",
   "authHosted.mfaManage.linkedAccounts.refusals.lastSignInMethod":
     "This is your only way to sign in. Set a password or link another account first.",
@@ -530,6 +551,59 @@ async function openPicker(): Promise<void> {
   await press(M("twoStep.set_up_first"));
   fill("password", "correct horse");
   await press(M("addFactor.step_up_submit"));
+}
+
+/**
+ * Stand-ins for the browser's file addresses, which jsdom lacks, and a stop
+ * to jsdom's navigation, which it does not implement: what a press would
+ * download is what the link points at when the press ends.
+ */
+function stubFiles() {
+  const files: Blob[] = [];
+  const revoked: string[] = [];
+  const original = {
+    createObjectURL: Object.getOwnPropertyDescriptor(URL, "createObjectURL"),
+    revokeObjectURL: Object.getOwnPropertyDescriptor(URL, "revokeObjectURL"),
+  };
+  const downloads: { href: string; download: string }[] = [];
+  const follow = (event: MouseEvent) => {
+    const link = (event.target as Element).closest("a[download]");
+
+    if (link instanceof HTMLAnchorElement) {
+      downloads.push({ href: link.href, download: link.download });
+      event.preventDefault();
+    }
+  };
+
+  URL.createObjectURL = (file: Blob) => {
+    files.push(file);
+
+    return `blob:https://app.acme.test/${files.length}`;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url);
+  };
+  window.addEventListener("click", follow);
+  onTestFinished(() => {
+    window.removeEventListener("click", follow);
+
+    for (const [name, descriptor] of Object.entries(original)) {
+      if (descriptor) {
+        Object.defineProperty(URL, name, descriptor);
+      } else {
+        Reflect.deleteProperty(URL, name);
+      }
+    }
+  });
+
+  return { files, revoked, downloads };
+}
+
+/** Every attribute value in the form. */
+function attributeValues(): string[] {
+  return Array.from(root().querySelectorAll("*")).flatMap((each) =>
+    Array.from(each.attributes).map((attribute) => attribute.value),
+  );
 }
 
 describe("drawing", () => {
@@ -1581,6 +1655,76 @@ describe("removing a method", () => {
   });
 });
 
+describe("the recovery codes' file", () => {
+  async function onCodesScreen() {
+    const client = fakeClient({
+      factors: [TOTP],
+      security: { two_step_enabled: true, step_up_proofs: ["totp"] },
+    });
+    const handle = await mount(client);
+
+    await press(M("twoStep.new_codes"));
+    fill("code", "123456");
+    await press(M("regenerateCodes.submit"));
+
+    expect(root().querySelector(".hp-codes")).not.toBeNull();
+
+    return handle;
+  }
+
+  const download = () =>
+    root().querySelector("a[download]") as HTMLAnchorElement;
+
+  it("is made on the first press, saved under the hosted name, kept for a second press, and revoked once when the screen is left", async () => {
+    const stub = stubFiles();
+    const handle = await onCodesScreen();
+
+    expect(
+      attributeValues().some(
+        (value) => value.includes("eeee") || value.includes("gggg"),
+      ),
+    ).toBe(false);
+    expect(download().getAttribute("href")).toBe("#");
+    expect(stub.files).toHaveLength(0);
+
+    download().click();
+    // Continue without the box ticked draws the same screen again.
+    await press("T(authHosted.recoveryCodes.continue)");
+    download().click();
+
+    expect(stub.files).toHaveLength(1);
+    expect(await stub.files[0]?.text()).toBe("eeee-ffff\ngggg-hhhh\n");
+    expect(stub.downloads).toEqual([
+      { href: "blob:https://app.acme.test/1", download: "recovery-codes.txt" },
+      { href: "blob:https://app.acme.test/1", download: "recovery-codes.txt" },
+    ]);
+    expect(stub.revoked).toEqual([]);
+
+    (
+      root().querySelector('input[name="acknowledged"]') as HTMLInputElement
+    ).checked = true;
+    await press("T(authHosted.recoveryCodes.continue)");
+
+    expect(root().querySelector(".hp-codes")).toBeNull();
+    expect(stub.revoked).toEqual(["blob:https://app.acme.test/1"]);
+
+    handle.unmount();
+
+    expect(stub.revoked).toHaveLength(1);
+  });
+
+  it("is revoked once when the form unmounts on the codes screen", async () => {
+    const stub = stubFiles();
+    const handle = await onCodesScreen();
+
+    download().click();
+    handle.unmount();
+    handle.unmount();
+
+    expect(stub.revoked).toEqual(["blob:https://app.acme.test/1"]);
+  });
+});
+
 describe("when the second factors are no longer accepted", () => {
   it("asks for the password before a change, as step_up_proofs says", async () => {
     const client = fakeClient({
@@ -1810,7 +1954,7 @@ describe("linked accounts", () => {
   });
 
   it("shows a link that came back linked, through the client's start()", async () => {
-    history.replaceState(null, "", "/account?state=s1&linked=github");
+    history.replaceState(null, "", "/account?state=s1&link_code=c1");
 
     const client = fakeClient({ links: [LINK] });
 
@@ -1849,9 +1993,177 @@ describe("linked accounts", () => {
       "That Google account is already linked to someone else here.",
     );
   });
+
+  it.each([
+    [
+      "social.link_taken",
+      "That Google account is already linked to someone else here.",
+    ],
+    [
+      "social.provider_already_linked",
+      "You already have a Google account linked. Unlink it before linking another.",
+    ],
+    [
+      "social.identity_sso_managed",
+      "Your organization's single sign-on manages this account, so it can't link other accounts.",
+    ],
+    [
+      "social.provider_not_enabled",
+      "Google isn't available to link right now.",
+    ],
+    ["social.link_not_found", "That linked account no longer exists."],
+    ["social.link_code_invalid", "We couldn't link Google. Try again."],
+    ["social.link_code_not_yours", "We couldn't link Google. Try again."],
+    ["login_required", "We couldn't link Google. Try again."],
+  ])(
+    "shows a link_code claim refused with %s in the security page's words",
+    async (code, words) => {
+      history.replaceState(null, "", "/account?state=s1&link_code=c1");
+
+      const client = fakeClient({
+        security: {
+          linkable_social_providers: [
+            { slug: "google", kind: "google", label: "Google" },
+          ],
+        },
+      });
+
+      client.start.mockResolvedValueOnce({
+        status: "error",
+        error: new CanopyAuthError(code),
+        returnTo: undefined,
+        provider: "google",
+      });
+      await mount(client);
+
+      expect(client.start).toHaveBeenCalledTimes(1);
+      expect(alertText()).toBe(words);
+    },
+  );
+
+  it("says only that something went wrong for a return this browser did not start, which names no provider", async () => {
+    history.replaceState(null, "", "/account?state=forged&link_code=c1");
+
+    const client = fakeClient();
+
+    client.start.mockResolvedValueOnce({
+      status: "error",
+      error: new CanopyAuthError("state_mismatch"),
+      returnTo: undefined,
+    });
+    await mount(client);
+
+    expect(alertText()).toBe("Something went wrong. Please try again.");
+    expect(alertText()).not.toContain("couldn't link");
+  });
+
+  it.each([
+    ["social.link_taken"],
+    ["social.provider_already_linked"],
+    ["social.provider_not_enabled"],
+    ["social.provider_unavailable"],
+    ["social.link_code_invalid"],
+  ])(
+    "draws %s's sentence, which names the provider, only with a name",
+    async (code) => {
+      history.replaceState(null, "", "/account?state=s1&link_code=c1");
+
+      const client = fakeClient();
+
+      client.start.mockResolvedValueOnce({
+        status: "error",
+        error: new CanopyAuthError(code),
+        returnTo: undefined,
+        provider: " ",
+      });
+      await mount(client);
+
+      expect(alertText()).toBe("Something went wrong. Please try again.");
+    },
+  );
+
+  it.each([
+    [
+      "social.identity_sso_managed",
+      "Your organization's single sign-on manages this account, so it can't link other accounts.",
+    ],
+    ["social.link_not_found", "That linked account no longer exists."],
+  ])(
+    "draws %s's sentence, which names no provider, without a name",
+    async (code, words) => {
+      history.replaceState(null, "", "/account?state=s1&link_code=c1");
+
+      const client = fakeClient();
+
+      client.start.mockResolvedValueOnce({
+        status: "error",
+        error: new CanopyAuthError(code),
+        returnTo: undefined,
+      });
+      await mount(client);
+
+      expect(alertText()).toBe(words);
+    },
+  );
+
+  it("says nothing of a link whose answer names no provider, as the security page does", async () => {
+    history.replaceState(null, "", "/account?state=s1&link_code=c1");
+
+    const client = fakeClient();
+
+    client.start.mockResolvedValueOnce({
+      status: "linked",
+      provider: "",
+      returnTo: undefined,
+    });
+    await mount(client);
+
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(root().querySelector(".hp-slot .hp-alert")).toBeNull();
+  });
+
+  it("names a provider already linked by its linked account when it is no longer offered", async () => {
+    history.replaceState(null, "", "/account?state=s1&link_code=c1");
+
+    const client = fakeClient({ links: [LINK] });
+
+    client.start.mockResolvedValueOnce({
+      status: "error",
+      error: new CanopyAuthError("social.provider_already_linked"),
+      returnTo: undefined,
+      provider: "github",
+    });
+    await mount(client);
+
+    expect(alertText()).toBe(
+      "You already have a GitHub account linked. Unlink it before linking another.",
+    );
+  });
+
+  it("no longer takes a linked= return for a link's", async () => {
+    history.replaceState(null, "", "/account?state=s1&linked=github");
+
+    const client = fakeClient({ links: [LINK] });
+
+    await mount(client);
+
+    expect(client.start).not.toHaveBeenCalled();
+    expect(root().querySelector(".hp-slot .hp-alert")).toBeNull();
+  });
 });
 
 describe("the session", () => {
+  it("drops the step-up proof as it leaves the page, so app code cannot ride on one earned in the form", async () => {
+    const client = fakeClient();
+    const handle = await mount(client);
+
+    client.clearStepUp.mockClear();
+    handle.unmount();
+    handle.unmount();
+
+    expect(client.clearStepUp).toHaveBeenCalledTimes(1);
+  });
+
   it("restores the session once before reading, when nothing has yet", async () => {
     const client = fakeClient({ status: "loading" });
 

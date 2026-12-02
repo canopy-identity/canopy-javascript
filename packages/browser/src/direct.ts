@@ -19,7 +19,7 @@ import {
   type TotpEnrollmentStart,
   type TrustedDevice,
 } from "./account.js";
-import { refusalOf, withoutTrailingSlashes } from "./api.js";
+import { pathSegment, refusalOf, withoutTrailingSlashes } from "./api.js";
 import type { PendingStorage } from "./client.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import {
@@ -34,8 +34,12 @@ import {
   type PermissionState,
 } from "./permissions.js";
 import { randomString } from "./pkce.js";
-import { SESSION_OVER_CODES } from "./session-over.js";
-import { CROSS_SITE_COOKIE, crossSiteRefusal } from "./site.js";
+import { SESSION_CHANGED, SESSION_OVER_CODES } from "./session-over.js";
+import {
+  CROSS_SITE_COOKIE,
+  crossSiteRefusal,
+  isSecureAddress,
+} from "./site.js";
 import {
   type CreationOptionsJSON,
   createAttestation,
@@ -172,7 +176,10 @@ export type SignInStep =
 export type DirectSignInResult =
   /** A social or SSO return redeemed (or a session restored), and what came next. */
   | (SignInStep & { returnTo: string | undefined })
-  /** A social account `linkSocialAccount` started is now linked; `provider` is its slug. */
+  /**
+   * A social account `linkSocialAccount` started is now linked: its return's
+   * `link_code` was claimed for the person signed in. `provider` is its slug.
+   */
   | { status: "linked"; provider: string; returnTo: string | undefined }
   /** The provider or Canopy refused the social or SSO sign-in, or the link. */
   | {
@@ -344,7 +351,7 @@ interface Held<T> {
 
 const AUTH_PATH = "/v1/identity/auth";
 const EMAIL_NOT_VERIFIED = "auth.email_not_verified";
-const RETURN_PARAMS = ["sso_token", "linked", "error", "state"];
+const RETURN_PARAMS = ["sso_token", "link_code", "error", "state"];
 const STEP_UP_HEADER = "x-mfa-step-up-token";
 
 /** The code of the refusal for a call that needs a token the page's server keeps. */
@@ -402,6 +409,8 @@ export class CanopyDirectClient {
   #session: Session | undefined;
   /** Moves on whenever the session ends, so an answer that was on its way when it did is dropped. */
   #generation = 0;
+  /** Moves on whenever a sign-in or an organization switch opens a new session. */
+  #opened = 0;
   #refreshing: Promise<void> | undefined;
   #starting: Promise<DirectSignInResult> | undefined;
   #snapshot: DirectSessionSnapshot = Object.freeze({
@@ -453,6 +462,12 @@ export class CanopyDirectClient {
       webAuthn: () => this.#webAuthn(),
       stepUp: this.#stepUp,
       serverHeld: this.#serverHeld,
+      session: () => this.#sessionMark(),
+      staleStepUp: () => {
+        if (this.#serverHeld) {
+          this.#dropServerStepUp();
+        }
+      },
     });
 
     if (options.identity) {
@@ -490,7 +505,8 @@ export class CanopyDirectClient {
 
   /**
    * Run when the app loads. Redeems a social or SSO sign-in the browser has
-   * just come back from; otherwise restores the session with one refresh,
+   * just come back from, or restores the session and then claims a social
+   * account link's code for it; otherwise restores the session with one refresh,
    * which the API answers from its cookie. Settles to signed in or signed
    * out: no cookie, or a refused one, is an ordinary signed-out. A session
    * the page's server holds is never refreshed here: with no return to
@@ -520,12 +536,14 @@ export class CanopyDirectClient {
 
     const redeemed = await this.#redeem(url);
 
-    if (!redeemed.link) {
+    if (!redeemed.restore) {
       return redeemed.result;
     }
 
-    // A link's return signs nobody in: the session it was started from is
-    // restored as on any page load, and the link's outcome is the answer.
+    // A link's refusal signs nobody in, and neither does a return this
+    // browser did not start, which anyone can put in a link: the session is
+    // restored as on any page load, and the return's outcome is the answer.
+    // A link's code was claimed with the session, restored before it.
     await this.#restore();
 
     return redeemed.result;
@@ -1039,7 +1057,7 @@ export class CanopyDirectClient {
     provider: string,
     options: { returnUrl: string; returnTo?: string; organization?: string },
   ): void {
-    this.#leave(`social/${encodeURIComponent(provider)}/start`, options);
+    this.#leave(`social/${pathSegment(provider, "provider")}/start`, options);
   }
 
   /**
@@ -1054,18 +1072,19 @@ export class CanopyDirectClient {
     organization?: string;
   }): void {
     this.#leave(
-      `sso/${options.type}/${encodeURIComponent(options.connectionId)}/start`,
+      `sso/${pathSegment(options.type, "type")}/${pathSegment(options.connectionId, "connectionId")}/start`,
       options,
     );
   }
 
   /**
    * Finish the social or SSO sign-in, or the social account link, the
-   * browser just came back from: check `state` against this browser's own
-   * request, then redeem the `sso_token` (or report the `linked` provider,
-   * or the `error` the URL carries), and take them out of the URL.
-   * Redeeming can still ask for a second factor, like any sign-in. A link's
-   * return does not restore the session; `start()` does both.
+   * browser just came back from: take the return out of the URL, check
+   * `state` against this browser's own request, then redeem the
+   * `sso_token`, or claim the link's `link_code` for the person signed in
+   * (restoring the session first when none is in memory), or report the
+   * `error` the URL carries. Redeeming can still ask for a second factor,
+   * like any sign-in.
    */
   async handleRedirect(
     url: string = location.href,
@@ -1075,7 +1094,7 @@ export class CanopyDirectClient {
 
   async #redeem(
     url: string,
-  ): Promise<{ result: DirectSignInResult; link: boolean }> {
+  ): Promise<{ result: DirectSignInResult; restore: boolean }> {
     const current = new URL(url);
     const params = current.searchParams;
 
@@ -1084,19 +1103,22 @@ export class CanopyDirectClient {
         this.#setSnapshot("signed-out", null);
       }
 
-      return { result: { status: "signed-out" }, link: false };
+      return { result: { status: "signed-out" }, restore: false };
     }
 
+    // Out of the address bar before anything is sent, so a reload finds no
+    // return to answer again.
     this.#replaceUrl(withoutReturn(current));
 
     const pending = this.#takePending(params.get("state") ?? "");
-    const linked = params.get("linked");
+    const linkCode = params.get("link_code");
 
     // A return answers only the kind of request it was started as: a
-    // sign-in's `state` never accepts `linked`, a link's never an `sso_token`.
+    // sign-in's `state` never accepts a `link_code`, a link's never an
+    // `sso_token`. A code this browser did not start is sent nowhere.
     if (
       !pending ||
-      (linked !== null && pending.link === undefined) ||
+      (linkCode !== null && pending.link === undefined) ||
       (params.has("sso_token") && pending.link !== undefined)
     ) {
       return {
@@ -1107,7 +1129,7 @@ export class CanopyDirectClient {
           ),
           undefined,
         ),
-        link: pending?.link !== undefined,
+        restore: true,
       };
     }
 
@@ -1120,18 +1142,18 @@ export class CanopyDirectClient {
           pending.returnTo,
           pending.link,
         ),
-        link: pending.link !== undefined,
+        restore: pending.link !== undefined,
       };
     }
 
-    if (linked !== null) {
+    if (pending.link !== undefined) {
       return {
-        result: {
-          status: "linked",
-          provider: linked,
-          returnTo: pending.returnTo,
-        },
-        link: true,
+        result: await this.#finishLink(
+          linkCode ?? "",
+          pending.link,
+          pending.returnTo,
+        ),
+        restore: false,
       };
     }
 
@@ -1145,10 +1167,60 @@ export class CanopyDirectClient {
         null,
       );
 
-      return { result: { ...step, returnTo: pending.returnTo }, link: false };
+      return {
+        result: { ...step, returnTo: pending.returnTo },
+        restore: false,
+      };
     } catch (caught) {
       if (caught instanceof CanopyAuthError) {
-        return { result: this.#failed(caught, pending.returnTo), link: false };
+        return {
+          result: this.#failed(caught, pending.returnTo),
+          restore: false,
+        };
+      }
+
+      throw caught;
+    }
+  }
+
+  /**
+   * Claim a link's code for the person signed in here. The code is claimed
+   * with the session, so on a page load whose session is not restored yet
+   * it is restored first, with the one refresh `start()` would make; the
+   * page's own server is asked instead when it holds the session, and the
+   * token is attached there. With nobody signed in nothing is sent, and the
+   * answer is `login_required`. An answer that arrives after the session
+   * ended or became another person's is not reported as linked.
+   */
+  async #finishLink(
+    code: string,
+    provider: string,
+    returnTo: string | undefined,
+  ): Promise<DirectSignInResult> {
+    if (!this.#serverHeld && !this.#session) {
+      await this.#restore();
+    }
+
+    const mark = this.#sessionMark();
+
+    try {
+      const linked = await this.#account.completeSocialLink(code);
+
+      if (this.#sessionMark() !== mark) {
+        throw new CanopyAuthError(
+          SESSION_CHANGED,
+          "The session ended while the link was answered: it is not reported here.",
+        );
+      }
+
+      return {
+        status: "linked",
+        provider: linked.slug ?? provider,
+        returnTo,
+      };
+    } catch (caught) {
+      if (caught instanceof CanopyAuthError) {
+        return this.#failed(caught, returnTo, provider);
       }
 
       throw caught;
@@ -1329,12 +1401,13 @@ export class CanopyDirectClient {
       throw notSignedIn();
     }
 
+    const generation = this.#generation;
     const { data } = await this.#call("switch-organization", {
       body: { org_id: organizationId },
       cookie: true,
     });
 
-    return this.#stepOf({ ...(data as LoginAnswer), identity });
+    return this.#stepOf({ ...(data as LoginAnswer), identity }, generation);
   }
 
   /**
@@ -1554,11 +1627,18 @@ export class CanopyDirectClient {
     this.#stepUp.clear();
 
     if (this.#serverHeld && held) {
-      this.#stepUpUncleared = true;
-      // Not thrown here: a call the proof would ride on clears it again
-      // first, and fails if it still cannot.
-      this.#clearServerStepUp().catch(() => undefined);
+      this.#dropServerStepUp();
     }
+  }
+
+  /**
+   * Ask the page's server to drop the step-up proof it may hold. Not
+   * thrown here: until the request succeeds, a call the proof would ride
+   * on clears it again first, and fails if it still cannot.
+   */
+  #dropServerStepUp(): void {
+    this.#stepUpUncleared = true;
+    this.#clearServerStepUp().catch(() => undefined);
   }
 
   /** Ask the page's server to drop the step-up proof it holds. Calls share one request. */
@@ -1586,7 +1666,8 @@ export class CanopyDirectClient {
    * Link an account at a social provider (a `slug` from `getSecurity()`'s
    * `linkable_social_providers`): the browser goes to the provider and comes
    * back to `returnUrl`, which must be one of the Environment's Redirect
-   * URLs; `start()` there answers `linked`, or `error`. A person with a
+   * URLs; `start()` there claims the return's `link_code` for the person
+   * signed in and answers `linked`, or `error`. A person with a
    * password sends it; one without gives a step-up first.
    */
   async linkSocialAccount(
@@ -1595,7 +1676,7 @@ export class CanopyDirectClient {
   ): Promise<void> {
     const state = randomString();
     const { data } = await this.#self(
-      `social-links/${encodeURIComponent(provider)}/start`,
+      `social-links/${pathSegment(provider, "provider")}/start`,
       {
         method: "POST",
         body: {
@@ -1611,8 +1692,12 @@ export class CanopyDirectClient {
       ...(options.returnTo === undefined ? {} : { returnTo: options.returnTo }),
     };
 
+    const authorizationUrl = (data as { authorization_url: string })
+      .authorization_url;
+
+    this.#assertSafeToLeaveFor(authorizationUrl);
     this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
-    this.#navigate((data as { authorization_url: string }).authorization_url);
+    this.#navigate(authorizationUrl);
   }
 
   /**
@@ -1682,7 +1767,10 @@ export class CanopyDirectClient {
 
   /**
    * Sign out: forget the session in memory, then ask the API to end it and
-   * clear its cookie. Memory is cleared whatever the API answers. A refusal
+   * clear its cookie. Memory is cleared whatever the API answers. A
+   * sign-in, an organization switch or a step-up still on its way is not
+   * kept when it answers: it is refused with the code `session_changed`,
+   * and a session a late sign-in opened is signed out too. A refusal
    * means there was no session left to end, so it is not thrown; a call
    * that got no answer is, as the session may still stand there. A session
    * the page's server holds is ended by that server: the same call goes to
@@ -1748,6 +1836,7 @@ export class CanopyDirectClient {
     email: string | null,
     withKey = true,
   ): Promise<SignInStep> {
+    const generation = this.#generation;
     let answer: LoginAnswer;
 
     try {
@@ -1770,10 +1859,25 @@ export class CanopyDirectClient {
       throw caught;
     }
 
-    return this.#stepOf(answer);
+    return this.#stepOf(answer, generation);
   }
 
-  #stepOf(answer: LoginAnswer): SignInStep {
+  /**
+   * What a sign-in's answer means, asked while the session was at
+   * `generation`. An answer that arrives after the session ended (a
+   * sign-out, every session revoked, a refused refresh) is not kept: the
+   * person is signed out, and stays so.
+   */
+  async #stepOf(answer: LoginAnswer, generation: number): Promise<SignInStep> {
+    if (generation !== this.#generation) {
+      await this.#endLate(answer);
+
+      throw new CanopyAuthError(
+        SESSION_CHANGED,
+        "The session ended while this sign-in was answered: its answer was not kept, and the session it opened was signed out.",
+      );
+    }
+
     if (answer.requires_mfa_challenge && answer.mfa_challenge) {
       return {
         status: "mfa-required",
@@ -1801,7 +1905,9 @@ export class CanopyDirectClient {
       };
     }
 
-    // A new session: a step-up proof earned in the old one no longer stands.
+    // A new session: a step-up proof earned in the old one no longer stands,
+    // nor does one still on its way.
+    this.#opened += 1;
     this.#stepUp.clear();
 
     if (this.#serverHeld) {
@@ -1839,7 +1945,57 @@ export class CanopyDirectClient {
     };
   }
 
+  /**
+   * End, as far as can be, the session a late sign-in answer opened. Its
+   * answer set the refresh cookie (or, where the page's server holds the
+   * session, that server's cookies) as it arrived, so the one `logout` sent
+   * now ends that session and no other: in the browser's own session with
+   * the answer's own access token as its bearer and the cookie it set, and
+   * through the page's server otherwise, which ends the session it now
+   * holds. A second-factor step opened no session, and sends nothing.
+   * Best effort: a sign-out that fails is not reported, as the late answer
+   * is refused either way.
+   */
+  async #endLate(answer: LoginAnswer): Promise<void> {
+    const opened =
+      !(answer.requires_mfa_challenge && answer.mfa_challenge) &&
+      !(answer.requires_mfa_enrollment && answer.mfa_enrollment);
+
+    if (!opened) {
+      return;
+    }
+
+    const token = this.#serverHeld ? undefined : answer.access_token;
+
+    await this.#call("logout", {
+      body: {},
+      cookie: true,
+      ...(token ? { token } : {}),
+    }).catch(() => undefined);
+  }
+
+  /**
+   * Which session this is, for an answer to be checked against when it
+   * arrives: the generation, the sign-in or switch that opened it, and the
+   * person; `null` with nobody signed in. A refresh of the same person's
+   * session leaves it as it is.
+   */
+  #sessionMark(): string | null {
+    const session = this.#session;
+
+    return session
+      ? `${this.#generation}:${this.#opened}:${session.identity.id}`
+      : null;
+  }
+
   #keep(answer: SessionAnswer): void {
+    // A refresh that names another person (another tab signed out and in
+    // again on the shared cookie) is another session: a proof earned in the
+    // one before does not stand in it.
+    if (this.#session?.identity.id !== answer.identity.id) {
+      this.#stepUp.clear();
+    }
+
     this.#session = {
       accessToken: answer.access_token,
       accessClaims: accessClaimsOf(answer.access_token),
@@ -1978,18 +2134,19 @@ export class CanopyDirectClient {
         : { organization: options.organization }),
     };
 
-    this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
-    this.#navigate(
-      this.#url(
-        route,
-        {
-          publishable_key: this.#publishableKey,
-          return_url: options.returnUrl,
-          state,
-        },
-        true,
-      ),
+    const url = this.#url(
+      route,
+      {
+        publishable_key: this.#publishableKey,
+        return_url: options.returnUrl,
+        state,
+      },
+      true,
     );
+
+    this.#assertSafeToLeaveFor(url);
+    this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
+    this.#navigate(url);
   }
 
   /**
@@ -2199,6 +2356,32 @@ export class CanopyDirectClient {
     }
   }
 
+  /**
+   * Throws unless `url` is safe to send the browser to: `https:`, or
+   * `http:` on this machine (`localhost`, `127.0.0.1` or `[::1]`) for local
+   * development. A relative address is read against the page. Nothing is
+   * stored and the browser stays where it is when it is not.
+   */
+  #assertSafeToLeaveFor(url: string): void {
+    let resolved: string;
+
+    try {
+      resolved =
+        typeof location === "undefined"
+          ? new URL(url).href
+          : new URL(url, location.href).href;
+    } catch {
+      resolved = "";
+    }
+
+    if (!isSecureAddress(resolved)) {
+      throw new CanopyAuthError(
+        "insecure_redirect",
+        `The browser is sent only to an https address, or to http on localhost, 127.0.0.1 or [::1]; it stayed on this page rather than go to ${url.slice(0, 200)}.`,
+      );
+    }
+  }
+
   #url(
     route: string,
     query?: Record<string, string | undefined>,
@@ -2274,7 +2457,7 @@ function hasReturn(url: URL): boolean {
 
   return (
     params.has("state") &&
-    (params.has("sso_token") || params.has("linked") || params.has("error"))
+    (params.has("sso_token") || params.has("link_code") || params.has("error"))
   );
 }
 

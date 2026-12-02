@@ -100,7 +100,7 @@ describe("signing in", () => {
     );
     const location = new URL(response.headers.get("location") ?? "");
     const tx = setCookies(response).find(
-      (cookie) => cookie.name === "canopy_tx",
+      (cookie) => cookie.name === "__Host-canopy_tx",
     );
 
     expect(response.status).toBe(307);
@@ -129,7 +129,7 @@ describe("signing in", () => {
     );
     const authorize = new URL(started.headers.get("location") ?? "");
     const tx = setCookies(started).find(
-      (cookie) => cookie.name === "canopy_tx",
+      (cookie) => cookie.name === "__Host-canopy_tx",
     );
 
     canopy.nonce = authorize.searchParams.get("nonce") ?? "";
@@ -137,7 +137,7 @@ describe("signing in", () => {
     const response = await proxy(
       requestTo(
         `/auth/callback?code=code_1&state=${authorize.searchParams.get("state")}`,
-        [{ name: "canopy_tx", value: tx?.value ?? "" }],
+        [{ name: "__Host-canopy_tx", value: tx?.value ?? "" }],
       ),
     );
     const exchanges = canopy.requests.filter(
@@ -145,7 +145,7 @@ describe("signing in", () => {
     );
     const written = setCookies(response);
     const session = written.filter((cookie) =>
-      cookie.name.startsWith("canopy_session."),
+      cookie.name.startsWith("__Host-canopy_session."),
     );
 
     expect(response.headers.get("location")).toBe(`${APP_URL}/reports/2026`);
@@ -155,9 +155,9 @@ describe("signing in", () => {
     expect(exchanges[0]?.body?.get("client_secret")).toBe(CLIENT_SECRET);
     expect(session.length).toBeGreaterThan(0);
     expect(session.every((cookie) => /HttpOnly/i.test(cookie.raw))).toBe(true);
-    expect(written.find((cookie) => cookie.name === "canopy_tx")?.raw).toMatch(
-      /Max-Age=0/,
-    );
+    expect(
+      written.find((cookie) => cookie.name === "__Host-canopy_tx")?.raw,
+    ).toMatch(/Max-Age=0/);
 
     const stored = await readSession(
       { getAll: () => session.map(({ name, value }) => ({ name, value })) },
@@ -189,11 +189,11 @@ describe("signing in", () => {
     const proxy = canopyProxy();
     const started = await proxy(requestTo("/auth/sign-in"));
     const tx = setCookies(started).find(
-      (cookie) => cookie.name === "canopy_tx",
+      (cookie) => cookie.name === "__Host-canopy_tx",
     );
     const response = await proxy(
       requestTo("/auth/callback?code=code_1&state=forged", [
-        { name: "canopy_tx", value: tx?.value ?? "" },
+        { name: "__Host-canopy_tx", value: tx?.value ?? "" },
       ]),
     );
 
@@ -208,7 +208,7 @@ describe("signing in", () => {
     const started = await proxy(requestTo("/auth/sign-in"));
     const authorize = new URL(started.headers.get("location") ?? "");
     const tx = setCookies(started).find(
-      (cookie) => cookie.name === "canopy_tx",
+      (cookie) => cookie.name === "__Host-canopy_tx",
     );
 
     canopy.nonce = "someone-elses";
@@ -217,7 +217,7 @@ describe("signing in", () => {
       proxy(
         requestTo(
           `/auth/callback?code=code_1&state=${authorize.searchParams.get("state")}`,
-          [{ name: "canopy_tx", value: tx?.value ?? "" }],
+          [{ name: "__Host-canopy_tx", value: tx?.value ?? "" }],
         ),
       ),
     ).rejects.toMatchObject({ code: "invalid_nonce" });
@@ -236,12 +236,12 @@ describe("signing in", () => {
       );
       const authorize = new URL(started.headers.get("location") ?? "");
       const tx = setCookies(started).find(
-        (cookie) => cookie.name === "canopy_tx",
+        (cookie) => cookie.name === "__Host-canopy_tx",
       );
       const back = await proxy(
         requestTo(
           `/auth/callback?error=access_denied&state=${authorize.searchParams.get("state")}`,
-          [{ name: "canopy_tx", value: tx?.value ?? "" }],
+          [{ name: "__Host-canopy_tx", value: tx?.value ?? "" }],
         ),
       );
 
@@ -279,9 +279,11 @@ describe("a request with a session", () => {
     expect(refreshes[0]?.body?.get("grant_type")).toBe("refresh_token");
     expect(refreshes[0]?.body?.get("refresh_token")).toBe("rt_live");
     expect(
-      setCookies(response).some((c) => c.name.startsWith("canopy_session.")),
+      setCookies(response).some((c) =>
+        c.name.startsWith("__Host-canopy_session."),
+      ),
     ).toBe(true);
-    expect(forwarded).toContain("canopy_session.0=");
+    expect(forwarded).toContain("__Host-canopy_session.0=");
   });
 
   it("sends one refresh for requests of one page that arrive together", async () => {
@@ -322,7 +324,7 @@ describe("a request with a session", () => {
     expect(location.searchParams.get("returnTo")).toBe("/reports/2026?tab=q1");
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });
@@ -345,7 +347,7 @@ describe("a request without a session", () => {
     const proxy = canopyProxy({ protect: ["/reports"] });
     const response = await proxy(
       requestTo("/reports", [
-        { name: "canopy_session.0", value: "v1.tampered" },
+        { name: "__Host-canopy_session.0", value: "v1.tampered" },
       ]),
     );
 
@@ -377,7 +379,7 @@ describe("signing out", () => {
     );
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });

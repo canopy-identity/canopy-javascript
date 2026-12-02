@@ -4,7 +4,9 @@
  * accounts and step-up proof. The shapes are the API's own, field for field,
  * as `GET config` and the organizations list are.
  */
+import { pathSegment } from "./api.js";
 import { CanopyAuthError } from "./errors.js";
+import { SESSION_CHANGED } from "./session-over.js";
 import {
   createAttestation,
   type CreationOptionsJSON,
@@ -271,6 +273,17 @@ export interface AccountDeps {
   stepUp: StepUpProof;
   /** The page's own server holds the session, and the step-up proof with it. */
   serverHeld: boolean;
+  /**
+   * Which session a request is made in: the same value while it lasts, a
+   * new one once it ends or names another person, `null` with none.
+   */
+  session: () => string | null;
+  /**
+   * A step-up was answered after its session ended or changed hands, so
+   * its proof is not held. Where the page's server holds proofs, it is
+   * asked to drop the one it may have kept.
+   */
+  staleStepUp: () => void;
 }
 
 /**
@@ -371,7 +384,7 @@ export class AccountCalls {
   }
 
   async revokeSession(sessionId: string): Promise<void> {
-    await this.#deps.self(`sessions/${encodeURIComponent(sessionId)}`, {
+    await this.#deps.self(`sessions/${pathSegment(sessionId, "sessionId")}`, {
       method: "DELETE",
     });
   }
@@ -452,7 +465,7 @@ export class AccountCalls {
     factorId: string,
     options: { language?: string },
   ): Promise<void> {
-    await this.#deps.self(`mfa/factors/${encodeURIComponent(factorId)}`, {
+    await this.#deps.self(`mfa/factors/${pathSegment(factorId, "factorId")}`, {
       method: "DELETE",
       // A body only when there is something to say: a bare DELETE stays bare.
       ...(options.language ? { body: { language: options.language } } : {}),
@@ -482,7 +495,7 @@ export class AccountCalls {
 
   async revokeTrustedDevice(deviceId: string): Promise<void> {
     await this.#deps.self(
-      `mfa/trusted-devices/${encodeURIComponent(deviceId)}`,
+      `mfa/trusted-devices/${pathSegment(deviceId, "deviceId")}`,
       { method: "DELETE" },
     );
   }
@@ -501,6 +514,7 @@ export class AccountCalls {
     factor: "totp" | "recovery_code" | "email_code" | "password",
     secret: string,
   ): Promise<StepUpHeld> {
+    const session = this.#deps.session();
     const { data } = await this.#deps.self("mfa/step-up", {
       method: "POST",
       body:
@@ -509,7 +523,7 @@ export class AccountCalls {
           : { factor, code: secret },
     });
 
-    return this.#held(data);
+    return this.#held(data, session);
   }
 
   async sendStepUpEmailCode(options: { language?: string }): Promise<void> {
@@ -520,6 +534,7 @@ export class AccountCalls {
   }
 
   async stepUpWithPasskey(): Promise<StepUpHeld> {
+    const session = this.#deps.session();
     const { data } = await this.#deps.self("mfa/step-up/webauthn/options", {
       method: "POST",
       body: {},
@@ -534,7 +549,7 @@ export class AccountCalls {
       body: { transit_token, response },
     });
 
-    return this.#held(verified.data);
+    return this.#held(verified.data, session);
   }
 
   async listLinkedAccounts(): Promise<LinkedAccount[]> {
@@ -543,11 +558,25 @@ export class AccountCalls {
     return (body as { items: LinkedAccount[] }).items;
   }
 
+  /**
+   * Finish a link whose provider answer came back with `linkCode`: Canopy
+   * writes it only for the signed-in person who started it. The code is
+   * spent by this call whatever it answers.
+   */
+  async completeSocialLink(linkCode: string): Promise<LinkedAccount> {
+    const { data } = await this.#deps.self("social-links/complete", {
+      method: "POST",
+      body: { link_code: linkCode },
+    });
+
+    return data as LinkedAccount;
+  }
+
   async unlinkSocialAccount(
     linkId: string,
     options: { currentPassword?: string },
   ): Promise<void> {
-    await this.#deps.self(`social-links/${encodeURIComponent(linkId)}`, {
+    await this.#deps.self(`social-links/${pathSegment(linkId, "linkId")}`, {
       method: "DELETE",
       body: { current_password: options.currentPassword },
       stepUp: true,
@@ -573,10 +602,21 @@ export class AccountCalls {
    * nothing. When the page's server holds the session it keeps the proof
    * and answers with its expiry alone, which is all this holds: a proof
    * that reached the page means that server is passing on what it should
-   * keep.
+   * keep. A proof answered after the session it was asked in (`session`)
+   * ended or became another person's is not held: it would otherwise
+   * stand for whoever is signed in next.
    */
-  #held(data: unknown): StepUpHeld {
+  #held(data: unknown, session: string | null): StepUpHeld {
     const answer = data as { step_up_token?: string; expires_at: string };
+
+    if (session === null || this.#deps.session() !== session) {
+      this.#deps.staleStepUp();
+
+      throw new CanopyAuthError(
+        SESSION_CHANGED,
+        "The session the step-up was given in ended before it was answered: its proof is not held.",
+      );
+    }
 
     if (this.#deps.serverHeld) {
       if (answer.step_up_token !== undefined) {

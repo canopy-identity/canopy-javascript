@@ -5,8 +5,11 @@
  * set as text, never as markup; the only markup parsed is this file's own
  * icons, the QR code the package draws, and the customer's own content
  * around the card, which the API serves already cleaned to the markup the
- * hosted pages allow.
+ * hosted pages allow and which is parsed inert and rebuilt here by the same
+ * rule before any of it reaches the page.
  */
+
+import { isSecureAddress } from "./site.js";
 
 type Attributes = Record<string, string | boolean | null | undefined>;
 type Child = Node | string | null | undefined | false;
@@ -112,8 +115,10 @@ export function icon(name: FormIcon, className?: string): Element {
 
 /**
  * The customer's own content for a place around the card, as the hosted
- * pages draw it: the cleaned markup the API serves, inserted as markup.
- * Nothing when there is none.
+ * pages draw it. The API serves it cleaned, and it is cleaned again here by
+ * the same rule, so a page never relies on the answer alone: parsed inert
+ * (no script runs, no image loads) and rebuilt element by element from
+ * what the rule keeps. Nothing when there is none, or none is left.
  */
 export function customContent(
   place: "notice" | "footer",
@@ -124,10 +129,121 @@ export function customContent(
   }
 
   const element = h("div", { class: `hp-custom hp-custom-${place}` });
+  const parsed = new DOMParser().parseFromString(html, "text/html");
 
-  element.innerHTML = html;
+  // A leading `<style>` or `<title>` is parsed into the head: read both, in order.
+  keepContent(parsed.head, element);
+  keepContent(parsed.body, element);
 
-  return element;
+  const left = Array.from(element.childNodes).some(
+    (node) => !(node instanceof Text) || node.data.trim() !== "",
+  );
+
+  return left ? element : null;
+}
+
+/**
+ * An absolute https address, as the API's sanitiser reads a link's and an
+ * image's (`HTTPS` in its `branding-content.ts`): a relative or
+ * scheme-relative one is not one.
+ */
+const CONTENT_ADDRESS = /^https:\/\/[^\s/?#]/i;
+
+/**
+ * The elements customer content keeps, the API's `HOSTED_CONTENT_TAGS`.
+ * Their attributes are the API's too: a link's `href` and an image's `src`
+ * and `alt`, with every link opening in a new tab that cannot reach this
+ * page, as `renderHostedContent` draws it.
+ */
+const CONTENT_TAGS: ReadonlySet<string> = new Set([
+  "a",
+  "p",
+  "strong",
+  "em",
+  "br",
+  "ul",
+  "ol",
+  "li",
+  "img",
+]);
+
+/**
+ * The elements whose content is never text for the page, dropped whole:
+ * the API's `nonTextTags`.
+ */
+const NON_TEXT_TAGS: ReadonlySet<string> = new Set([
+  "script",
+  "style",
+  "textarea",
+  "option",
+  "noscript",
+  "iframe",
+]);
+
+/**
+ * Rebuild `from`'s children into `into` by the API's rule: text as text, a
+ * kept element as a new element with only its kept attributes, any other
+ * element replaced by its own content, and comments dropped.
+ */
+function keepContent(from: Node, into: Node): void {
+  for (const node of Array.from(from.childNodes)) {
+    if (node instanceof Text) {
+      into.appendChild(document.createTextNode(node.data));
+
+      continue;
+    }
+
+    if (!(node instanceof Element) || NON_TEXT_TAGS.has(node.localName)) {
+      continue;
+    }
+
+    const kept = keptElement(node);
+
+    if (kept === "drop") {
+      continue;
+    }
+
+    if (kept === "unwrap") {
+      keepContent(node, into);
+
+      continue;
+    }
+
+    keepContent(node, kept);
+    into.appendChild(kept);
+  }
+}
+
+/**
+ * The element the rule keeps for `source`, built anew; `unwrap` keeps only
+ * its content (any other element, and a link whose address is not https),
+ * `drop` keeps nothing (an image whose address is not https).
+ */
+function keptElement(source: Element): HTMLElement | "unwrap" | "drop" {
+  const tag = source.localName;
+
+  if (!CONTENT_TAGS.has(tag)) {
+    return "unwrap";
+  }
+
+  if (tag === "a") {
+    const href = source.getAttribute("href") ?? "";
+
+    return CONTENT_ADDRESS.test(href)
+      ? h("a", { href, target: "_blank", rel: "noopener noreferrer" })
+      : "unwrap";
+  }
+
+  if (tag === "img") {
+    const src = source.getAttribute("src") ?? "";
+    const alt = source.getAttribute("alt");
+
+    return CONTENT_ADDRESS.test(src)
+      ? h("img", { src, ...(alt ? { alt } : {}) })
+      : "drop";
+  }
+
+  return document.createElement(tag);
 }
 
 /** The social providers' marks; a custom provider shows the sign-in arrow. */
@@ -636,22 +752,69 @@ export function copyButton(
   });
 }
 
-/** A secondary button that saves `lines` as a text file. */
-export function downloadLink(
-  lines: string[],
-  fileName: string,
-  label: string,
-): HTMLElement {
-  return h(
-    "a",
-    {
-      class: "hp-button hp-button--secondary",
-      href: `data:text/plain;charset=utf-8,${encodeURIComponent(`${lines.join("\n")}\n`)}`,
-      download: fileName,
-    },
-    icon("download"),
-    h("span", {}, label),
-  );
+/**
+ * The recovery codes' file, for the screen that shows them: made the first
+ * time its link is pressed, kept while that screen is shown so another
+ * press saves the same file, and revoked by `release()` when the form
+ * leaves the screen or unmounts. Until the press, nothing that holds a code
+ * is in the page; after it, only the file's `blob:` address is.
+ */
+export class DownloadFile {
+  #url: string | undefined;
+  #contents: string | undefined;
+
+  /**
+   * A secondary button that saves `lines` as `fileName`: the hosted page's
+   * link, with the hosted file name, which takes focus and answers Enter.
+   * Pressing it points the link at the file, and the link's own download
+   * saves it.
+   */
+  link(lines: string[], fileName: string, label: string): HTMLElement {
+    const contents = `${lines.join("\n")}\n`;
+
+    // Other codes on the screen are another file.
+    if (this.#contents !== undefined && this.#contents !== contents) {
+      this.release();
+    }
+
+    const element = h(
+      "a",
+      {
+        class: "hp-button hp-button--secondary",
+        href: "#",
+        download: fileName,
+      },
+      icon("download"),
+      h("span", {}, label),
+    );
+
+    element.addEventListener("click", () => {
+      element.href = this.#urlFor(contents);
+    });
+
+    return element;
+  }
+
+  /** Revoke the file's address, if one was made. Nothing is held after. */
+  release(): void {
+    if (this.#url !== undefined) {
+      URL.revokeObjectURL(this.#url);
+    }
+
+    this.#url = undefined;
+    this.#contents = undefined;
+  }
+
+  #urlFor(contents: string): string {
+    if (this.#url === undefined) {
+      this.#url = URL.createObjectURL(
+        new Blob([contents], { type: "text/plain;charset=utf-8" }),
+      );
+      this.#contents = contents;
+    }
+
+    return this.#url;
+  }
 }
 
 /** The recovery codes in a grid. */
@@ -1189,8 +1352,22 @@ export function headingNodes(heading: string): (Node | string)[] {
 }
 
 /**
+ * What the API takes for `support_url`: an https address or a `mailto:`
+ * address, its own pattern (`branding-env-settings.dto.ts`).
+ */
+const SUPPORT_ADDRESS = /^(https:\/\/\S+|mailto:[^\s@]+@[^\s@]+\.[^\s@]+)$/;
+
+/**
+ * What the API takes for `terms_url` and `privacy_url`: an absolute https
+ * address (`IsUrl` with `https` as its only protocol, which it reads in any
+ * case, and no space, `<` or `>`).
+ */
+const POLICY_ADDRESS = /^https:\/\/[^\s<>/?#][^\s<>]*$/i;
+
+/**
  * The support, terms and privacy links the branding sets, and the
  * attribution mark while it stays, as the hosted pages' footer draws them.
+ * An address outside what the API takes for its field is not drawn.
  * Nothing when there are none.
  */
 export function footerLinks(
@@ -1198,15 +1375,21 @@ export function footerLinks(
   get: (key: string) => string,
 ): HTMLElement | null {
   const items: HTMLElement[] = [];
-  const entries: [unknown, string][] = [
-    [branding["support_url"], "authHosted.shell.needHelp"],
-    [branding["terms_url"], "authHosted.shell.terms"],
-    [branding["privacy_url"], "authHosted.shell.privacy"],
+  const entries: [unknown, string, RegExp][] = [
+    [branding["support_url"], "authHosted.shell.needHelp", SUPPORT_ADDRESS],
+    [branding["terms_url"], "authHosted.shell.terms", POLICY_ADDRESS],
+    [branding["privacy_url"], "authHosted.shell.privacy", POLICY_ADDRESS],
   ];
 
-  for (const [href, key] of entries) {
-    if (typeof href === "string" && href !== "") {
-      items.push(h("a", { href, target: "_blank", rel: "noopener" }, get(key)));
+  for (const [href, key, rule] of entries) {
+    if (typeof href === "string" && rule.test(href)) {
+      items.push(
+        h(
+          "a",
+          { href, target: "_blank", rel: "noopener noreferrer" },
+          get(key),
+        ),
+      );
     }
   }
 
@@ -1234,7 +1417,21 @@ export function footerLinks(
   return h("footer", { class: "hp-footer" }, ...items);
 }
 
-/** The logo or the product's name above the heading, as the hosted card draws it. */
+/**
+ * Whether `url` may be a logo's `src` or `srcset`: an image the API stores
+ * is served at an absolute address on Canopy's own origin, https, or http on
+ * this machine when the API runs there (`branding-images.ts`). A relative
+ * address is never one, and neither is one with a space or a comma, which
+ * would let a `srcset` name a second image.
+ */
+function isImageAddress(url: string): boolean {
+  return isSecureAddress(url) && !/[\s,]/.test(url);
+}
+
+/**
+ * The logo or the product's name above the heading, as the hosted card
+ * draws it. A logo address outside what the API stores is not drawn.
+ */
 export function brandMark(
   branding: Record<string, unknown>,
 ): HTMLElement | null {
@@ -1243,12 +1440,17 @@ export function brandMark(
 
     return typeof value === "string" && value !== "" ? value : null;
   };
-  const logo = branding["hosted_logo"] === "hide" ? null : text("logo_url");
+  const address = (key: string): string | null => {
+    const value = text(key);
+
+    return value !== null && isImageAddress(value) ? value : null;
+  };
+  const logo = branding["hosted_logo"] === "hide" ? null : address("logo_url");
   const productName = text("product_name");
   const shownName =
     branding["hosted_product_name"] === "hide" ? null : productName;
   const image = (src: string, alt: string): HTMLElement => {
-    const dark = text("logo_dark_url");
+    const dark = address("logo_dark_url");
     const scheme = branding["color_scheme"];
     const img = h("img", {
       src: dark && scheme === "dark" ? dark : src,

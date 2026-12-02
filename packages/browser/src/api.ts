@@ -120,3 +120,40 @@ export function withoutTrailingSlashes(value: string): string {
 
   return value.slice(0, end);
 }
+
+/**
+ * `value` as one segment of a request's path, encoded. Refused, before any
+ * request is built, when it is empty, `.` or `..`, or holds a slash or a
+ * backslash, as written or once decoded: `fetch` collapses dot segments,
+ * and a server may read an encoded slash as a slash, so any of them would
+ * send the request, its bearer and any step-up proof to another route.
+ */
+export function pathSegment(value: string, name: string): string {
+  const decoded = decodedOnce(value);
+
+  for (const each of [value, decoded]) {
+    if (
+      typeof each !== "string" ||
+      each === "" ||
+      each === "." ||
+      each === ".." ||
+      each.includes("/") ||
+      each.includes("\\")
+    ) {
+      throw new TypeError(
+        `${name} must be one path segment: not empty, not "." or "..", and with no slash or backslash.`,
+      );
+    }
+  }
+
+  return encodeURIComponent(value);
+}
+
+/** `value` percent-decoded once, or as it is when it is not valid percent-encoding. */
+function decodedOnce(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
