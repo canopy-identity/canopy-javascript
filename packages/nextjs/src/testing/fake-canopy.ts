@@ -284,6 +284,7 @@ export async function fakeCanopy(): Promise<FakeCanopy> {
             items: [{ permission: "deals.update", node_id: "engineering" }],
             denies: [],
             pagination: meta(1),
+            refused_organizations: [],
           });
         case "/api/v1/nodes/parents":
           return conditional(headers, 'W/"tree-1"', {

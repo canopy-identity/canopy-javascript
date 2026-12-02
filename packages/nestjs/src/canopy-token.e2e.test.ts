@@ -106,6 +106,11 @@ function onePage<T>(items: T[]) {
   };
 }
 
+/** A grants page: the rows, with no organization refusing the subject as staff. */
+function grantPage<T>(items: T[]) {
+  return { ...onePage(items), refused_organizations: [] };
+}
+
 /** Serves the JWKS, the identity's grant roots, and the hierarchy, by URL. */
 const fakeFetch = ((url: string | URL | Request) => {
   const href =
@@ -143,7 +148,7 @@ const fakeFetch = ((url: string | URL | Request) => {
   return Promise.resolve(
     new Response(
       JSON.stringify(
-        onePage(
+        grantPage(
           allowed ? [{ permission: "reports.view", node_id: "nod_1" }] : [],
         ),
       ),

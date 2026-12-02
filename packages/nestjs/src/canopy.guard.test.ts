@@ -1149,6 +1149,7 @@ describe("reporting the guard's own refusals to the hooks", () => {
         allowed: false,
         reason: refusal.reason,
         deny_id: null,
+        organization_id: null,
       });
       expect(event?.durationMs).toBeGreaterThanOrEqual(0);
 
@@ -1200,6 +1201,28 @@ describe("reporting the guard's own refusals to the hooks", () => {
     expect(onDenied).not.toHaveBeenCalled();
   });
 
+  it("refuses with 403 when an organization refuses staff, leaving its report to the authorizer", async () => {
+    const onDenied = vi.fn();
+    const { guard, context } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: { user: { sub: "idn_1" }, params: { nodeId: "nod_1" } },
+      evaluate: () =>
+        Promise.resolve({
+          allowed: false,
+          reason: "staff_entry_refused",
+          deny_id: null,
+          organization_id: "nod_org",
+        }),
+      onDenied,
+    });
+
+    const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect((error as ForbiddenException).getStatus()).toBe(403);
+    expect(onDenied).not.toHaveBeenCalled();
+  });
+
   it.each([
     [
       "Canopy cannot be reached",
@@ -1229,6 +1252,14 @@ describe("reporting the guard's own refusals to the hooks", () => {
     [
       "Canopy rejects the question",
       canopyError(400, "validation.failed", IDENTITY_GRANTS),
+      InternalServerErrorException,
+    ],
+    [
+      "the grants describe a model this package does not know",
+      new CanopyAuthorizerError(
+        "authorizer.model_version_unknown",
+        "model version 4",
+      ),
       InternalServerErrorException,
     ],
     [

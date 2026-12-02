@@ -189,7 +189,9 @@ export function invalidationFor(
   }
 
   // Roles, permissions, nodes, the hierarchy schema, organizations created
-  // or deleted, bulk-created assignments (the event lists no holders), a
+  // or deleted, an organization refusing or admitting staff (it moves every
+  // grant at the Environment root inside it, and names none of the staff
+  // holding one), bulk-created assignments (the event lists no holders), a
   // directory group mapped, unmapped, changed or deleted, and every event
   // this SDK does not know.
   return "all";

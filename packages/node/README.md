@@ -271,6 +271,18 @@ organization `orgContext` answers with `staff: true` and the root roles as
 (`canopy.organizations.listStaffActivity(id)`) and can refuse staff
 altogether, so say in your interface when a session is staff.
 
+An organization that refuses staff also refuses them its nodes. Inside it, a
+role at the Environment root grants nothing, whoever holds it, members
+included: only roles at the organization or beneath it count there. So a
+`node` check inside it that only a root role would allow is refused with
+`staff_entry_refused`, and the decision names the organization in
+`organization_id`. The same role still allows at the root, in every
+organization that admits staff, and on `app_wide` checks. Machine clients are
+never refused. `LocalAuthorizer` reads the refusing organizations with the
+grants, so it answers as the API does within its cache TTL, and at once when
+the `organization.staff_entry.changed` webhook is passed to
+`authorizer.applyEvent`.
+
 `null` is an ordinary answer: every token from an Environment without the
 container on, and every identity that belongs to no organization yet. An empty
 `orgRoles` is not: membership is admission, and a member may hold roles only
@@ -456,17 +468,20 @@ up to five minutes (`300_000`); a longer value throws when the authorizer is
 created. Shortening it below the gap between a user's requests saves nothing:
 every request then finds the cache expired and refetches.
 
-Each answer is `{ allowed, reason, deny_id }`, and carries a reason when it is
-no, from what the grant roots and the tree can say: `permission_not_held`,
-`outside_grants`, `expired`, `not_yet_effective`, `denied`,
-`acting_client_not_granted`, or `node_missing` for a `node` check with no
-node. `deny_id` names the deny that refused when the reason is `denied`, and is
-null otherwise. The
-grant roots are read with their windows, so a grant that ends sooner than the
-TTL is dropped at its boundary, not at the next expiry. `onDecision` and
-`onDenied` hooks hear every verdict after it is reached, with the question and
-the whole answer, `deny_id` included, never awaited and never able to change
-it, for audit trails and alerting without a fork of the guard.
+Each answer is `{ allowed, reason, deny_id, organization_id }`, and carries a
+reason when it is no, from what the grant roots and the tree can say:
+`permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`,
+`denied`, `staff_entry_refused`, `acting_client_not_granted`, or
+`node_missing` for a `node` check with no node. `deny_id` names the deny that
+refused when the reason is `denied`, and is null otherwise. `organization_id`
+names the organization that refused staff when the reason is
+`staff_entry_refused`, the id the API's `403` carries in
+`error.data.organization_id`, and is null otherwise. The grant roots are read
+with their windows, so a grant that ends sooner than the TTL is dropped at its
+boundary, not at the next expiry. `onDecision` and `onDenied` hooks hear every
+verdict after it is reached, with the question and the whole answer,
+`deny_id` and `organization_id` included, never awaited and never able to
+change it, for audit trails and alerting without a fork of the guard.
 
 Three more reasons are never answered by `evaluate`; a guard reports them to
 the same hooks when it refuses a request before there is a question to put,
@@ -474,7 +489,7 @@ so one hook sees every refusal (`@canopy-io/nestjs` does): `identity_missing`
 (no identity on the request, reported with an empty `identity_id`),
 `org_missing` (an organization check on a request acting in none), and
 `identity_unknown` (Canopy answered `404` for the subject's grants). An
-exhaustive `switch` over `LocalDenialReason` needs all ten.
+exhaustive `switch` over `LocalDenialReason` needs all eleven.
 
 A deny refuses a permission at a node and everything beneath it, whatever the
 grants allow. The grants read carries the identity's deny roots beside its
@@ -498,6 +513,20 @@ Denies ride the same cache and TTL as grants: a deny created or deleted
 reaches this authorizer within `ttlMs`, and at once through `applyEvent`,
 which drops the one person a deny names and everything for a deny on a role,
 since a deny on a role binds everyone holding it.
+
+An organization that refuses staff is weighed after the denies and before the
+windows, and only on a `node` check for a person. Inside it the grants at the
+Environment root are set aside, and the check is refused with
+`staff_entry_refused` only when that decided it: when the grants left would
+refuse and the root's would have allowed. Where the grants left refuse anyway,
+their own reason answers (`expired` for a root role that has ended,
+`permission_not_held` for a permission held nowhere), and a deny on the
+lineage still answers `denied` first. The grants read names the refusing
+organizations for an identity holding a role at the Environment root, and
+Canopy describes that read as authorization model 3. A version of this
+package older than the one that understands it fails closed for those
+identities with `authorizer.model_version_unknown`, rather than allow inside
+an organization what the API refuses.
 
 A machine client's grants are its own, read from
 `GET /api/v1/oauth-clients/:id/grants`. Pass `principal_type: "service"` with
@@ -538,6 +567,7 @@ const authorizer = new LocalAuthorizer(canopy.client, {
       ...query,
       reason: decision.reason,
       deny_id: decision.deny_id,
+      organization_id: decision.organization_id,
     }),
 });
 ```
@@ -547,8 +577,11 @@ cache answers it, in the shape your query wants. `grantRoots` names the nodes
 the permission is granted at, in effect now, minus the ones another root
 already covers or a deny refuses, and says whether one is the Environment's
 root (`envWide`: every node qualifies, so no filter). `excludedRoots` names
-the deny roots beneath those roots; each cuts out its subtree, and `envWide`
-is false while there are any. `accessibleNodes` expands the roots through
+the deny roots beneath those roots, and, under a grant at the Environment
+root, each organization that refuses staff unless a grant at the organization
+itself reaches it; each cuts out its subtree, and `envWide` is false while
+there are any. A grant at or beneath such an organization is a root of its
+own. `accessibleNodes` expands the roots through
 their descendants, leaving the excluded subtrees out, into a `Set` for an
 `IN (...)` filter, capped at `maxNodes` (10,000 by default, per authorizer or
 per call); past the cap it hands back the roots with `nodes: null` and
@@ -579,7 +612,10 @@ here too. `holdsAnywhereUnder` answers for one subtree, with `roots` as the
 subtree root alone when a grant at or above it reaches all of it, and
 otherwise the topmost granted nodes inside it, with `excludedRoots` as the
 deny roots inside those. A deny at the subtree's root or above it refuses the
-whole subtree:
+whole subtree. A grant at the Environment root does not reach inside an
+organization that refuses staff, so a subtree inside one is held only through
+grants at the organization or beneath it, and a subtree holding one names it
+in `excludedRoots`:
 
 ```ts
 const { held, roots } = await authorizer.holdsAnywhereUnder(

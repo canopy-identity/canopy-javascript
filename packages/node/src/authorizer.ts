@@ -25,14 +25,17 @@ import type { ResponseBody } from "./schema.js";
  * So two things are cached, split by what they depend on:
  *
  *   - grant roots, per identity — small, a handful of assignments, each with
- *     the window it is in effect for — and the deny roots read with them, the
- *     nodes a deny refuses the identity a permission at
+ *     the window it is in effect for — and, read with them, the deny roots
+ *     (the nodes a deny refuses the identity a permission at) and the
+ *     organizations that refuse staff, inside which a grant root at the
+ *     Environment root grants nothing
  *   - the hierarchy, once per process — shared, since its shape does not
  *     depend on who is asking
  *
  * and a check becomes a walk up from the node in question: refused when a
  * deny root for the permission is on the way, otherwise allowed when a grant
- * root in effect is. Both are held for at most `ttlMs`, which is therefore the
+ * root in effect is, unless the only one is the Environment root's and the
+ * way passes through an organization that refuses staff. Both are held for at most `ttlMs`, which is therefore the
  * delay between an access change and it taking effect; a grant whose window
  * opens or closes sooner than that is re-read at the boundary.
  */
@@ -109,6 +112,14 @@ const CHANGES_PAGE_SIZE = 200;
  * - `acting_client_not_granted`: the identity holds the permission, but the
  *   machine client acting for it (`acting_client_id`) does not. A delegated
  *   token reaches only what both hold.
+ * - `staff_entry_refused`: the node is inside an organization that refuses
+ *   staff, and only a grant at the Environment root would have allowed the
+ *   check. Inside such an organization only grants at the organization or
+ *   beneath it count, for every identity, members included. Weighed after
+ *   denies and before windows, and the reason only when it decided: where
+ *   the grants without the root's would refuse anyway, their reason is the
+ *   answer (`expired`, `outside_grants`, and so on). Never for a machine
+ *   client, and never on an `app_wide` check.
  *
  * Three more are never answered by `evaluate`. They are what a guard reports
  * to the decision hooks when it refuses a request before there is a question
@@ -128,6 +139,7 @@ export type LocalDenialReason =
   | "node_missing"
   | "denied"
   | "acting_client_not_granted"
+  | "staff_entry_refused"
   | "identity_missing"
   | "org_missing"
   | "identity_unknown";
@@ -145,6 +157,13 @@ export interface LocalDecision {
    * id.
    */
   deny_id: string | null;
+  /**
+   * The organization that refuses staff, when `reason` is
+   * `staff_entry_refused`; null otherwise. The same id the API's `evaluate`
+   * answers in `effective_node_id` for that reason and its `403` carries in
+   * `error.data.organization_id`.
+   */
+  organization_id: string | null;
 }
 
 /**
@@ -258,12 +277,17 @@ export interface AccessibleNodes {
   /**
    * The nodes the permission is granted at, in effect now, that no other
    * such node already covers and no deny refuses. Each reaches everything
-   * beneath it, except the `excludedRoots` inside it.
+   * beneath it, except the `excludedRoots` inside it. A grant at or beneath
+   * an organization that refuses staff is a root of its own, even when the
+   * Environment root is granted too.
    */
   roots: string[];
   /**
-   * The nodes beneath a root where a deny refuses the permission, each cut
-   * out with everything beneath it. A filter by roots excludes these too.
+   * The nodes beneath a root that are cut out, each with everything beneath
+   * it: where a deny refuses the permission, and, for a grant at the
+   * Environment root, each organization that refuses staff unless a grant
+   * at the organization itself reaches it. A filter by roots excludes these
+   * too.
    */
   excludedRoots: string[];
   /**
@@ -275,8 +299,8 @@ export interface AccessibleNodes {
   /** False when the set exceeded the cap and `nodes` was not built. */
   complete: boolean;
   /**
-   * True when a root is the Environment's own root and no deny cuts anything
-   * out: every node qualifies, so a list needs no filter at all.
+   * True when a root is the Environment's own root and nothing is cut out:
+   * every node qualifies, so a list needs no filter at all.
    */
   envWide: boolean;
 }
@@ -332,6 +356,13 @@ type DeniedAt = ReadonlyMap<string, string>;
 interface Holdings {
   roots: GrantRoots;
   denies: DenyRoots;
+  /**
+   * The organizations that refuse staff, by node: inside each, a grant root
+   * at the Environment root grants nothing, and grant roots at the
+   * organization or beneath it still do. Empty for a machine client, which
+   * no organization refuses.
+   */
+  refused: ReadonlySet<string>;
 }
 
 interface GrantEntry {
@@ -389,8 +420,13 @@ type ChangePage = ResponseBody<"ApiChangesController_query">;
  * - 2: denies. The grants answer carries the subject's deny roots, and a deny
  *   root at or above the node refuses before any grant is read. Canopy
  *   answers 2 only in an Environment that holds a deny.
+ * - 3: organizations that refuse staff, with the deny step. The grants
+ *   answer carries `refused_organizations`, and inside each a grant root at
+ *   the Environment root grants nothing. Canopy answers 3 only for an
+ *   identity holding a role at the Environment root while an organization of
+ *   the Environment refuses staff; its `denies` may be empty.
  */
-const KNOWN_MODEL_VERSIONS: ReadonlySet<number> = new Set([1, 2]);
+const KNOWN_MODEL_VERSIONS: ReadonlySet<number> = new Set([1, 2, 3]);
 
 /** A page as served, once its model version is known to be understood. */
 function understood<T extends { model_version: number }>(
@@ -438,15 +474,56 @@ function nextWindowEdge(holdings: Holdings, now: number): number {
 
 /** An allow, built per check, since the caller and the hooks each hold it. */
 function allow(): LocalDecision {
-  return { allowed: true, reason: null, deny_id: null };
+  return { allowed: true, reason: null, deny_id: null, organization_id: null };
 }
 
-/** A refusal, naming the deny only when one refuses. */
+/**
+ * A refusal, naming the deny only when one refuses and the organization
+ * only when it refuses staff.
+ */
 function refusal(
   reason: LocalDenialReason,
   denyId: string | null = null,
+  organizationId: string | null = null,
 ): LocalDecision {
-  return { allowed: false, reason, deny_id: denyId };
+  return {
+    allowed: false,
+    reason,
+    deny_id: denyId,
+    organization_id: organizationId,
+  };
+}
+
+/**
+ * The organization on a lineage that refuses staff, or null. Organizations
+ * sit directly under the root, so a lineage passes through one at most.
+ */
+function refusingOn(
+  refused: ReadonlySet<string>,
+  lineage: Iterable<string>,
+): string | null {
+  if (refused.size === 0) {
+    return null;
+  }
+
+  for (const node of lineage) {
+    if (refused.has(node)) {
+      return node;
+    }
+  }
+
+  return null;
+}
+
+/** The last node of a lineage, which runs nearest first: the Environment root. */
+function rootOf(lineage: Iterable<string>): string | null {
+  let root: string | null = null;
+
+  for (const node of lineage) {
+    root = node;
+  }
+
+  return root;
 }
 
 /** Whether a grant window is in effect at `now`. */
@@ -699,8 +776,12 @@ export class LocalAuthorizer {
    *
    * A grant a deny refuses (a deny root at its node or above it) is left out,
    * and a deny root beneath a root is named in `excludedRoots`, so the filter
-   * becomes "beneath one of the roots and not beneath an excluded one".
-   * `envWide` holds only while nothing is excluded.
+   * becomes "beneath one of the roots and not beneath an excluded one". A
+   * grant at the Environment root does not reach inside an organization that
+   * refuses staff, so each such organization is named in `excludedRoots` too,
+   * unless a grant at the organization itself reaches it; a grant at or
+   * beneath one is a root of its own. `envWide` holds only while nothing is
+   * excluded.
    *
    * Reads the tree, since minimality and `envWide` are questions about it; a
    * root the readable hierarchy does not contain raises
@@ -711,11 +792,24 @@ export class LocalAuthorizer {
     permission: string,
     subject: SubjectOptions = {},
   ): Promise<{ roots: string[]; excludedRoots: string[]; envWide: boolean }> {
-    const now = this.now();
     const holdings = await this.grantRootsFor(
       identityId,
       subject.principalType ?? "identity",
     );
+
+    return this.reach(holdings, permission, this.now());
+  }
+
+  /**
+   * Where one permission reaches, from a subject's holdings and the tree, by
+   * the rules the API's accessible set applies: the minimal standing roots,
+   * the subtrees cut out from under them, and whether every node qualifies.
+   */
+  private async reach(
+    holdings: Holdings,
+    permission: string,
+    now: number,
+  ): Promise<{ roots: string[]; excludedRoots: string[]; envWide: boolean }> {
     const granted = new Set(
       (holdings.roots.get(permission) ?? [])
         .filter((window) => inEffect(window, now))
@@ -728,8 +822,9 @@ export class LocalAuthorizer {
 
     const denied = holdings.denies.get(permission);
     const { parents } = await this.treeEntry();
-    const roots: string[] = [];
-    let rootGranted = false;
+    const standing = new Map<string, string[]>();
+
+    let rootGrant: string | null = null;
 
     for (const node of granted) {
       if (!parents.has(node)) {
@@ -743,20 +838,47 @@ export class LocalAuthorizer {
       }
 
       if (parents.get(node) === null) {
-        rootGranted = true;
+        rootGrant = node;
       }
 
-      if (!path.slice(1).some((n) => granted.has(n))) {
+      standing.set(node, path);
+    }
+
+    // A grant at the Environment root does not reach inside an organization
+    // that refuses staff, so it covers no grant there: one at the
+    // organization or beneath it is a root of its own.
+    const refused: ReadonlySet<string> =
+      rootGrant === null ? new Set() : holdings.refused;
+    const roots: string[] = [];
+
+    for (const [node, path] of standing) {
+      const refusedHere = refusingOn(refused, path) !== null;
+      const covered = path
+        .slice(1)
+        .some((n) => granted.has(n) && !(n === rootGrant && refusedHere));
+
+      if (!covered) {
         roots.push(node);
       }
     }
 
+    // The denies, and the organizations refusing staff that no grant of the
+    // subject's own at the organization reaches, cut subtrees out.
     const excludedRoots = this.excludedBeneath(parents, denied, roots);
+
+    for (const organization of refused) {
+      if (
+        !roots.includes(organization) &&
+        !excludedRoots.includes(organization)
+      ) {
+        excludedRoots.push(organization);
+      }
+    }
 
     return {
       roots,
       excludedRoots,
-      envWide: rootGranted && excludedRoots.length === 0,
+      envWide: rootGrant !== null && excludedRoots.length === 0,
     };
   }
 
@@ -850,11 +972,17 @@ export class LocalAuthorizer {
    * `app_wide` cannot answer because it covers the whole Environment.
    *
    * `roots` is `[subtreeRootId]` when a grant at the node or above it reaches
-   * the whole subtree; otherwise the topmost granted nodes inside it, the
-   * ones no other granted node inside it already covers. A list query filters
-   * by "beneath one of these and not beneath one of `excludedRoots`", the
-   * deny roots inside them. A deny at the node or above it refuses the whole
-   * subtree, and a grant a deny refuses counts for nothing.
+   * it; otherwise the topmost granted nodes inside it, the ones no other
+   * granted node inside it already covers. A list query filters by "beneath
+   * one of these and not beneath one of `excludedRoots`", the deny roots
+   * inside them. A deny at the node or above it refuses the whole subtree,
+   * and a grant a deny refuses counts for nothing.
+   *
+   * A grant at the Environment root does not reach inside an organization
+   * that refuses staff. So a subtree inside one is held only through grants
+   * at the organization or beneath it, and a subtree with one inside it
+   * names the organization in `excludedRoots`, beside `subtreeRootId`, any
+   * grant at or beneath the organization as a root of its own.
    *
    * **A read for menus and lists, never a guard.** Holding the permission
    * somewhere in the subtree says nothing about the record a write touches:
@@ -871,17 +999,10 @@ export class LocalAuthorizer {
     subtreeRootId: string,
     subject: SubjectOptions = {},
   ): Promise<{ held: boolean; roots: string[]; excludedRoots: string[] }> {
-    const now = this.now();
     const holdings = await this.grantRootsFor(
       identityId,
       subject.principalType ?? "identity",
     );
-    const granted = new Set(
-      (holdings.roots.get(permission) ?? [])
-        .filter((window) => inEffect(window, now))
-        .map((w) => w.node),
-    );
-    const denied = holdings.denies.get(permission);
     const { parents } = await this.treeEntry();
 
     if (!parents.has(subtreeRootId)) {
@@ -890,46 +1011,61 @@ export class LocalAuthorizer {
 
     const above = this.lineage(parents, subtreeRootId);
 
-    if (granted.size === 0 || refusedOn(denied, above)) {
+    if (refusedOn(holdings.denies.get(permission), above)) {
       return { held: false, roots: [], excludedRoots: [] };
     }
 
-    // The subtree's root is clear of every deny, so a grant on its lineage is too.
-    if (above.some((n) => granted.has(n))) {
+    const { roots, excludedRoots } = await this.reach(
+      holdings,
+      permission,
+      this.now(),
+    );
+    const rootSet = new Set(roots);
+    const excluded = new Set(excludedRoots);
+
+    // Where `node` is on the way up from `inner`: 0 when they are one node,
+    // above 0 when `inner` is beneath it, -1 when it is not on the way.
+    const depthBeneath = (inner: string, node: string): number =>
+      this.lineage(parents, inner).indexOf(node);
+
+    // The nearest root or cut-out subtree on the way up decides whether the
+    // subtree's root is reached: a root reaches it, an organization refusing
+    // staff (the only cut-out that can be there, the deny roots having
+    // refused above) does not.
+    const nearest = above.find((n) => rootSet.has(n) || excluded.has(n));
+
+    if (nearest !== undefined && rootSet.has(nearest)) {
+      const inside = excludedRoots.filter(
+        (node) => depthBeneath(node, subtreeRootId) > 0,
+      );
+      const cut = new Set(inside);
+
+      // A grant inside an organization refusing staff, itself inside the
+      // subtree, is a root of its own the subtree's root does not cover.
+      const ownRoots = roots.filter((node) => {
+        const path = this.lineage(parents, node);
+        const at = path.indexOf(subtreeRootId);
+
+        return at > 0 && path.slice(1, at).some((n) => cut.has(n));
+      });
+
       return {
         held: true,
-        roots: [subtreeRootId],
-        excludedRoots: this.excludedBeneath(parents, denied, [subtreeRootId]),
+        roots: [subtreeRootId, ...ownRoots],
+        excludedRoots: inside,
       };
     }
 
-    const roots: string[] = [];
-
-    for (const node of granted) {
-      if (!parents.has(node)) {
-        throw this.hierarchyIncomplete(node);
-      }
-
-      const path = this.lineage(parents, node);
-
-      if (refusedOn(denied, path)) {
-        continue;
-      }
-
-      const ancestors = path.slice(1);
-
-      if (
-        ancestors.includes(subtreeRootId) &&
-        !ancestors.some((n) => granted.has(n))
-      ) {
-        roots.push(node);
-      }
-    }
+    const within = roots.filter(
+      (node) => depthBeneath(node, subtreeRootId) > 0,
+    );
 
     return {
-      held: roots.length > 0,
-      roots,
-      excludedRoots: this.excludedBeneath(parents, denied, roots),
+      held: within.length > 0,
+      roots: within,
+      excludedRoots: excludedRoots.filter((node) =>
+        within.some((root) => depthBeneath(node, root) > 0),
+      ),
     };
   }
 
@@ -988,7 +1124,9 @@ export class LocalAuthorizer {
 
   /**
    * Every permission the identity holds at the node, by grant or by
-   * inheritance, less those a deny refuses there: the list a screen renders
+   * inheritance, less those a deny refuses there and those only a grant at
+   * the Environment root would give inside an organization that refuses
+   * staff: the list a screen renders
    * its controls from, answered from the same cached grant roots and tree a
    * check uses.
    */
@@ -1022,6 +1160,9 @@ export class LocalAuthorizer {
     for (const nodeId of new Set(nodeIds)) {
       const path = await this.lineageOf(nodeId);
       const held: string[] = [];
+      // Inside an organization refusing staff, the root's grants count for nothing.
+      const shut =
+        refusingOn(holdings.refused, path) === null ? null : rootOf(path);
 
       for (const [permission, windows] of holdings.roots) {
         if (refusedOn(holdings.denies.get(permission), path)) {
@@ -1030,7 +1171,10 @@ export class LocalAuthorizer {
 
         if (
           windows.some(
-            (window) => path.has(window.node) && inEffect(window, now),
+            (window) =>
+              path.has(window.node) &&
+              window.node !== shut &&
+              inEffect(window, now),
           )
         ) {
           held.push(permission);
@@ -1106,7 +1250,8 @@ export class LocalAuthorizer {
     // so a deny answers even where nothing is granted. A machine client is
     // refused by a deny only once a grant in effect on the lineage would
     // allow, so a client granted nothing there is refused as not granted,
-    // naming no deny.
+    // naming no deny. Only an identity is refused as staff, after its
+    // denies and before its windows.
     const grantsFirst = query.principal_type === "service";
 
     if (held.length === 0 && (grantsFirst || !denied)) {
@@ -1130,17 +1275,62 @@ export class LocalAuthorizer {
       if (held.length === 0) {
         return refusal("permission_not_held");
       }
+
+      return this.admittedAt(
+        held,
+        holdings.refused,
+        query.node_id,
+        await this.grantedAt(held, query.node_id, now),
+        now,
+      );
     }
 
     const granted = await this.grantedAt(held, query.node_id, now);
 
-    if (!granted.allowed || !grantsFirst || !denied) {
+    if (!granted.allowed || !denied) {
       return granted;
     }
 
     const denyId = denyOn(denied, await this.lineageOf(query.node_id));
 
     return denyId === null ? granted : refusal("denied", denyId);
+  }
+
+  /**
+   * An identity's allow, weighed against an organization that refuses staff
+   * on the node's lineage: inside one, a grant at the Environment root
+   * grants nothing. The refusal is the answer only when it decided, when the
+   * grants without the root's do not allow; a refusal by the grants is kept
+   * with its own reason, since the root's grants made no difference to it.
+   */
+  private async admittedAt(
+    held: GrantWindow[],
+    refused: ReadonlySet<string>,
+    nodeId: string,
+    granted: LocalDecision,
+    now: number,
+  ): Promise<LocalDecision> {
+    if (!granted.allowed || refused.size === 0) {
+      return granted;
+    }
+
+    const path = await this.lineageOf(nodeId);
+    const organization = refusingOn(refused, path);
+
+    if (organization === null) {
+      return granted;
+    }
+
+    const root = rootOf(path);
+    const inside = await this.grantedAt(
+      held.filter((window) => window.node !== root),
+      nodeId,
+      now,
+    );
+
+    return inside.allowed
+      ? inside
+      : refusal("staff_entry_refused", null, organization);
   }
 
   /**
@@ -1216,9 +1406,9 @@ export class LocalAuthorizer {
    * tests and after a change whose reach you cannot name (a role's
    * permissions edited, a role deactivated or reactivated, a node moved, a
    * deny created or deleted, since a deny on a role binds everyone holding
-   * it). A
-   * deactivated role grants nothing to anyone holding it, so until the cache
-   * is cleared or expires, its holders keep being allowed locally.
+   * it, an organization refusing or admitting staff). A deactivated role
+   * grants nothing to anyone holding it, so until the cache is cleared or
+   * expires, its holders keep being allowed locally.
    *
    * Multi-instance honesty: an invalidation reaches THIS process only. A
    * webhook lands on one instance behind a load balancer; the others serve
@@ -1255,8 +1445,9 @@ export class LocalAuthorizer {
    * a machine client disabled or deleted) drops those subjects' grants and
    * keeps everyone else's and the hierarchy warm. A change whose reach it
    * cannot name (a role, a permission, a node, the hierarchy schema, an
-   * organization created or deleted, a deny on a role or a machine client,
-   * a directory group mapped) drops everything. A change that moves no
+   * organization created or deleted, an organization refusing or admitting
+   * staff, a deny on a role or a machine client, a directory group mapped)
+   * drops everything. A change that moves no
    * one's access (a profile edit, a sign-in policy, a session revoked)
    * drops nothing. An event this SDK does not know drops everything.
    *
@@ -1458,8 +1649,9 @@ export class LocalAuthorizer {
    * window boundary when that comes before the TTL, so a grant takes effect
    * or ends on time rather than up to `ttlMs` late.
    *
-   * Every page carries the subject's deny roots whole, beside its rows; they
-   * are gathered from each page, so a read is one snapshot of both.
+   * Every page carries the subject's deny roots and the organizations that
+   * refuse it as staff whole, beside its rows; they are gathered from each
+   * page, so a read is one snapshot of all three.
    *
    * Revalidate rather than re-read. The first page is asked for with the
    * validator the held grants came with, and a `304` means nothing that
@@ -1485,6 +1677,7 @@ export class LocalAuthorizer {
     const held = this.grants.get(key);
     const path = GRANTS_PATH(type, identityId);
     const denies: DenyRoots = new Map();
+    const refused = new Set<string>();
     const query = { take: PAGE_SIZE, include: "windows" };
 
     const gather = (page: GrantPage): GrantPage => {
@@ -1494,6 +1687,13 @@ export class LocalAuthorizer {
         page,
         path,
       ).denies;
+
+      // No organization refuses a machine client.
+      if (type === "identity") {
+        for (const organization of page.refused_organizations) {
+          refused.add(organization.node_id);
+        }
+      }
 
       for (const deny of read ?? []) {
         let nodes = denies.get(deny.permission);
@@ -1532,7 +1732,7 @@ export class LocalAuthorizer {
       // A `304` to a request that carried no validator has nothing to keep.
       return this.keepGrants(
         key,
-        { roots: new Map(), denies },
+        { roots: new Map(), denies, refused },
         null,
         stillCurrent,
       );
@@ -1581,7 +1781,12 @@ export class LocalAuthorizer {
       }
     }
 
-    return this.keepGrants(key, { roots, denies }, first.etag, stillCurrent);
+    return this.keepGrants(
+      key,
+      { roots, denies, refused },
+      first.etag,
+      stillCurrent,
+    );
   }
 
   /**

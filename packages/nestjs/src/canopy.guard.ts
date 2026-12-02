@@ -44,9 +44,10 @@ interface Unanswerable {
 
 /**
  * The verdict and, on a denial, the reason the grant roots and the tree can
- * give; not the API's full explain payload. A decision reached in-process
- * cannot report `granting_roles` or an effective node — that reasoning lives
- * on the server — and typing the narrow thing keeps that honest.
+ * give, with the deny or the organization refusing staff that decided it;
+ * not the API's full explain payload. A decision reached in-process cannot
+ * report `granting_roles` or the node that granted — that reasoning lives on
+ * the server — and typing the narrow thing keeps that honest.
  */
 type Verdict = LocalDecision;
 
@@ -219,7 +220,12 @@ export class CanopyGuard implements CanActivate {
   ): ForbiddenException {
     this.announce({
       query,
-      decision: { allowed: false, reason, deny_id: null },
+      decision: {
+        allowed: false,
+        reason,
+        deny_id: null,
+        organization_id: null,
+      },
       durationMs: Math.max(0, Date.now() - started),
     });
 
