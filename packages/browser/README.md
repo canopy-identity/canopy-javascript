@@ -146,14 +146,74 @@ The form reads what each screen needs when it opens, and after each change reads
 
 **Embedded form** (`mountSignIn(element, options)`, from `@canopy-io/browser/sign-in-form`)
 
-- Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where social and SSO sign-in come back to), `onSignedIn` and `onScreenChange`.
-- The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. After a sign-in the form also dispatches `canopy-sign-in:signed-in` from its root.
+The options (`MountSignInOptions`):
+
+| Option           | Type                                 | Required                                            | Default                                                                             | Description                                                                                                                                     |
+| ---------------- | ------------------------------------ | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`         | `CanopyDirectClient`                 | Either `client`, or `publishableKey` with `baseUrl` | A client created from `publishableKey` and `baseUrl`                                | The Direct API client the form signs in with. Pass the one the rest of the app reads the session from.                                          |
+| `publishableKey` | `string`                             | With `baseUrl`, when there is no `client`           | None                                                                                | The Environment's `web` publishable key.                                                                                                        |
+| `baseUrl`        | `string`                             | With `publishableKey`, when there is no `client`    | None                                                                                | Where the Direct API is (see `createCanopyDirectClient`).                                                                                       |
+| `language`       | `string`                             | No                                                  | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it.                                                                                           |
+| `initialScreen`  | `"sign-in" \| "sign-up"`             | No                                                  | `"sign-in"`                                                                         | Open on signing in or on signing up.                                                                                                            |
+| `organization`   | `string`                             | No                                                  | None                                                                                | An organization's id to sign straight into, on every way in that takes one: password, emailed code, passkey, social and SSO.                    |
+| `appearance`     | ``Record<`--hp-${string}`, string>`` | No                                                  | None: the Environment's own look                                                    | Published tokens set on the form's root, such as `{ "--hp-button-radius": "999px" }`. A name that is not an `--hp-` token throws a `TypeError`. |
+| `returnUrl`      | `string`                             | No                                                  | This page, without its query                                                        | Where a social or SSO sign-in comes back to: one of the Environment's **Redirect URLs**.                                                        |
+| `onSignedIn`     | `(step: SignedInStep) => void`       | No                                                  | None                                                                                | Someone signed in. The form does not navigate; the app decides what follows.                                                                    |
+| `onScreenChange` | `(screen: SignInScreen) => void`     | No                                                  | None                                                                                | The form moved to another screen.                                                                                                               |
+
+Without a `client`, or a `publishableKey` and a `baseUrl`, `mountSignIn` throws a `TypeError`. `SignInScreen` names each screen as its hosted page is: `login`, `register`, `verify-first`, `verify-email`, `forgot-password`, `reset-password`, `mfa-challenge`, `mfa-enroll`, `mfa-enrollment-codes` or `accept-invite`.
+
+The handle `mountSignIn` returns (`SignInFormHandle`):
+
+| Member                  | Type                                       | Description                                                                                   |
+| ----------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `ready`                 | `Promise<void>`                            | Settles once the first screen, or the failure to load one, is drawn.                          |
+| `screen`                | `SignInScreen \| null`                     | The screen shown now, or `null` while loading or after a failed load. Read-only.              |
+| `setLanguage(language)` | `(language: string) => Promise<void>`      | Shows the form in another language the Environment offers, where it stands.                   |
+| `showScreen(screen)`    | `(screen: "sign-in" \| "sign-up") => void` | Starts over on signing in or on signing up. Before the first screen is drawn it does nothing. |
+| `unmount()`             | `() => void`                               | Takes the form out of the page, with everything it added.                                     |
+
+The event the form dispatches from its root:
+
+| Event                      | Constant          | Detail         | Description                                                                                                 |
+| -------------------------- | ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `canopy-sign-in:signed-in` | `SIGNED_IN_EVENT` | `SignedInStep` | Someone signed in, after `onSignedIn` is called. It bubbles, and is `composed`, so it leaves a shadow root. |
+
 - Where the Environment requires CAPTCHA, the form shows `<canopy-captcha>`: load its script from `<publicBaseUrl>/auth/static/canopy-captcha.js`. This package exports its types (`CanopyCaptchaElement` and its events).
 
 **Embedded account form** (`mountAccount(element, options)`, from `@canopy-io/browser/account-form`)
 
-- Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"security"` or `"profile"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where linking a social account comes back to), `onSessionEnded` (called with `{ reason: "ended" | "signed-out-everywhere" }`) and `onScreenChange`.
-- The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. When the session has ended the form also dispatches `canopy-account:session-ended` (`SESSION_ENDED_EVENT`) from its root. `unmount()` drops the step-up proof (`clearStepUp()`), so one earned in the form does not outlive it.
+The options (`MountAccountOptions`):
+
+| Option           | Type                                   | Required                                            | Default                                                                             | Description                                                                                                                                                 |
+| ---------------- | -------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`         | `CanopyDirectClient`                   | Either `client`, or `publishableKey` with `baseUrl` | A client created from `publishableKey` and `baseUrl`                                | The Direct API client the person is signed in with. Pass the one the rest of the app reads the session from.                                                |
+| `publishableKey` | `string`                               | With `baseUrl`, when there is no `client`           | None                                                                                | The Environment's `web` publishable key.                                                                                                                    |
+| `baseUrl`        | `string`                               | With `publishableKey`, when there is no `client`    | None                                                                                | Where the Direct API is (see `createCanopyDirectClient`).                                                                                                   |
+| `language`       | `string`                               | No                                                  | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it. Emails the form sends are written in the language shown.                                              |
+| `initialScreen`  | `"security" \| "profile"`              | No                                                  | `"security"`                                                                        | Open on the security settings or on the profile.                                                                                                            |
+| `appearance`     | ``Record<`--hp-${string}`, string>``   | No                                                  | None: the Environment's own look                                                    | Published tokens set on the form's root, such as `{ "--hp-button-radius": "999px" }`. A name that is not an `--hp-` token throws a `TypeError`.             |
+| `returnUrl`      | `string`                               | No                                                  | This page, without its query                                                        | Where linking a social account comes back to: one of the Environment's **Redirect URLs**.                                                                   |
+| `onSessionEnded` | `(ended: AccountSessionEnded) => void` | No                                                  | None                                                                                | There is no session, or it ended while the form was open. `ended.reason` is `"ended"` or `"signed-out-everywhere"`. The form says so and does not navigate. |
+| `onScreenChange` | `(screen: AccountScreen) => void`      | No                                                  | None                                                                                | The form moved to another screen.                                                                                                                           |
+
+Without a `client`, or a `publishableKey` and a `baseUrl`, `mountAccount` throws a `TypeError`. `AccountScreen` is one of `security`, `profile`, `change-password`, `set-password`, `change-email`, `confirm-email`, `link-account`, `unlink-account`, `verify`, `add-method`, `add-authenticator`, `add-security-key`, `add-passkey`, `recovery-codes`, `remove-method`, `regenerate-codes`, `sign-out-everywhere`, `stop-trusting-devices`, `session-ended` or `signed-out-everywhere`.
+
+The handle `mountAccount` returns (`AccountFormHandle`):
+
+| Member                  | Type                                        | Description                                                                                                                                             |
+| ----------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                 | `Promise<void>`                             | Settles once the first screen, or the failure to load one, is drawn.                                                                                    |
+| `screen`                | `AccountScreen \| null`                     | The screen shown now, or `null` while loading or after a failed load. Read-only.                                                                        |
+| `setLanguage(language)` | `(language: string) => Promise<void>`       | Shows the form in another language the Environment offers, where it stands.                                                                             |
+| `showScreen(screen)`    | `(screen: "security" \| "profile") => void` | Goes to the security settings or the profile, read afresh. Before the first screen is drawn, or once the session has ended, it does nothing.            |
+| `unmount()`             | `() => void`                                | Takes the form out of the page, with everything it added, and drops the step-up proof (`clearStepUp()`), so one earned in the form does not outlive it. |
+
+The event the form dispatches from its root:
+
+| Event                          | Constant              | Detail                | Description                                                                                                                    |
+| ------------------------------ | --------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `canopy-account:session-ended` | `SESSION_ENDED_EVENT` | `AccountSessionEnded` | There is no session, or it ended, after `onSessionEnded` is called. It bubbles, and is `composed`, so it leaves a shadow root. |
 
 ## Permissions
 
