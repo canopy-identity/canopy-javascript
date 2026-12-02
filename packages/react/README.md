@@ -108,7 +108,7 @@ function SignInPage() {
 }
 ```
 
-`<SignInForm>` does not need `<CanopyProvider>`. The hooks and components below read the Hosted Login client the provider holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session, and reads it from that client, whose `subscribe` and `getSnapshot` suit `useSyncExternalStore`.
+`<SignInForm>` does not need `<CanopyProvider>`. The hooks and components below read the Hosted Login client the provider holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session before its own first read and to get the result of a social or SSO return (the form shares that run, and restores the session itself if the app has not), and reads it from that client, whose `subscribe` and `getSnapshot` suit `useSyncExternalStore`.
 
 ## API
 
@@ -132,7 +132,7 @@ function SignInPage() {
 - `<SignedIn>` and `<SignedOut>` render their children for a signed-in person, and once the provider knows nobody is signed in. Neither renders while it is still finding out, so a sign-in button does not flash.
 - `<RequireAuth fallback={...}>` renders its children for a signed-in person and sends anyone else to Canopy's sign-in, coming back to the same page.
 - `<Can permission nodeId fallback={...}>` renders its children when the person holds the permission, and the fallback otherwise.
-- `<SignInForm>` (from `@canopy-io/react/sign-in-form`) takes `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen`, `appearance`, `returnUrl`, `onSignedIn` and `onScreenChange`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them; and `className`, `style`, `id` and a `fallback` shown until the first screen is drawn. Rendering again with the same props sends nothing.
+- `<SignInForm>` (from `@canopy-io/react/sign-in-form`) takes `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen`, `organization`, `appearance`, `returnUrl`, `onSignedIn` and `onScreenChange`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them; and `className`, `style`, `id` and a `fallback` shown until the first screen is drawn. Rendering again with the same props sends nothing.
 
 ## Permissions
 

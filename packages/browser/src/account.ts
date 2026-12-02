@@ -166,6 +166,33 @@ export interface InvitationInfo {
   last_name: string;
   app_name: string;
   inviter_email: string | null;
+  /**
+   * The organization the invitation joins requires single sign-on, which is
+   * why `proof_methods` leaves out `password`.
+   */
+  requires_sso: boolean;
+  /**
+   * Whether the person signed in with this client is the invited one, read
+   * from the access token sent with the request: present only when someone
+   * is signed in and their token holds.
+   */
+  signed_in_as_invitee?: boolean;
+}
+
+/** What accepting an invitation did, for its success screen to say. */
+export interface AcceptedInvitation {
+  intent: InvitationInfo["intent"];
+  /** `null` for an invitation into the Account's directory only, with nowhere to sign in yet. */
+  app_name: string | null;
+  /** The organization joined; `null` for an invitation into none. */
+  organization_name: string | null;
+  node_name: string | null;
+  /** `null` for a membership with no role. */
+  role_name: string | null;
+  /** When the role starts to count, as an ISO date. */
+  effective_from: string | null;
+  /** The person was already a member of the organization. */
+  already_member: boolean;
 }
 
 /** What a verification link would do if it were spent now. */
@@ -515,12 +542,6 @@ export class AccountCalls {
       body: { current_password: options.currentPassword },
       stepUp: true,
     });
-  }
-
-  async getInvitation(token: string): Promise<InvitationInfo> {
-    const { data } = await this.#deps.open("invite-info", { token });
-
-    return data as InvitationInfo;
   }
 
   async checkEmailVerificationLink(

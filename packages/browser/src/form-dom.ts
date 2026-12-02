@@ -83,6 +83,7 @@ const ICONS = {
   close: `<svg ${STROKE}><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>`,
   codes: `<svg ${STROKE}><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6.5 8h7M6.5 12h4"/></svg>`,
   question: `<svg ${STROKE}><circle cx="10" cy="10" r="7.6"/><path d="M7.9 7.8a2.2 2.2 0 014.2.9c0 1.5-2.1 1.8-2.1 3M10 14.1v.1"/></svg>`,
+  sso: `<svg ${STROKE}><rect x="3" y="3.5" width="14" height="13" rx="2"/><path d="M6.5 7.5h3M6.5 10.5h7M6.5 13.5h5"/></svg>`,
   canopy: `<svg viewBox="0 0 28 28" fill="none" ${MARK}><circle cx="14" cy="8.5" r="2.6" fill="currentColor"/><circle cx="8.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><circle cx="19.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><path d="M14 11v3M14 14H8.5v2.6M14 14h5.5v2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/></svg>`,
 } as const;
 
@@ -709,10 +710,10 @@ export function anchor(
 export function textAnchor(
   text: string,
   onClick: () => void,
-  options: { back?: boolean } = {},
+  options: { back?: boolean; attributes?: Attributes } = {},
 ): HTMLAnchorElement {
   return anchor(
-    { class: "hp-link" },
+    { class: "hp-link", ...options.attributes },
     onClick,
     options.back ? icon("back") : null,
     text,
@@ -722,6 +723,66 @@ export function textAnchor(
 /** The link back to the page this one was opened from, above the heading. */
 export function backLink(text: string, onClick: () => void): HTMLAnchorElement {
   return anchor({ class: "hp-back" }, onClick, icon("back"), text);
+}
+
+/** Read-only label and value rows, such as what an invitation offers. */
+export function summary(
+  label: string,
+  items: { term: string; value: string }[],
+): HTMLElement {
+  return h(
+    "dl",
+    { class: "hp-sum", "aria-label": label },
+    ...items.map((item) =>
+      h("div", {}, h("dt", {}, item.term), h("dd", {}, item.value)),
+    ),
+  );
+}
+
+/**
+ * Who is signed in, as a boxed line with the person icon (or `icon`);
+ * `ok` marks the right person in the success tone.
+ */
+export function whoLine(
+  text: Child[],
+  options: { ok?: boolean; icon?: FormIcon } = {},
+): HTMLElement {
+  return h(
+    "div",
+    { class: `hp-who${options.ok ? " hp-who--ok" : ""}` },
+    icon(options.icon ?? "user"),
+    h("span", {}, ...text),
+  );
+}
+
+/** A statement the reader agrees to by acting, set apart from the form. */
+export function consent(text: string): HTMLElement {
+  return h("p", { class: "hp-consent" }, text);
+}
+
+/**
+ * A sentence with each of `values` in bold where its mark stands: `text` is
+ * the words with each value's place marked `%%name%%`, as the hosted pages
+ * set an address in bold inside a sentence.
+ */
+export function withBold(
+  text: string,
+  values: Record<string, string>,
+): Child[] {
+  const parts: Child[] = [];
+  const pattern = /%%(\w+)%%/g;
+
+  let at = 0;
+
+  for (const match of text.matchAll(pattern)) {
+    parts.push(text.slice(at, match.index));
+    parts.push(h("b", {}, values[match[1] as string] ?? ""));
+    at = match.index + match[0].length;
+  }
+
+  parts.push(text.slice(at));
+
+  return parts.filter((part) => part !== "");
 }
 
 /** A titled set of fields, such as the step-up. */
@@ -996,20 +1057,12 @@ export function noteWithCounts(
   text: string,
   marks: Record<string, number>,
 ): Child[] {
-  const parts: Child[] = [];
-  const pattern = /%%(\w+)%%/g;
-
-  let at = 0;
-
-  for (const match of text.matchAll(pattern)) {
-    parts.push(text.slice(at, match.index));
-    parts.push(h("b", {}, String(marks[match[1] as string] ?? "")));
-    at = match.index + match[0].length;
-  }
-
-  parts.push(text.slice(at));
-
-  return parts.filter((part) => part !== "");
+  return withBold(
+    text,
+    Object.fromEntries(
+      Object.entries(marks).map(([name, count]) => [name, String(count)]),
+    ),
+  );
 }
 
 /** An empty list's placeholder: an icon, a title, a line, and its action inside. */
@@ -1082,6 +1135,26 @@ export function webAuthnAvailable(): boolean {
     typeof window !== "undefined" &&
     typeof window.PublicKeyCredential === "function"
   );
+}
+
+/**
+ * Whether this browser can offer passkeys from a field (conditional
+ * mediation), as the hosted sign-in page's script asks before it does.
+ */
+export function conditionalMediationAvailable(): Promise<boolean> {
+  if (!webAuthnAvailable()) {
+    return Promise.resolve(false);
+  }
+
+  const credential = window.PublicKeyCredential as unknown as {
+    isConditionalMediationAvailable?: () => Promise<boolean>;
+  };
+
+  if (typeof credential.isConditionalMediationAvailable !== "function") {
+    return Promise.resolve(false);
+  }
+
+  return credential.isConditionalMediationAvailable();
 }
 
 /** Hyphenated words, each kept on one line in a heading. */

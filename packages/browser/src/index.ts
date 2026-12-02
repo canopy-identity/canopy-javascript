@@ -50,6 +50,7 @@ export type { IdTokenClaims } from "./id-token.js";
 export type { PermissionCheck, PermissionState } from "./permissions.js";
 export type { Organization, OrganizationsState } from "./organizations.js";
 export type {
+  AcceptedInvitation,
   AccountFactor,
   AccountProfile,
   AccountSecurity,

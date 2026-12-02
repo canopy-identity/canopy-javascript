@@ -362,6 +362,21 @@ const BUTTON_CLASSES = new Set([
   "hp-link",
 ]);
 
+/**
+ * The classes the kit draws only on a `<button>` (`field()`'s reveal and
+ * edit toggle, `methodRows()`, `socialButtons()`, `copyButton()` once it has
+ * copied): an `<a>` carrying one is a control drawn as a link where the
+ * hosted page draws a button. `hp-link`, `hp-button` and `hp-menu__item` are
+ * drawn on both, so a class cannot say which a control should be.
+ */
+const BUTTON_ONLY_CLASSES = new Set([
+  "hp-show",
+  "hp-edit__toggle",
+  "hp-method",
+  "hp-button--social",
+  "hp-button--done",
+]);
+
 let host: HTMLElement;
 let handles: AccountFormHandle[] = [];
 let observer: MutationObserver;
@@ -382,6 +397,21 @@ function checkButtons(node: Node): void {
     for (const name of Array.from(button.classList)) {
       if (!BUTTON_CLASSES.has(name)) {
         strayButtons.push(`${name} on "${button.textContent?.trim() ?? ""}"`);
+      }
+    }
+  }
+
+  const anchors = [
+    ...(node.matches("a") ? [node] : []),
+    ...Array.from(node.querySelectorAll("a")),
+  ];
+
+  for (const link of anchors) {
+    for (const name of Array.from(link.classList)) {
+      if (BUTTON_ONLY_CLASSES.has(name)) {
+        strayButtons.push(
+          `${name} on the link "${link.textContent?.trim() ?? ""}"`,
+        );
       }
     }
   }

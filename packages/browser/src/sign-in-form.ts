@@ -1,11 +1,14 @@
+import type { AcceptedInvitation, InvitationInfo } from "./account.js";
 import type { CanopyCaptchaElement } from "./captcha.js";
 import type {
   CanopyDirectClient,
   DirectAuthConfig,
   DirectAuthText,
+  DirectSessionSnapshot,
   MfaEnrollmentFactor,
   MfaFactor,
   SignInStep,
+  SsoRoute,
 } from "./direct.js";
 // What the form shares with the main entry comes through that entry, never
 // from its modules: the form is built as its own entry, and taking the
@@ -22,6 +25,8 @@ import {
   checkbox,
   codeField,
   codeGrid,
+  conditionalMediationAvailable,
+  consent,
   copyBox,
   copyButton,
   customContent,
@@ -38,15 +43,20 @@ import {
   h,
   headingNodes,
   icon,
+  linkButton,
   links,
   methodRows,
   paragraph,
   providerMark,
   qrBlock,
   step,
+  summary,
+  textAnchor,
   textLink,
   wearStylesheet,
   webAuthnAvailable,
+  whoLine,
+  withBold,
 } from "./form-dom.js";
 import {
   chooseLanguage,
@@ -73,7 +83,8 @@ export type SignInScreen =
   | "reset-password"
   | "mfa-challenge"
   | "mfa-enroll"
-  | "mfa-enrollment-codes";
+  | "mfa-enrollment-codes"
+  | "accept-invite";
 
 /** A finished sign-in, as `onSignedIn` and the DOM event carry it. */
 export type SignedInStep = SignInStep & { status: "signed-in" };
@@ -99,6 +110,11 @@ export interface MountSignInOptions {
   language?: string;
   /** Open on signing in (the default) or on signing up. */
   initialScreen?: "sign-in" | "sign-up";
+  /**
+   * Sign straight into this organization (its id), on every way in that
+   * takes one: password, emailed code, passkey, social and SSO.
+   */
+  organization?: string;
   /**
    * Published tokens to set on the form's root, over the Environment's own
    * look: `{ "--hp-button-radius": "999px" }`.
@@ -131,6 +147,17 @@ export interface SignInFormHandle {
 type LoginView = "password" | "code" | "sso" | "providers";
 type LinkRefusal = "invalid" | "expired" | "used" | "replaced";
 
+/** Why an invitation can no longer be accepted, as the hosted page names it. */
+type InviteRefusal =
+  | "invalid"
+  | "expired"
+  | "revoked"
+  | "accepted"
+  | "superseded"
+  | "windowEnded"
+  | "unavailable"
+  | "inactive";
+
 /** Where the form stands: the screen, and what that screen is showing. */
 type State = { alert?: FormMessage | undefined } & (
   | {
@@ -152,7 +179,8 @@ type State = { alert?: FormMessage | undefined } & (
   | {
       page: "verify-email";
       token: string;
-      outcome?: "verified" | "already" | Exclude<LinkRefusal, "used">;
+      outcome?:
+        "verified" | "already" | "resent" | Exclude<LinkRefusal, "used">;
     }
   | { page: "forgot-password" }
   | {
@@ -181,13 +209,31 @@ type State = { alert?: FormMessage | undefined } & (
       expired?: boolean;
     }
   | { page: "mfa-enrollment-codes"; step: SignedInStep; ackError?: boolean }
+  | {
+      page: "accept-invite";
+      token: string;
+      /** What the invitation offers; `null` when it was refused on opening. */
+      invite: InvitationInfo | null;
+      refusal?: InviteRefusal | undefined;
+      /** When the access ended, for `windowEnded`, as the refusal says it. */
+      endedAt?: string | null | undefined;
+      /** Who was signed in here when the invitation was read, or `null`. */
+      readAs?: string | null | undefined;
+      /** What accepting did, once it is accepted. */
+      accepted?: AcceptedInvitation | undefined;
+      /** "Use my password instead": the password form despite a session. */
+      preferPassword?: boolean | undefined;
+      errorField?: "password" | "confirm_password" | undefined;
+    }
 );
 
 /** What one screen draws inside the form. */
 interface Drawn {
   heading: string;
   subtitle?: string | undefined;
-  mark?: { icon: FormIcon; tone?: "quiet" } | undefined;
+  /** The line above the heading, such as what an invitation is to. */
+  context?: string | undefined;
+  mark?: { icon: FormIcon; tone?: "quiet" | "success" } | undefined;
   alert?: FormMessage | undefined;
   body: (Node | null)[];
   /** What takes focus when the screen is drawn after something the person did. */
@@ -234,7 +280,47 @@ const REFUSAL_ICONS: Record<LinkRefusal, FormIcon> = {
 };
 
 /** The page each emailed link opens, when the Environment sends links to this app. */
-const LINK_PATHS = { verify: "/verify-email", reset: "/reset-password" };
+const LINK_PATHS = {
+  verify: "/verify-email",
+  reset: "/reset-password",
+  invite: "/accept-invite",
+};
+
+/** The refusal state each invitation error answers with, as the hosted page maps them. */
+const INVITE_REFUSALS: Record<string, InviteRefusal> = {
+  "invite.invalid": "invalid",
+  "invite.expired": "expired",
+  "invite.revoked": "revoked",
+  "invite.accepted": "accepted",
+  "invite.superseded": "superseded",
+  "invite.window_ended": "windowEnded",
+  "invite.role_not_assignable": "unavailable",
+  "invite.sender_unauthorized": "unavailable",
+  "invite.identity_inactive": "inactive",
+};
+
+/** The refusals an invitation's password field answers for. */
+const INVITE_PASSWORD_REFUSALS = new Set([
+  "auth.password_length",
+  "auth.password_breached",
+  "invite.add_to_app_password_mismatch",
+  "invite.grant_password_mismatch",
+]);
+
+/** The mark each refused invitation wears. */
+const INVITE_REFUSAL_MARKS: Record<
+  InviteRefusal,
+  { icon: FormIcon; tone: "quiet" | "success" }
+> = {
+  invalid: { icon: "lock", tone: "quiet" },
+  expired: { icon: "clock", tone: "quiet" },
+  revoked: { icon: "lock", tone: "quiet" },
+  accepted: { icon: "success", tone: "success" },
+  superseded: { icon: "mail", tone: "quiet" },
+  windowEnded: { icon: "clock", tone: "quiet" },
+  unavailable: { icon: "lock", tone: "quiet" },
+  inactive: { icon: "lock", tone: "quiet" },
+};
 
 /** The words last read in each language, for the message a failed load shows. */
 const HELD_TEXTS = new Map<string, DirectAuthText>();
@@ -243,6 +329,31 @@ let mounted = 0;
 
 function codeOf(error: unknown): string | undefined {
   return error instanceof CanopyAuthError ? error.code : undefined;
+}
+
+/** A social provider's sign-in method, as an organization's policy names it. */
+function wayOf(provider: { slug: string; kind: string }): string {
+  return provider.kind === "oidc" ? `oidc:${provider.slug}` : provider.kind;
+}
+
+/** A day as an invitation shows it ("3 November 2026"), in `language`. */
+function inviteDate(value: string, language: string): string {
+  const options: Intl.DateTimeFormatOptions = {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  };
+  const date = new Date(value);
+
+  try {
+    return new Intl.DateTimeFormat(
+      language === "en" ? "en-GB" : language,
+      options,
+    ).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("en-GB", options).format(date);
+  }
 }
 
 /** Whether `url` is a social or SSO sign-in coming back. */
@@ -296,6 +407,20 @@ class SignInForm {
   #state: State | undefined;
   #shown: SignInScreen | null = null;
   #captcha: CanopyCaptchaElement | null = null;
+  /** The passkey request the email field offers, while one waits. */
+  #autofill: AbortController | undefined;
+  /** Counts the address lookups, so only the latest answer counts. */
+  #lookups = 0;
+  readonly #unsubscribe: () => void;
+  /** The client's session status when the form last heard from it. */
+  #status: DirectSessionSnapshot["status"];
+  /**
+   * Someone signed in on this screen, and the session has not ended since:
+   * the email field offers no passkey until it does.
+   */
+  #signedInHere = false;
+  /** An invitation is being read again for the session held now. */
+  #rereading = false;
   #busy = false;
   #leaving = false;
   #disposed = false;
@@ -334,6 +459,8 @@ class SignInForm {
 
     element.appendChild(this.#root);
     this.#arrivedAt = new URL(location.href);
+    this.#status = this.#client.getSnapshot().status;
+    this.#unsubscribe = this.#client.subscribe(() => this.#sessionChanged());
     this.#ready = this.#load();
   }
 
@@ -440,17 +567,141 @@ class SignInForm {
       if (result.status !== "signed-out" && result.status !== "linked") {
         return this.#afterStep(result, null, false);
       }
+    } else if (this.#client.getSnapshot().status === "loading") {
+      // The form draws for a session whose state is known, so it restores
+      // it with the one run the page shares, whoever asks first, as the
+      // account form does. A restore that cannot finish leaves nobody
+      // signed in to draw for.
+      await this.#client.start().catch(() => undefined);
     }
 
-    if (token && url.pathname.endsWith(LINK_PATHS.verify)) {
-      return { page: "verify-email", token };
+    // A link's page opened without its token is a link nobody issued, which
+    // each hosted page answers as an invalid one.
+    if (url.pathname.endsWith(LINK_PATHS.verify)) {
+      return token
+        ? this.#verifyLinkArrival(token)
+        : { page: "verify-email", token: "", outcome: "invalid" };
     }
 
-    if (token && url.pathname.endsWith(LINK_PATHS.reset)) {
-      return { page: "reset-password", token };
+    if (url.pathname.endsWith(LINK_PATHS.reset)) {
+      return token
+        ? this.#resetLinkArrival(token)
+        : { page: "reset-password", token: "", outcome: "invalid" };
+    }
+
+    if (url.pathname.endsWith(LINK_PATHS.invite)) {
+      return token
+        ? this.#readInvitation(token)
+        : {
+            page: "accept-invite",
+            token: "",
+            invite: null,
+            refusal: "invalid",
+          };
     }
 
     return this.#opening(this.#options.initialScreen ?? "sign-in");
+  }
+
+  /**
+   * A verification link, asked about on opening as the hosted page asks, so
+   * a spent or refused one says so before anyone presses anything. Asking
+   * never spends it.
+   */
+  async #verifyLinkArrival(token: string): Promise<State> {
+    try {
+      const found = await this.#client.checkEmailVerificationLink(token);
+
+      if (found === "valid") {
+        return { page: "verify-email", token };
+      }
+
+      return {
+        page: "verify-email",
+        token,
+        outcome: found === "verified" ? "already" : found,
+      };
+    } catch (caught) {
+      if (!(caught instanceof CanopyAuthError)) {
+        throw caught;
+      }
+
+      return { page: "verify-email", token, alert: this.#refusal(caught) };
+    }
+  }
+
+  /** A reset link, asked about on opening as the hosted page asks. */
+  async #resetLinkArrival(token: string): Promise<State> {
+    try {
+      const found = await this.#client.checkPasswordResetLink(token);
+
+      if (found === "valid") {
+        return { page: "reset-password", token };
+      }
+
+      return { page: "reset-password", token, outcome: found };
+    } catch (caught) {
+      if (!(caught instanceof CanopyAuthError)) {
+        throw caught;
+      }
+
+      return { page: "reset-password", token, alert: this.#refusal(caught) };
+    }
+  }
+
+  /**
+   * An invitation link: what it offers, or why it can no longer be
+   * accepted, which the hosted page answers any refusal with, `invalid`
+   * when the refusal names no reason of its own.
+   */
+  /**
+   * The invitation, read with the session held now (known by the time the
+   * form opens, see `#arrival`), and who that was.
+   */
+  async #readInvitation(token: string): Promise<State> {
+    const readAs = this.#signedInEmail();
+
+    try {
+      return {
+        page: "accept-invite",
+        token,
+        invite: await this.#client.getInvitation(token),
+        readAs,
+      };
+    } catch (caught) {
+      if (!(caught instanceof CanopyAuthError)) {
+        throw caught;
+      }
+
+      return this.#invitationRefused(
+        token,
+        null,
+        INVITE_REFUSALS[caught.code] ?? "invalid",
+        caught,
+      );
+    }
+  }
+
+  /**
+   * An invitation refused, with the day its access ended when that is the
+   * reason, from the date the refusal carries.
+   */
+  #invitationRefused(
+    token: string,
+    invite: InvitationInfo | null,
+    refusal: InviteRefusal,
+    caught: CanopyAuthError,
+  ): State {
+    const ended = caught.data?.["effective_to"];
+
+    return {
+      page: "accept-invite",
+      token,
+      invite,
+      refusal,
+      endedAt:
+        refusal === "windowEnded" && typeof ended === "string" ? ended : null,
+    };
   }
 
   /**
@@ -527,6 +778,8 @@ class SignInForm {
     }
 
     this.#disposed = true;
+    this.#unsubscribe();
+    this.#stopAutofill();
     this.#root.remove();
 
     if (this.#stylesheet !== undefined) {
@@ -558,6 +811,7 @@ class SignInForm {
             icon(drawn.mark.icon),
           )
         : null,
+      drawn.context ? h("p", { class: "hp-context" }, drawn.context) : null,
       h("h1", { tabindex: "-1" }, ...headingNodes(drawn.heading)),
       drawn.subtitle ? h("p", { class: "hp-sub" }, drawn.subtitle) : null,
     );
@@ -590,6 +844,132 @@ class SignInForm {
     if (moveFocus) {
       (drawn.focus ?? (head.querySelector("h1") as HTMLElement)).focus();
     }
+
+    this.#afterDraw(state);
+  }
+
+  /**
+   * What the hosted sign-in page's script does each time the page is drawn:
+   * look up the address already typed and on each change, tidy the ways in
+   * and their dividers, and offer passkeys from the email field. Off the
+   * sign-in screen, a passkey request still waiting is cancelled.
+   */
+  #afterDraw(state: State): void {
+    if (state.page !== "login") {
+      this.#stopAutofill();
+      this.#followSession();
+
+      return;
+    }
+
+    for (const name of ["email", "otp-email"]) {
+      const input = this.#card.querySelector<HTMLInputElement>(
+        `#${this.#id(name)}`,
+      );
+
+      if (!input || input.readOnly) {
+        continue;
+      }
+
+      input.addEventListener("change", () => this.#lookUp(input));
+      this.#lookUp(input);
+    }
+
+    this.#tidy();
+    this.#offerAutofill();
+  }
+
+  /**
+   * The session changed. Signed in, no passkey is offered from the email
+   * field; ended after someone was signed in, the sign-in screen is drawn
+   * again and may offer one afresh; settled as signed out, a sign-in screen
+   * waiting for that offers one. An invitation screen follows who is signed
+   * in.
+   */
+  #sessionChanged(): void {
+    const was = this.#status;
+    const status = this.#client.getSnapshot().status;
+
+    this.#status = status;
+
+    // A session that stands ends the browser's wait for a passkey from the
+    // email field. Only the wait: a sign-in already on its way with a passkey
+    // picked from the field may be what opened the session, and its answer
+    // is still handled as any sign-in's. A session the form did not open
+    // (the app's own, or another tab's) ends the wait unanswered.
+    if (status === "signed-in") {
+      this.#autofill?.abort();
+    }
+
+    if (this.#disposed || !this.#words || !this.#state) {
+      return;
+    }
+
+    if (
+      status === "signed-out" &&
+      this.#state.page === "login" &&
+      !this.#busy
+    ) {
+      if (was === "signed-in" || this.#signedInHere) {
+        this.#signedInHere = false;
+        this.#draw(false);
+
+        return;
+      }
+
+      if (was === "loading") {
+        this.#offerAutofill();
+      }
+    }
+
+    this.#followSession();
+  }
+
+  /**
+   * An invitation read for one session while another is held now is read
+   * again, once, and drawn; each draw asks again, so a session that changes
+   * while it is read leads to one more read, and none is dropped. Only an
+   * invitation for someone who already holds an account asks who is signed
+   * in, and nothing is read while the session is still being restored.
+   */
+  #followSession(): void {
+    const state = this.#state;
+
+    if (
+      state?.page !== "accept-invite" ||
+      state.refusal ||
+      state.accepted ||
+      (state.invite?.intent !== "grant" &&
+        state.invite?.intent !== "add_to_app") ||
+      this.#busy ||
+      this.#rereading ||
+      this.#disposed ||
+      this.#client.getSnapshot().status === "loading" ||
+      this.#signedInEmail() === (state.readAs ?? null)
+    ) {
+      return;
+    }
+
+    this.#rereading = true;
+    void this.#readInvitation(state.token).then(
+      (next) => {
+        this.#rereading = false;
+
+        if (this.#state === state && !this.#busy && !this.#disposed) {
+          this.#go(next);
+          this.#draw(false);
+
+          return;
+        }
+
+        // The screen moved on while this was read: ask again of what it
+        // shows now.
+        this.#followSession();
+      },
+      () => {
+        this.#rereading = false;
+      },
+    );
   }
 
   /**
@@ -643,6 +1023,8 @@ class SignInForm {
         return this.#mfaEnroll(state);
       case "mfa-enrollment-codes":
         return this.#recoveryCodes(state);
+      case "accept-invite":
+        return this.#acceptInvite(state);
     }
   }
 
@@ -656,8 +1038,46 @@ class SignInForm {
     return (this.#words as Words).refusal(error);
   }
 
+  /** The language the form is shown in, which every email it asks for is written in. */
+  #language(): string {
+    return (this.#words as Words).text.language;
+  }
+
+  /** The organization to sign straight into, for the calls that take one. */
+  #organization(): { organization?: string } {
+    const organization = this.#options.organization;
+
+    return organization ? { organization } : {};
+  }
+
   #id(name: string): string {
     return `${this.#ids}${name}`;
+  }
+
+  /**
+   * A link the hosted page draws as an `<a class="hp-link">`, moving between
+   * screens. Links stay live while a request is out, as the hosted page's
+   * do, so one pressed then does nothing, as every button does.
+   */
+  #link(
+    text: string,
+    onClick: () => void,
+    options: { back?: boolean; attributes?: Record<string, string> } = {},
+  ): HTMLAnchorElement {
+    return textAnchor(text, () => this.#unlessBusy(onClick), options);
+  }
+
+  /** A link the hosted page draws as a button (`linkButton`), guarded as `#link` is. */
+  #linkButton(text: string, onClick: () => void): HTMLAnchorElement {
+    return linkButton(text, () => this.#unlessBusy(onClick));
+  }
+
+  #unlessBusy(onClick: () => void): void {
+    if (this.#busy || this.#disposed) {
+      return;
+    }
+
+    onClick();
   }
 
   /** A field whose typed value is kept while the screen is redrawn. */
@@ -757,6 +1177,9 @@ class SignInForm {
     }
 
     this.#busy = true;
+    // Signing in another way cancels the passkey request the email field
+    // offers, as leaving the hosted page does.
+    this.#stopAutofill();
 
     this.#col.querySelectorAll("button").forEach((control) => {
       control.disabled = true;
@@ -849,7 +1272,9 @@ class SignInForm {
     // through the Direct API that is a fresh code for the screen to take,
     // with a link beside it where the Environment's links are the customer's.
     if (!fromSignUp) {
-      await this.#client.resendVerificationEmail(address);
+      await this.#client.resendVerificationEmail(address, {
+        language: this.#language(),
+      });
     }
 
     return {
@@ -860,6 +1285,11 @@ class SignInForm {
   }
 
   #signedIn(step: SignedInStep): void {
+    // The sign-in screen drawn next offers no passkey from the email field
+    // while this session lasts: a passkey that answers on its own would
+    // sign the same person in again.
+    this.#signedInHere = true;
+    this.#stopAutofill();
     this.#values.clear();
     this.#options.onSignedIn?.(step);
     this.#root.dispatchEvent(
@@ -952,36 +1382,52 @@ class SignInForm {
     };
 
     const codeLink = config.email_otp_login_enabled
-      ? textLink(tx("signInWithCode"), goTo({ page: "login", view: "code" }), {
-          attributes: { "data-hp-way": "email_otp" },
-        })
+      ? this.#link(
+          tx("signInWithCode"),
+          goTo({ page: "login", view: "code" }),
+          {
+            attributes: { "data-hp-way": "email_otp" },
+          },
+        )
       : null;
     const passwordLink = passwordless
       ? null
-      : textLink(
+      : this.#link(
           tx("usePasswordInstead"),
           goTo({ page: "login", view: "password" }),
           { attributes: { "data-hp-way": "password" } },
         );
     const ssoLink = config.sso_login_enabled
-      ? textLink(tx("signInWithSso"), goTo({ page: "login", view: "sso" }), {
+      ? this.#link(tx("signInWithSso"), goTo({ page: "login", view: "sso" }), {
           attributes: { "data-hp-way": "sso" },
         })
       : null;
 
+    // The way back to every way in, for someone with another address:
+    // hidden until the ways are narrowed to one address's organization.
+    const differentEmail = this.#link(tx("useDifferentEmail"), () => {
+      this.#values.delete("email");
+      this.#go(this.#opening("sign-in"));
+      this.#draw(true);
+    });
+
+    differentEmail.setAttribute("data-hp-narrowed", "");
+    differentEmail.hidden = true;
+
     const otherWays = (others: (HTMLElement | null)[], or: boolean) => {
       const present = others.filter((other): other is HTMLElement => !!other);
-
-      if (present.length === 0) {
-        return null;
-      }
-
-      return h(
+      const group = h(
         "div",
         { class: "hp-body", "data-hp-ways": true },
-        or ? divider(tx("or"), { "data-hp-or": true }) : null,
-        links(...present),
+        or && present.length > 0
+          ? divider(tx("or"), { "data-hp-or": true })
+          : null,
+        links(...present, differentEmail),
       );
+
+      group.hidden = present.length === 0;
+
+      return group;
     };
 
     const signupFootnote = !config.allow_self_signup
@@ -990,14 +1436,14 @@ class SignInForm {
           state.signupView
             ? footnote(
                 tx("haveAccount"),
-                textLink(tx("signInLink"), () => {
+                this.#link(tx("signInLink"), () => {
                   this.#go(this.#opening("sign-in"));
                   this.#draw(true);
                 }),
               )
             : footnote(
                 tx("noAccount"),
-                textLink(tx("createAccount"), () => {
+                this.#link(tx("createAccount"), () => {
                   this.#go(this.#opening("sign-up"));
                   this.#draw(true);
                 }),
@@ -1027,7 +1473,7 @@ class SignInForm {
         type: "password",
         autocomplete: "current-password",
         reveal: this.#reveal(),
-        under: textLink(tx("forgotPassword"), () => {
+        under: this.#link(tx("forgotPassword"), () => {
           this.#go({ page: "forgot-password" });
           this.#draw(true);
         }),
@@ -1053,6 +1499,7 @@ class SignInForm {
                   email: address,
                   password: this.#read(target, "password"),
                   ...this.#withCaptcha(),
+                  ...this.#organization(),
                 });
 
                 this.#go(await this.#afterStep(step, address, false));
@@ -1080,13 +1527,7 @@ class SignInForm {
 
     // The provider buttons show on the view the form opens on, not on a step
     // the person chose from it or one a form led to.
-    const opensOnProviders =
-      (config.social_providers.length > 0 || config.passkey_login_enabled) &&
-      view === this.#openingView() &&
-      !state.otpSent &&
-      state.ssoEmail === undefined &&
-      state.ssoRecoveryOpen !== true;
-    const providers = opensOnProviders
+    const providers = this.#opensOnProviders(state)
       ? this.#providerButtons(passwordlessSignup)
       : null;
     const bodyNodes = nothing
@@ -1117,6 +1558,405 @@ class SignInForm {
       body: bodyNodes,
       focus,
     };
+  }
+
+  /**
+   * The provider buttons show on the view the form opens on, not on a step
+   * the person chose from it or one a form led to.
+   */
+  #opensOnProviders(state: State & { page: "login" }): boolean {
+    const config = this.#config as DirectAuthConfig;
+
+    return (
+      (config.social_providers.length > 0 || config.passkey_login_enabled) &&
+      state.view === this.#openingView() &&
+      !state.otpSent &&
+      state.ssoEmail === undefined &&
+      state.ssoRecoveryOpen !== true
+    );
+  }
+
+  /** The sign-in screen after a refused passkey, as the hosted page words it. */
+  #passkeyRefused(caught: unknown): State {
+    const code = codeOf(caught);
+
+    return {
+      page: "login",
+      view: this.#openingView(),
+      alert:
+        code === "auth.invalid_credentials" || code === "passkey_cancelled"
+          ? {
+              tone: "error",
+              text: this.#t("authHosted.refusals.passkeyFailed"),
+            }
+          : this.#refusal(caught),
+    };
+  }
+
+  // ── The ways an address's organization allows ──
+
+  /**
+   * Ask which ways in the typed address's organization allows, as the
+   * hosted script does when the address changes and when the page is drawn
+   * with one in it. Only the latest answer counts, and none once the screen
+   * has moved on or a form is on its way.
+   */
+  #lookUp(input: HTMLInputElement): void {
+    const email = input.value.trim();
+
+    if (!email) {
+      return;
+    }
+
+    this.#lookups += 1;
+
+    const mine = this.#lookups;
+    const state = this.#state;
+
+    void this.#client.resolveSso(email).then(
+      (route) => {
+        if (
+          mine === this.#lookups &&
+          this.#state === state &&
+          !this.#disposed
+        ) {
+          this.#applyAllowedMethods(route, email);
+        }
+      },
+      () => undefined,
+    );
+  }
+
+  /**
+   * Hide every way in the organization rules out. Single sign-on alone, with
+   * a connection, opens its step with the address; the form on screen ruled
+   * out says so, naming the ways left.
+   */
+  #applyAllowedMethods(route: SsoRoute, email: string): void {
+    const config = this.#config as DirectAuthConfig;
+    const allowed = route.allowed_methods;
+
+    if (this.#busy || this.#leaving || !Array.isArray(allowed)) {
+      return;
+    }
+
+    const ssoOnly =
+      allowed.length > 0 && allowed.every((method) => method === "sso");
+
+    if (ssoOnly && route.sso_available) {
+      this.#values.set("email", email);
+      this.#go(
+        config.sso_login_enabled
+          ? { page: "login", view: "sso", ssoEmail: email }
+          : this.#opening("sign-in"),
+      );
+      this.#draw(true);
+
+      return;
+    }
+
+    // Single sign-on stays offered to an address with no connection: the
+    // step itself answers for the address typed there.
+    this.#card.querySelectorAll<HTMLElement>("[data-hp-way]").forEach((el) => {
+      const method = el.getAttribute("data-hp-way") ?? "";
+      const ok =
+        allowed.includes(method) || (method === "sso" && !route.sso_available);
+
+      if (!ok && !el.hidden) {
+        el.hidden = true;
+        el.setAttribute("data-hp-ruled-out", "");
+      } else if (ok && el.hasAttribute("data-hp-ruled-out")) {
+        el.hidden = false;
+        el.removeAttribute("data-hp-ruled-out");
+      }
+    });
+
+    const shown =
+      this.#card.querySelector(`#${this.#id("password-form")}`) ??
+      this.#card.querySelector(`#${this.#id("code-form")}`);
+
+    if (
+      shown?.hasAttribute("data-hp-ruled-out") &&
+      this.#narrow(allowed, email)
+    ) {
+      return;
+    }
+
+    this.#tidy();
+  }
+
+  /**
+   * The form on screen is ruled out: say so, naming the ways left on the
+   * screen, and show the way back for another address. With none left here
+   * but one on the opening view, open that with the address. Answers whether
+   * it moved to another screen.
+   */
+  #narrow(allowed: string[], email: string): boolean {
+    const config = this.#config as DirectAuthConfig;
+    const state = this.#state as State & { page: "login" };
+    const passwordlessSignup =
+      !config.password_login_enabled && state.signupView === true;
+    const offered = this.#wayNames(passwordlessSignup);
+    const ways = Array.from(
+      this.#card.querySelectorAll<HTMLElement>("[data-hp-way]"),
+    );
+    const drawn = (method: string) =>
+      ways.some((el) => el.getAttribute("data-hp-way") === method) ||
+      // The hosted page draws the passkey button hidden where the browser
+      // has no WebAuthn; the form leaves it out.
+      (method === "passkey" &&
+        !webAuthnAvailable() &&
+        this.#opensOnProviders(state));
+    const names = offered
+      .filter(
+        ([method]) =>
+          allowed.includes(method) &&
+          ways.some(
+            (el) => el.getAttribute("data-hp-way") === method && !el.hidden,
+          ),
+      )
+      .map(([, name]) => name);
+    const elsewhere = offered.some(
+      ([method]) => allowed.includes(method) && !drawn(method),
+    );
+    const offersProviders =
+      config.social_providers.length > 0 ||
+      (config.passkey_login_enabled && !passwordlessSignup);
+
+    if (
+      names.length === 0 &&
+      elsewhere &&
+      offersProviders &&
+      !this.#opensOnProviders(state)
+    ) {
+      this.#values.set("email", email);
+      this.#go(this.#opening("sign-in"));
+      this.#draw(true);
+
+      return true;
+    }
+
+    this.#showAlert(
+      alert(
+        "error",
+        names.length > 0
+          ? this.#t("authHosted.refusals.methodNotAllowedUse", {
+              methods: this.#listOf(names),
+            })
+          : this.#t("authHosted.refusals.noMethodAllowed"),
+      ),
+    );
+    this.#card
+      .querySelectorAll<HTMLElement>("[data-hp-narrowed]")
+      .forEach((el) => {
+        el.hidden = false;
+      });
+    this.#values.set("email", email);
+
+    return false;
+  }
+
+  /**
+   * Each way in the screen offers, as its sign-in method and the name a
+   * sentence calls it by, in the order the sentence lists them.
+   */
+  #wayNames(passwordlessSignup: boolean): [string, string][] {
+    const config = this.#config as DirectAuthConfig;
+    const name = (key: string) => this.#t(`authHosted.login.ways.${key}`);
+    const names: [string, string][] = [];
+
+    if (config.password_login_enabled) {
+      names.push(["password", name("password")]);
+    }
+
+    if (config.email_otp_login_enabled) {
+      names.push(["email_otp", name("emailOtp")]);
+    }
+
+    if (config.passkey_login_enabled && !passwordlessSignup) {
+      names.push(["passkey", name("passkey")]);
+    }
+
+    for (const provider of config.social_providers) {
+      names.push([wayOf(provider), provider.display_name]);
+    }
+
+    if (config.sso_login_enabled) {
+      names.push(["sso", name("sso")]);
+    }
+
+    return names;
+  }
+
+  /** `names` as one "or" list in the form's language. */
+  #listOf(names: string[]): string {
+    try {
+      return new Intl.ListFormat(this.#root.lang, {
+        type: "disjunction",
+      }).format(names);
+    } catch {
+      return names.join(", ");
+    }
+  }
+
+  /** A message in the card's one alert slot, under the heading. */
+  #showAlert(node: HTMLElement): void {
+    let slot = this.#card.querySelector(":scope > .hp-slot");
+
+    if (!slot) {
+      slot = h("div", { class: "hp-slot" });
+      this.#card.querySelector(":scope > .hp-head")?.after(slot);
+    }
+
+    slot.replaceChildren(node);
+  }
+
+  /**
+   * A group with nothing left to show goes with its ways, and a divider
+   * stays only between two ways that still show.
+   */
+  #tidy(): void {
+    const showing = (el: Element) => !el.closest("[hidden]");
+    const isWay = (el: Element) => el.hasAttribute("data-hp-way");
+
+    this.#card
+      .querySelectorAll<HTMLElement>("[data-hp-ways]")
+      .forEach((group) => {
+        group.hidden = !group.querySelector(
+          "[data-hp-way]:not([hidden]), [data-hp-narrowed]:not([hidden])",
+        );
+      });
+
+    const marks = Array.from(
+      this.#card.querySelectorAll<HTMLElement>("[data-hp-way], [data-hp-or]"),
+    );
+
+    let wayBefore = false;
+
+    marks.forEach((el, index) => {
+      if (isWay(el)) {
+        wayBefore = wayBefore || showing(el);
+
+        return;
+      }
+
+      const wayAfter = marks
+        .slice(index + 1)
+        .some((next) => isWay(next) && showing(next));
+
+      el.hidden = !(wayBefore && wayAfter);
+
+      if (!el.hidden) {
+        wayBefore = false;
+      }
+    });
+  }
+
+  // ── Passkeys from the email field ──
+
+  /**
+   * Offer the person's passkeys from the email field, where the screen has
+   * the passkey button and a field that takes them, and the browser can:
+   * one request at a time, the one before cancelled. A passkey picked from
+   * the field signs in as the button does; the person moving on cancels it.
+   */
+  #offerAutofill(): void {
+    this.#stopAutofill();
+
+    if (
+      !this.#card.querySelector(`#${this.#id("passkey-button")}`) ||
+      !this.#card.querySelector('input[autocomplete~="webauthn"]')
+    ) {
+      return;
+    }
+
+    // Only for someone signed out: never while a session stands, nor while
+    // it is being restored (the session's settling offers it then).
+    if (
+      this.#signedInHere ||
+      this.#client.getSnapshot().status !== "signed-out"
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const current = () => this.#autofill === controller && !this.#disposed;
+
+    this.#autofill = controller;
+
+    void conditionalMediationAvailable()
+      .then((supported) => {
+        if (!supported || !current()) {
+          return;
+        }
+
+        return this.#client
+          .signInWithPasskey({
+            ...this.#organization(),
+            autofill: true,
+            signal: controller.signal,
+          })
+          .then(
+            (step) => {
+              // `null`: Canopy would not start the request, and the hosted
+              // script then offers nothing and says nothing.
+              if (!step || this.#disposed) {
+                return;
+              }
+
+              // A step means the passkey picked from the field was verified:
+              // the sign-in happened, so it is answered as any sign-in is,
+              // whatever the form moved on to while it was on its way.
+              if (this.#autofill === controller) {
+                this.#autofill = undefined;
+              }
+
+              if (this.#busy) {
+                // Another request is out and will draw the screen; the
+                // finished sign-in is still told.
+                if (
+                  step.status === "signed-in" &&
+                  !(step.recoveryCodes && step.recoveryCodes.length > 0)
+                ) {
+                  this.#signedIn(step);
+                }
+
+                return;
+              }
+
+              this.#act(null, async () => {
+                this.#go(await this.#afterStep(step, null, false));
+              });
+            },
+            (caught: unknown) => {
+              const code = codeOf(caught);
+
+              // The browser's request ended without a passkey (cancelled,
+              // or refused by the browser), which the hosted script lets
+              // pass. Only the sign-in with the passkey picked is answered.
+              if (
+                !current() ||
+                code === "passkey_cancelled" ||
+                code === "passkey_failed"
+              ) {
+                return;
+              }
+
+              this.#autofill = undefined;
+              this.#go(this.#passkeyRefused(caught));
+              this.#draw(true);
+            },
+          );
+      })
+      .catch(() => undefined);
+  }
+
+  /** Cancel the passkey request the email field offers, if one waits. */
+  #stopAutofill(): void {
+    const controller = this.#autofill;
+
+    this.#autofill = undefined;
+    controller?.abort();
   }
 
   #withCaptcha(): { captchaToken?: string } {
@@ -1162,6 +2002,7 @@ class SignInForm {
           await this.#client.requestEmailCode({
             email,
             ...this.#withCaptcha(),
+            language: this.#language(),
           });
           this.#go({ ...state, otpSent: true, alert: undefined });
         } catch (caught) {
@@ -1200,6 +2041,7 @@ class SignInForm {
                   const step = await this.#client.signInWithEmailCode({
                     email: address,
                     code: this.#read(target, "code"),
+                    ...this.#organization(),
                   });
 
                   this.#go(await this.#afterStep(step, address, false));
@@ -1222,7 +2064,7 @@ class SignInForm {
           ),
           body(
             links(
-              textLink(tx("useDifferentEmail"), () => {
+              this.#link(tx("useDifferentEmail"), () => {
                 this.#go({
                   page: "login",
                   view: "code",
@@ -1282,12 +2124,7 @@ class SignInForm {
     const hasOtherWays =
       config.password_login_enabled || config.email_otp_login_enabled;
     const notFound = state.ssoNotFound
-      ? (this.#words as Words).getOr(
-          required
-            ? "authHosted.login.ssoRequiredUnavailable"
-            : "authHosted.login.ssoNotSetUp",
-          "authHosted.login.ssoNotSetUp",
-        )
+      ? tx(required ? "ssoRequiredUnavailable" : "ssoNotSetUp")
       : undefined;
     const email = this.#field(
       field({
@@ -1384,6 +2221,7 @@ class SignInForm {
                       connectionId: route.connection_id,
                       type: route.type,
                       returnUrl: this.#returnUrl(),
+                      ...this.#organization(),
                     });
 
                     return;
@@ -1407,13 +2245,13 @@ class SignInForm {
           recovery,
           links(
             hasOtherWays && !required
-              ? textLink(tx("useAnotherWay"), () => {
+              ? this.#link(tx("useAnotherWay"), () => {
                   this.#go(this.#opening("sign-in"));
                   this.#draw(true);
                 })
               : null,
             required
-              ? textLink(tx("useDifferentEmail"), () => {
+              ? this.#link(tx("useDifferentEmail"), () => {
                   this.#values.delete("email");
                   this.#go(this.#opening("sign-in"));
                   this.#draw(true);
@@ -1453,24 +2291,13 @@ class SignInForm {
       trigger.addEventListener("click", () => {
         this.#act(trigger, async () => {
           try {
-            const step = await this.#client.signInWithPasskey();
+            const step = await this.#client.signInWithPasskey(
+              this.#organization(),
+            );
 
             this.#go(await this.#afterStep(step, null, false));
           } catch (caught) {
-            const code = codeOf(caught);
-
-            this.#go({
-              page: "login",
-              view: this.#openingView(),
-              alert:
-                code === "auth.invalid_credentials" ||
-                code === "passkey_cancelled"
-                  ? {
-                      tone: "error",
-                      text: this.#t("authHosted.refusals.passkeyFailed"),
-                    }
-                  : this.#refusal(caught),
-            });
+            this.#go(this.#passkeyRefused(caught));
           }
         });
       });
@@ -1514,16 +2341,13 @@ class SignInForm {
             this.#leaving = true;
             this.#client.signInWithSocial(provider.slug, {
               returnUrl: this.#returnUrl(),
+              ...this.#organization(),
             });
 
             return Promise.resolve();
           });
         },
-        {
-          "data-provider": provider.slug,
-          "data-hp-way":
-            provider.kind === "oidc" ? `oidc:${provider.slug}` : provider.kind,
-        },
+        { "data-provider": provider.slug, "data-hp-way": wayOf(provider) },
       );
 
       item.className = "hp-social__item";
@@ -1564,7 +2388,7 @@ class SignInForm {
         alert: { tone: "error", text: tx("unavailable") },
         body: [
           body(
-            links(textLink(tx("backToSignIn"), backToSignIn, { back: true })),
+            links(this.#link(tx("backToSignIn"), backToSignIn, { back: true })),
           ),
         ],
       };
@@ -1647,6 +2471,7 @@ class SignInForm {
                   ...(first ? { firstName: first } : {}),
                   ...(last ? { lastName: last } : {}),
                   ...this.#withCaptcha(),
+                  language: this.#language(),
                 });
 
                 this.#go(await this.#afterStep(step, address, true));
@@ -1657,7 +2482,10 @@ class SignInForm {
           },
         ),
         body(
-          footnote(tx("haveAccount"), textLink(tx("signInLink"), backToSignIn)),
+          footnote(
+            tx("haveAccount"),
+            this.#link(tx("signInLink"), backToSignIn),
+          ),
         ),
       ],
     };
@@ -1727,7 +2555,9 @@ class SignInForm {
         form([button(tx("resend"), { variant: "secondary" })], (event) => {
           this.#act(this.#submitter(event), async () => {
             try {
-              await this.#client.resendVerificationEmail(state.email);
+              await this.#client.resendVerificationEmail(state.email, {
+                language: this.#language(),
+              });
               this.#go({
                 ...state,
                 alert: {
@@ -1760,12 +2590,21 @@ class SignInForm {
     const tx = (key: string) => this.#t(`authHosted.verifyEmail.${key}`);
     const signIn = body(
       links(
-        textLink(this.#t("authHosted.common.signIn"), () => {
+        this.#link(this.#t("authHosted.common.signIn"), () => {
           this.#go(this.#opening("sign-in"));
           this.#draw(true);
         }),
       ),
     );
+
+    if (state.outcome === "resent") {
+      return {
+        heading: tx("resentTitle"),
+        subtitle: `${tx("resentBody")} ${this.#t("authHosted.deliveryTip")}`,
+        mark: { icon: "mail" },
+        body: [],
+      };
+    }
 
     if (state.outcome === "verified" || state.outcome === "already") {
       return {
@@ -1778,11 +2617,28 @@ class SignInForm {
     }
 
     if (state.outcome) {
+      const outcome = state.outcome;
+
+      // An expired or replaced link still names its address, so the screen
+      // offers a fresh one in one press. An invalid link names nobody:
+      // signing in is the way to a new one.
       return {
-        heading: tx(`refused.${state.outcome}.title`),
-        subtitle: tx(`refused.${state.outcome}.body`),
-        mark: { icon: REFUSAL_ICONS[state.outcome], tone: "quiet" },
-        body: [signIn],
+        heading: tx(`refused.${outcome}.title`),
+        subtitle: tx(`refused.${outcome}.body`),
+        mark: { icon: REFUSAL_ICONS[outcome], tone: "quiet" },
+        alert: state.alert,
+        body: [
+          outcome === "invalid"
+            ? signIn
+            : form([button(tx("resendButton"))], (event) => {
+                this.#act(this.#submitter(event), async () => {
+                  await this.#client.resendVerificationLink(state.token, {
+                    language: this.#language(),
+                  });
+                  this.#go({ ...state, outcome: "resent", alert: undefined });
+                });
+              }),
+        ],
       };
     }
 
@@ -1855,7 +2711,9 @@ class SignInForm {
 
           this.#act(this.#submitter(event), async () => {
             try {
-              await this.#client.requestPasswordReset(address);
+              await this.#client.requestPasswordReset(address, {
+                language: this.#language(),
+              });
               this.#values.delete("email");
               this.#go({
                 page: "forgot-password",
@@ -1875,7 +2733,7 @@ class SignInForm {
         }),
         body(
           links(
-            textLink(
+            this.#link(
               this.#t("authHosted.common.back"),
               () => {
                 this.#go(this.#opening("sign-in"));
@@ -1896,7 +2754,7 @@ class SignInForm {
     const toSignIn = (label: string, back: boolean) =>
       body(
         links(
-          textLink(
+          this.#link(
             label,
             () => {
               this.#go(this.#opening("sign-in"));
@@ -1923,7 +2781,7 @@ class SignInForm {
         body: [
           body(
             links(
-              textLink(tx("requestNewLink"), () => {
+              this.#link(tx("requestNewLink"), () => {
                 this.#go({ page: "forgot-password" });
                 this.#draw(true);
               }),
@@ -2050,7 +2908,9 @@ class SignInForm {
         body: [
           body(
             links(
-              textLink(this.#t("authHosted.common.back"), back, { back: true }),
+              this.#link(this.#t("authHosted.common.back"), back, {
+                back: true,
+              }),
             ),
           ),
         ],
@@ -2072,13 +2932,7 @@ class SignInForm {
         return {
           ...state,
           ended: true,
-          alert: {
-            tone: "error",
-            text: (this.#words as Words).getOr(
-              "authHosted.mfaChallenge.expired",
-              "authHosted.common.genericError",
-            ),
-          },
+          alert: { tone: "error", text: tx("expired") },
         };
       }
 
@@ -2153,7 +3007,9 @@ class SignInForm {
       const send = (trigger: HTMLElement | null) => {
         this.#act(trigger, async () => {
           try {
-            await this.#client.sendMfaEmailCode(state.challengeToken);
+            await this.#client.sendMfaEmailCode(state.challengeToken, {
+              language: this.#language(),
+            });
             this.#go({
               ...state,
               active: "email_otp",
@@ -2321,7 +3177,7 @@ class SignInForm {
         body: [
           body(
             links(
-              textLink(
+              this.#link(
                 this.#t("authHosted.common.back"),
                 () => {
                   this.#go(this.#opening("sign-in"));
@@ -2571,6 +3427,547 @@ class SignInForm {
       alert: state.alert,
       focus: state.ackError ? acknowledged.input : undefined,
       body: [continueForm],
+    };
+  }
+
+  // ── Invitations ──
+
+  /**
+   * The hosted "Accept your invitation" page, chosen by the invitation:
+   * `activate` asks for the names and a new password, `password_reset` for a
+   * new password, and `add_to_app` and `grant` for the person's own
+   * password, or for nothing while they are signed in here as the invited
+   * address. Accept is never drawn where the API would refuse it.
+   */
+  #acceptInvite(state: State & { page: "accept-invite" }): Drawn {
+    const config = this.#config as DirectAuthConfig;
+    const tx = (key: string, vars?: Record<string, string | number>) =>
+      this.#t(`authHosted.acceptInvite.${key}`, vars);
+    const invite = state.invite;
+    const language = this.#language();
+    // Accepting opens no session: signing in follows, with the address in.
+    const toSignIn = () => {
+      if (invite) {
+        this.#values.set("email", invite.email);
+      }
+
+      this.#go(this.#opening("sign-in"));
+      this.#draw(true);
+    };
+    const signInLink = () =>
+      body(links(this.#link(this.#t("authHosted.common.signIn"), toSignIn)));
+
+    if (state.refusal || !invite) {
+      return this.#inviteRefusal(
+        state.refusal ?? "invalid",
+        state.endedAt ?? null,
+        signInLink,
+      );
+    }
+
+    if (state.accepted) {
+      return this.#inviteAccepted(state.accepted, toSignIn, signInLink);
+    }
+
+    const intent = invite.intent;
+    const isReset = intent === "password_reset";
+    const heading = isReset ? tx("resetTitle") : tx("title");
+    const offer = invite.organization_name !== null ? invite : null;
+    const access = offer ? this.#accessLine(offer) : null;
+
+    const email = invite.email;
+    const context =
+      !isReset && invite.app_name
+        ? tx("invitedTo", { app: invite.app_name })
+        : undefined;
+    const start =
+      offer?.effective_from && Date.parse(offer.effective_from) > Date.now()
+        ? offer.effective_from
+        : null;
+    const when = [
+      start ? tx("starts", { date: inviteDate(start, language) }) : null,
+      offer?.effective_to
+        ? tx("ends", { date: inviteDate(offer.effective_to, language) })
+        : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    const summaryBlock =
+      offer && access
+        ? summary(tx("summaryLabel"), [
+            {
+              term: tx("summaryOrganization"),
+              value: offer.organization_name as string,
+            },
+            { term: tx("summaryAccess"), value: access },
+            ...(when ? [{ term: tx("summaryWhen"), value: when }] : []),
+            ...(offer.inviter_name
+              ? [{ term: tx("summaryFrom"), value: offer.inviter_name }]
+              : []),
+          ])
+        : null;
+    const consentBlock =
+      intent === "grant" && offer
+        ? consent(tx("consent", { org: offer.organization_name as string }))
+        : null;
+    const reveal = this.#reveal();
+    const readOnlyEmail = () =>
+      // Shown, not sent: the invitation already names the address.
+      field({
+        id: this.#id("email"),
+        name: "",
+        label: tx("emailLabel"),
+        type: "email",
+        value: email,
+        readonly: true,
+      }).element;
+    const accept = (
+      event: SubmitEvent,
+      details: { firstName?: string; lastName?: string; password?: string },
+    ) => {
+      this.#act(this.#submitter(event), async () => {
+        try {
+          const accepted = await this.#client.acceptInvitation({
+            token: state.token,
+            ...details,
+            language,
+          });
+
+          this.#go({
+            page: "accept-invite",
+            token: state.token,
+            invite,
+            accepted,
+          });
+          this.#forgetToken();
+        } catch (caught) {
+          const code = codeOf(caught) ?? "";
+          const refusal = INVITE_REFUSALS[code];
+
+          if (refusal && caught instanceof CanopyAuthError) {
+            this.#go(
+              this.#invitationRefused(state.token, invite, refusal, caught),
+            );
+
+            return;
+          }
+
+          // A password that came in was the person choosing it: the
+          // password form stays in front of them.
+          this.#go({
+            page: "accept-invite",
+            token: state.token,
+            invite,
+            readAs: state.readAs,
+            preferPassword: Boolean(details.password),
+            alert: this.#refusal(caught),
+            errorField: INVITE_PASSWORD_REFUSALS.has(code)
+              ? "password"
+              : undefined,
+          });
+        }
+      });
+    };
+
+    // Someone already holding an account proves it is them. Which way is
+    // open to them decides what the screen draws.
+    if (intent === "grant" || intent === "add_to_app") {
+      // The API says whether the person signed in here is the invitee, from
+      // the token the invitation was read with; absent, nobody is.
+      const invitee = state.preferPassword
+        ? undefined
+        : invite.signed_in_as_invitee;
+      const passwordAllowed = invite.proof_methods.includes("password");
+
+      if (invitee === true) {
+        return {
+          heading,
+          subtitle: tx("subtitleGrantSession", { email }),
+          context,
+          alert: state.alert,
+          body: [
+            form(
+              [
+                summaryBlock,
+                readOnlyEmail(),
+                whoLine(
+                  withBold(tx("signedInAs", { email: "%%email%%" }), {
+                    email,
+                  }),
+                  { ok: true },
+                ),
+                consentBlock,
+                button(tx("submit")),
+              ],
+              (event) => accept(event, {}),
+            ),
+          ],
+        };
+      }
+
+      if (invitee === false) {
+        // With the page's server holding the session, the form cannot end
+        // it: rather than a Sign out that can only fail, the line the hosted
+        // page shows a person who must sign out elsewhere and reopen.
+        const canSignOut = this.#client.session === "browser";
+        const reopen = paragraph(tx("signOutThenReopen", { email }));
+        // The API never names who is signed in; the client knows it when
+        // the session is its own, or was opened in this page.
+        const signedIn = this.#signedInEmail();
+
+        return {
+          heading,
+          subtitle: tx("subtitleGrant"),
+          context,
+          alert: state.alert,
+          body: [
+            body(
+              summaryBlock,
+              signedIn === null
+                ? null
+                : whoLine(
+                    withBold(
+                      tx("signedInAsOther", {
+                        signedIn: "%%signedIn%%",
+                        email: "%%email%%",
+                      }),
+                      { signedIn, email },
+                    ),
+                  ),
+              canSignOut
+                ? form(
+                    [
+                      button(tx("signOut"), {
+                        variant: "secondary",
+                        icon: "signOut",
+                      }),
+                    ],
+                    (event) => {
+                      this.#act(this.#submitter(event), async () => {
+                        await this.#client.signOut();
+                        // Read again with nobody signed in, as reopening
+                        // the hosted page does.
+                        this.#go(await this.#readInvitation(state.token));
+                      });
+                    },
+                  )
+                : reopen,
+              passwordAllowed
+                ? links(
+                    this.#link(tx("usePassword"), () => {
+                      this.#go({
+                        ...state,
+                        preferPassword: true,
+                        alert: undefined,
+                      });
+                      this.#draw(true);
+                    }),
+                  )
+                : canSignOut
+                  ? reopen
+                  : null,
+            ),
+          ],
+        };
+      }
+
+      if (!passwordAllowed) {
+        return {
+          heading,
+          subtitle: tx("subtitleGrant"),
+          context,
+          alert: state.alert,
+          body: [
+            body(
+              summaryBlock,
+              whoLine(
+                [
+                  offer && invite.requires_sso
+                    ? tx("signInRequiredSso", {
+                        org: offer.organization_name as string,
+                      })
+                    : tx("signInRequired"),
+                ],
+                { icon: "sso" },
+              ),
+              consentBlock,
+              this.#linkButton(tx("signInToAccept"), toSignIn),
+              paragraph(tx("signInThenReopen")),
+            ),
+          ],
+        };
+      }
+
+      const password = field({
+        id: this.#id("password"),
+        name: "password",
+        label: tx("passwordLabel"),
+        type: "password",
+        autocomplete: "current-password",
+        after: intent === "grant" ? tx("existingPasswordHint") : undefined,
+        error:
+          state.errorField === "password" ? tx("checkPassword") : undefined,
+        reveal,
+      });
+
+      return {
+        heading,
+        subtitle:
+          intent === "grant" ? tx("subtitleGrant") : tx("subtitleAddToApp"),
+        context,
+        alert: state.alert,
+        focus: password.input,
+        body: [
+          form(
+            [
+              summaryBlock,
+              readOnlyEmail(),
+              password.element,
+              consentBlock,
+              button(tx("submit")),
+            ],
+            (event) =>
+              accept(event, {
+                password: this.#read(
+                  event.currentTarget as HTMLFormElement,
+                  "password",
+                ),
+              }),
+          ),
+        ],
+      };
+    }
+
+    const firstName =
+      intent === "activate"
+        ? this.#field(
+            field({
+              id: this.#id("first_name"),
+              name: "first_name",
+              label: tx("firstNameLabel"),
+              value: this.#value("first_name") ?? invite.first_name,
+              autocomplete: "given-name",
+            }),
+          )
+        : null;
+    const lastName =
+      intent === "activate"
+        ? this.#field(
+            field({
+              id: this.#id("last_name"),
+              name: "last_name",
+              label: tx("lastNameLabel"),
+              value: this.#value("last_name") ?? invite.last_name,
+              autocomplete: "family-name",
+            }),
+          )
+        : null;
+    const password = field({
+      id: this.#id("password"),
+      name: "password",
+      label: tx("passwordLabel"),
+      type: "password",
+      autocomplete: "new-password",
+      error:
+        state.errorField === "password" ? tx("chooseDifferent") : undefined,
+      reveal,
+    });
+    const confirm = field({
+      id: this.#id("confirm_password"),
+      name: "confirm_password",
+      label: tx("confirmLabel"),
+      type: "password",
+      autocomplete: "new-password",
+      error:
+        state.errorField === "confirm_password"
+          ? tx("enterSameTwice")
+          : undefined,
+      after: tx("policyHint", {
+        min: config.password_policy.min_length,
+        max: config.password_policy.max_length,
+      }),
+      reveal,
+    });
+
+    return {
+      heading,
+      subtitle: isReset ? tx("subtitlePasswordReset") : tx("subtitleActivate"),
+      context,
+      alert: state.alert,
+      focus:
+        state.errorField === "confirm_password"
+          ? confirm.input
+          : (firstName?.input ?? password.input),
+      body: [
+        form(
+          [
+            firstName ? summaryBlock : null,
+            firstName?.element,
+            lastName?.element,
+            password.element,
+            confirm.element,
+            button(isReset ? tx("resetSubmit") : tx("submit")),
+          ],
+          (event) => {
+            const target = event.currentTarget as HTMLFormElement;
+            const chosen = this.#read(target, "password");
+
+            // Both passwords are compared before anything is sent.
+            if (chosen !== this.#read(target, "confirm_password")) {
+              this.#go({
+                ...state,
+                alert: { tone: "error", text: tx("mismatch") },
+                errorField: "confirm_password",
+              });
+              this.#draw(true);
+
+              return;
+            }
+
+            accept(event, {
+              ...(firstName
+                ? {
+                    firstName: this.#read(target, "first_name"),
+                    lastName: this.#read(target, "last_name"),
+                  }
+                : {}),
+              password: chosen,
+            });
+          },
+        ),
+      ],
+    };
+  }
+
+  /** "Agent at EU Office", "Agent at Acme", or the access with no role. */
+  #accessLine(offer: {
+    organization_name: string | null;
+    node_name: string | null;
+    role_name: string | null;
+  }): string {
+    if (!offer.role_name) {
+      return this.#t("authHosted.acceptInvite.accessNoRole");
+    }
+
+    return this.#t("authHosted.acceptInvite.accessAt", {
+      role: offer.role_name,
+      place: offer.node_name ?? (offer.organization_name as string),
+    });
+  }
+
+  /** The address signed in with this client now, or `null`. */
+  #signedInEmail(): string | null {
+    return this.#client.getIdentity()?.email ?? null;
+  }
+
+  /** Why the invitation can no longer be accepted, each reason in its own words. */
+  #inviteRefusal(
+    refusal: InviteRefusal,
+    ended: string | null,
+    signInLink: () => HTMLElement,
+  ): Drawn {
+    const tx = (key: string, vars?: Record<string, string | number>) =>
+      this.#t(`authHosted.acceptInvite.${key}`, vars);
+    const mark = INVITE_REFUSAL_MARKS[refusal];
+
+    if (refusal === "windowEnded") {
+      return {
+        heading: tx("windowEndedTitle"),
+        subtitle: ended
+          ? tx("windowEndedBody", {
+              date: inviteDate(ended, this.#language()),
+            })
+          : tx("unavailableBody"),
+        mark,
+        body: [],
+      };
+    }
+
+    if (refusal === "unavailable" || refusal === "inactive") {
+      return {
+        heading: tx("unavailableTitle"),
+        subtitle:
+          refusal === "inactive" ? tx("inactiveBody") : tx("unavailableBody"),
+        mark,
+        body: [],
+      };
+    }
+
+    // The way on for someone who now holds an account is signing in.
+    return {
+      heading: tx(`${refusal}Title`),
+      subtitle: tx(`${refusal}Body`),
+      mark,
+      body: refusal === "accepted" ? [signInLink()] : [],
+    };
+  }
+
+  /**
+   * The invitation accepted, said as the hosted page says it from what
+   * accepting did, with the way on.
+   */
+  #inviteAccepted(
+    accepted: AcceptedInvitation,
+    toSignIn: () => void,
+    signInLink: () => HTMLElement,
+  ): Drawn {
+    const tx = (key: string, vars?: Record<string, string | number>) =>
+      this.#t(`authHosted.acceptInvite.${key}`, vars);
+    const isReset = accepted.intent === "password_reset";
+    const org = accepted.organization_name;
+
+    if (org === null) {
+      // An Account invitation into no Environment names no application, and
+      // leaves nowhere to sign in yet.
+      if (accepted.app_name === null && !isReset) {
+        return {
+          heading: tx("title"),
+          alert: { tone: "success", text: tx("successDirectoryOnly") },
+          body: [],
+        };
+      }
+
+      return {
+        heading: isReset ? tx("resetTitle") : tx("title"),
+        alert: { tone: "success", text: tx("success") },
+        body: [signInLink()],
+      };
+    }
+
+    const access = this.#accessLine(accepted);
+    const exit = body(this.#linkButton(tx("continue"), toSignIn));
+
+    if (accepted.already_member) {
+      return {
+        heading: tx("alreadyMemberTitle", { org }),
+        subtitle: accepted.role_name
+          ? tx("alreadyMemberAccess", { access })
+          : undefined,
+        mark: { icon: "success", tone: "success" },
+        body: [exit],
+      };
+    }
+
+    const start =
+      accepted.effective_from &&
+      Date.parse(accepted.effective_from) > Date.now()
+        ? accepted.effective_from
+        : null;
+    const line = start
+      ? tx("joinedStarts", {
+          access,
+          date: inviteDate(start, this.#language()),
+        })
+      : tx("joinedAccess", { access });
+
+    return {
+      heading: tx("joinedTitle", { org }),
+      subtitle:
+        accepted.intent === "grant"
+          ? `${line} ${tx("joinedOthersUnchanged")}`
+          : line,
+      mark: { icon: "success", tone: "success" },
+      body: [exit],
     };
   }
 }

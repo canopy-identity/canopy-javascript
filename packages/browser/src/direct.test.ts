@@ -495,6 +495,99 @@ describe("passkeys", () => {
     });
   });
 
+  it("offers the passkeys from the email field with autofill, naming none, until cancelled", async () => {
+    const get = vi.fn(() =>
+      Promise.reject(
+        Object.assign(new Error("aborted"), { name: "AbortError" }),
+      ),
+    );
+    const h = harness(
+      {
+        "login/passkey/options": () =>
+          json({
+            data: {
+              passkey_token: "passkey-1",
+              options: {
+                challenge: b64("challenge"),
+                allowCredentials: [{ id: b64("cred-1"), type: "public-key" }],
+              },
+            },
+          }),
+      },
+      { webAuthn: { get, create: vi.fn() } },
+    );
+    const controller = new AbortController();
+
+    await expect(
+      h.client.signInWithPasskey({
+        autofill: true,
+        signal: controller.signal,
+        organization: "org-1",
+      }),
+    ).rejects.toMatchObject({ code: "passkey_cancelled" });
+
+    const asked = (
+      get.mock.calls[0] as unknown as [CredentialRequestOptions]
+    )[0];
+
+    expect(asked.mediation).toBe("conditional");
+    expect(asked.signal).toBe(controller.signal);
+    expect(asked.publicKey?.allowCredentials).toEqual([]);
+  });
+
+  it("answers null from the email field when Canopy will not start the request, and throws a refused sign-in", async () => {
+    const refused = () =>
+      json(
+        { error: { code: "auth.passkey_login_disabled", message: "off" } },
+        403,
+      );
+    const off = harness({ "login/passkey/options": refused });
+
+    await expect(
+      off.client.signInWithPasskey({ autofill: true }),
+    ).resolves.toBe(null);
+    await expect(off.client.signInWithPasskey()).rejects.toMatchObject({
+      code: "auth.passkey_login_disabled",
+    });
+
+    const get = vi.fn(() =>
+      Promise.resolve({
+        id: b64("cred-1"),
+        rawId: bytes("cred-1"),
+        type: "public-key",
+        response: {
+          clientDataJSON: bytes("client-data"),
+          authenticatorData: bytes("auth-data"),
+          signature: bytes("signature"),
+        },
+        getClientExtensionResults: () => ({}),
+      }),
+    );
+    const wrong = harness(
+      {
+        "login/passkey/options": () =>
+          json({
+            data: {
+              passkey_token: "passkey-1",
+              options: { challenge: b64("challenge") },
+            },
+          }),
+        "login/passkey/verify": () =>
+          json(
+            {
+              error: { code: "auth.invalid_credentials", message: "no" },
+            },
+            401,
+          ),
+      },
+      { webAuthn: { get, create: vi.fn() } },
+    );
+
+    await expect(
+      wrong.client.signInWithPasskey({ autofill: true }),
+    ).rejects.toMatchObject({ code: "auth.invalid_credentials" });
+  });
+
   it("enrolls a security key with decoded creation options", async () => {
     const create = vi.fn(() =>
       Promise.resolve({
@@ -1563,6 +1656,16 @@ describe("the account calls", () => {
     returns?: unknown;
   }
 
+  const ACCEPTED = {
+    intent: "grant",
+    app_name: "Ledger",
+    organization_name: "Northwind",
+    node_name: null,
+    role_name: "Agent",
+    effective_from: null,
+    already_member: false,
+  };
+
   const CASES: Case[] = [
     {
       name: "getProfile",
@@ -1990,25 +2093,24 @@ describe("the account calls", () => {
       name: "getInvitation",
       call: (c) => c.getInvitation("invite-1"),
       answers: {
-        "invite-info": () => json({ data: { intent: "grant" } }),
+        "invite-info": () =>
+          json({ data: { intent: "grant", signed_in_as_invitee: true } }),
       },
+      // The person signed in here goes with it, so the answer says whether
+      // they are the invitee.
       sends: [
-        {
-          route: "invite-info",
-          method: "POST",
-          body: { token: "invite-1" },
-          bearer: false,
-        },
+        { route: "invite-info", method: "POST", body: { token: "invite-1" } },
       ],
-      returns: { intent: "grant" },
+      returns: { intent: "grant", signed_in_as_invitee: true },
     },
     {
       name: "acceptInvitation",
       call: (c) => c.acceptInvitation({ token: "invite-1" }),
-      answers: { "accept-invite": message },
+      answers: { "accept-invite": () => json({ data: ACCEPTED }) },
       sends: [
         { route: "accept-invite", method: "POST", body: { token: "invite-1" } },
       ],
+      returns: ACCEPTED,
     },
     {
       name: "checkEmailVerificationLink",
@@ -2752,5 +2854,48 @@ describe("the account calls in a session the page's server holds", () => {
     expect(h.calls.at(-1)?.headers.get("authorization")).toBeNull();
     expect(h.client.isSignedIn()).toBe(false);
     expect(ended).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("invitations", () => {
+  it("reads an invitation with no bearer while nobody is signed in, and keeps what a refusal says beyond its code", async () => {
+    const h = harness({
+      "invite-info": () =>
+        json(
+          {
+            error: {
+              code: "invite.window_ended",
+              message: "ended",
+              data: { effective_to: "2026-10-31T00:00:00.000Z" },
+            },
+          },
+          400,
+        ),
+    });
+
+    const caught = await h.client
+      .getInvitation("invite-1")
+      .catch((e: unknown) => e);
+
+    expect(caught).toBeInstanceOf(CanopyAuthError);
+    expect(caught).toMatchObject({
+      code: "invite.window_ended",
+      status: 400,
+      data: { effective_to: "2026-10-31T00:00:00.000Z" },
+    });
+    expect(h.calls[0]?.headers.get("authorization")).toBeNull();
+    expect(h.calls[0]?.credentials).toBeUndefined();
+  });
+
+  it("leaves `data` out of a refusal that carries none", async () => {
+    const h = harness({
+      "invite-info": () =>
+        json({ error: { code: "invite.expired", message: "x" } }, 400),
+    });
+
+    await expect(h.client.getInvitation("invite-1")).rejects.toMatchObject({
+      code: "invite.expired",
+      data: undefined,
+    });
   });
 });

@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { AcceptedInvitation, InvitationInfo } from "./account.js";
 import {
   type CanopyDirectClient,
   createCanopyDirectClient,
   type DirectAuthConfig,
   type DirectAuthText,
+  type DirectIdentity,
   type SignInStep,
 } from "./direct.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
@@ -45,6 +47,33 @@ const WORDING: Record<string, string> = {
   "authHosted.login.continueWithProvider": "Continue with {{name}}",
   "authHosted.common.genericError": "Something went wrong. Please try again.",
   "authHosted.captcha.reload": "Reload",
+  "authHosted.acceptInvite.signedInAs": "You're signed in as {{email}}",
+  "authHosted.acceptInvite.signedInAsOther":
+    "You're signed in as {{signedIn}}. This invitation is for {{email}}.",
+  "authHosted.acceptInvite.windowEndedBody":
+    "The access it offered ended on {{date}}.",
+  "authHosted.acceptInvite.accessAt": "{{role}} at {{place}}",
+  "authHosted.acceptInvite.ends": "Ends {{date}}",
+  "authHosted.acceptInvite.joinedTitle": "You've joined {{org}}",
+  "authHosted.acceptInvite.joinedAccess": "{{access}}.",
+  "authHosted.acceptInvite.joinedStarts":
+    "Your access as {{access}} starts on {{date}}.",
+  "authHosted.acceptInvite.alreadyMemberTitle":
+    "You're already a member of {{org}}",
+  "authHosted.acceptInvite.alreadyMemberAccess":
+    "Your access as {{access}} has been added.",
+  "authHosted.acceptInvite.signInRequiredSso":
+    "{{org}} signs its members in with single sign-on. Sign in to accept.",
+  "authHosted.acceptInvite.joinedOthersUnchanged":
+    "Your other organizations are unchanged.",
+  "authHosted.refusals.methodNotAllowedUse":
+    "Your organization doesn't allow this way of signing in. Use {{methods}}.",
+  "authHosted.refusals.noMethodAllowed":
+    "Your organization doesn't allow any of the ways to sign in here.",
+  "authHosted.login.ways.password": "your password",
+  "authHosted.login.ways.emailOtp": "a code",
+  "authHosted.login.ways.passkey": "a passkey",
+  "authHosted.login.ways.sso": "single sign-on",
 };
 
 function texts(): Record<string, string> {
@@ -64,6 +93,11 @@ function text(
     texts: texts(),
     refusals: {
       "auth.invalid_credentials": "That email or password is incorrect.",
+      "invite.add_to_app_password_mismatch":
+        "That password is incorrect. Enter the password you already use to sign in.",
+      "invite.grant_password_mismatch":
+        "That password is incorrect. Enter the password you already use to sign in.",
+      "auth.password_length": "Choose a password of 8 to 64 characters.",
     },
   };
 }
@@ -121,15 +155,39 @@ function fakeClient(answers: Partial<DirectAuthConfig> = {}) {
   const client = {
     publishableKey: "pk_test_1",
     baseUrl: "https://auth.acme.test",
+    session: "browser" as "browser" | "server",
+    /** The session status `getSnapshot()` answers with. */
+    status: "signed-out" as "loading" | "signed-in" | "signed-out",
+    getSnapshot: vi.fn(() => ({
+      status: client.status,
+      claims: null,
+      identity: client.getIdentity(),
+      error: null,
+    })),
     getConfig: answer(() => config(answers)),
     getText: vi.fn((language?: string) =>
       Promise.resolve(text(language, language === "ar" ? "rtl" : "ltr")),
     ),
     getCss: answer(() => ({ root_class: "hp-root", css: CSS })),
     start: answer(() => ({ status: "signed-out" as const })),
+    subscribe: vi.fn((listener: () => void) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    }),
+    getIdentity: vi.fn((): DirectIdentity | null => null),
+    signOut: done(),
     signInWithPassword: step(),
     signInWithEmailCode: step(),
-    signInWithPasskey: step(),
+    signInWithPasskey: vi.fn(
+      (_options?: {
+        organization?: string;
+        autofill?: boolean;
+        signal?: AbortSignal;
+      }): Promise<SignInStep> => Promise.resolve(signedIn()),
+    ),
     signInWithSsoRecoveryCode: step(),
     signUp: vi.fn((details: { email: string }) =>
       Promise.resolve({
@@ -148,26 +206,186 @@ function fakeClient(answers: Partial<DirectAuthConfig> = {}) {
     resendVerificationEmail: done(),
     requestPasswordReset: done(),
     resetPassword: done(),
-    resolveSso: answer(() => ({ sso_available: false })),
+    checkEmailVerificationLink: vi.fn((_token: string): Promise<string> =>
+      Promise.resolve("valid"),
+    ),
+    checkPasswordResetLink: vi.fn((_token: string): Promise<string> =>
+      Promise.resolve("valid"),
+    ),
+    resendVerificationLink: done(),
+    getInvitation: vi.fn((_token: string): Promise<InvitationInfo> =>
+      Promise.resolve(invitation()),
+    ),
+    acceptInvitation: vi.fn(
+      (_acceptance: Record<string, unknown>): Promise<AcceptedInvitation> =>
+        Promise.resolve(accepted()),
+    ),
+    resolveSso: vi.fn(
+      (
+        _email: string,
+      ): Promise<{
+        sso_available: boolean;
+        connection_id?: string;
+        type?: "saml" | "oidc";
+        allowed_methods?: string[];
+      }> => Promise.resolve({ sso_available: false }),
+    ),
     signInWithSocial: vi.fn(),
     signInWithSso: vi.fn(),
+    /** Tell the form the session changed, as the client does. */
+    changed: () => {
+      for (const listener of [...listeners]) {
+        listener();
+      }
+    },
   };
+  const listeners = new Set<() => void>();
 
   return client;
 }
 
+/** An invitation as `getInvitation` answers, `activate` unless told otherwise. */
+function invitation(overrides: Partial<InvitationInfo> = {}): InvitationInfo {
+  return {
+    email: "maya@acme.test",
+    intent: "activate",
+    organization_name: null,
+    node_name: null,
+    role_name: null,
+    effective_from: null,
+    effective_to: null,
+    inviter_name: null,
+    proof_methods: ["password", "session"],
+    first_name: "Maya",
+    last_name: "Chen",
+    app_name: "Ledger",
+    inviter_email: null,
+    requires_sso: false,
+    ...overrides,
+  };
+}
+
+/** What accepting did, as `acceptInvitation` answers: an `activate` into no organization unless told otherwise. */
+function accepted(
+  overrides: Partial<AcceptedInvitation> = {},
+): AcceptedInvitation {
+  return {
+    intent: "activate",
+    app_name: "Ledger",
+    organization_name: null,
+    node_name: null,
+    role_name: null,
+    effective_from: null,
+    already_member: false,
+    ...overrides,
+  };
+}
+
 type FakeClient = ReturnType<typeof fakeClient>;
+
+/**
+ * The classes a `<button>` in the form may carry: those the hosted markup
+ * puts on a `<button>`, each of which the kit stylesheet
+ * (`apps/canopy-api/src/oauth/views/kit/kit-styles.ts`) styles over the
+ * browser's own button look. A class the hosted page draws only on an `<a>`
+ * would show the browser's own look on a button.
+ */
+const BUTTON_CLASSES = new Set([
+  // `button()` in kit/components.ts, and its variants.
+  "hp-button",
+  "hp-button--primary",
+  "hp-button--secondary",
+  // A social or passkey button (`socialButtons()`, `passkeyButton()`).
+  "hp-button--social",
+  // A copy button once it has copied (the kit script adds it).
+  "hp-button--done",
+  // The show-password toggle (`field()`'s `reveal`); `.hp-show` resets it.
+  "hp-show",
+  // The method rows (`methodRows()`); `.hp-method` resets it.
+  "hp-method",
+  // A text link drawn as a button (form-verify-page.ts); `.hp-link` resets it.
+  "hp-link",
+]);
+
+/**
+ * The classes the kit draws only on a `<button>` (`field()`'s reveal,
+ * `methodRows()`, `socialButtons()` and `passkeyButton()`, `copyButton()`
+ * once it has copied): an `<a>` carrying one is a control drawn as a link
+ * where the hosted page draws a button. `hp-link` and `hp-button` are not
+ * here: the kit draws both on links and on buttons, so a class cannot tell
+ * which element a given control should be, and the tests that name each
+ * control's tag do.
+ */
+const BUTTON_ONLY_CLASSES = new Set([
+  "hp-show",
+  "hp-method",
+  "hp-button--social",
+  "hp-button--done",
+]);
 
 let host: HTMLElement;
 let handles: SignInFormHandle[] = [];
+let observer: MutationObserver;
+let strayButtons: string[] = [];
+
+/** Every button any screen draws, checked against `BUTTON_CLASSES` as it is drawn. */
+function checkButtons(node: Node): void {
+  if (!(node instanceof Element)) {
+    return;
+  }
+
+  const buttons = [
+    ...(node.matches("button") ? [node] : []),
+    ...Array.from(node.querySelectorAll("button")),
+  ];
+
+  for (const button of buttons) {
+    for (const name of Array.from(button.classList)) {
+      if (!BUTTON_CLASSES.has(name)) {
+        strayButtons.push(`${name} on "${button.textContent?.trim() ?? ""}"`);
+      }
+    }
+  }
+
+  const anchors = [
+    ...(node.matches("a") ? [node] : []),
+    ...Array.from(node.querySelectorAll("a")),
+  ];
+
+  for (const link of anchors) {
+    for (const name of Array.from(link.classList)) {
+      if (BUTTON_ONLY_CLASSES.has(name)) {
+        strayButtons.push(
+          `${name} on the link "${link.textContent?.trim() ?? ""}"`,
+        );
+      }
+    }
+  }
+}
 
 beforeEach(() => {
   history.replaceState(null, "", "/");
   host = document.createElement("div");
   document.body.appendChild(host);
+  strayButtons = [];
+  observer = new MutationObserver((records) => {
+    for (const record of records) {
+      record.addedNodes.forEach(checkButtons);
+    }
+  });
+  observer.observe(host, { childList: true, subtree: true });
 });
 
 afterEach(() => {
+  observer.takeRecords().forEach((record) => {
+    record.addedNodes.forEach(checkButtons);
+  });
+  observer.disconnect();
+
+  // No screen any test drew put a class on a button the stylesheet styles
+  // only on a link.
+  expect(strayButtons).toEqual([]);
+
   for (const handle of handles) {
     handle.unmount();
   }
@@ -573,6 +791,7 @@ describe("screens", () => {
     expect(client.signUp).toHaveBeenCalledWith({
       email: "new@acme.test",
       password: "correct horse",
+      language: "en",
     });
     expect(page()).toBe("verify-first");
     expect(heading()).toBe("Check your email");
@@ -620,6 +839,7 @@ describe("screens", () => {
 
     expect(client.resendVerificationEmail).toHaveBeenCalledWith(
       "new@acme.test",
+      { language: "en" },
     );
     expect(root().querySelector(".hp-alert--success")?.textContent).toBe(
       "A new code is on its way to new@acme.test. Nothing arriving?",
@@ -667,7 +887,7 @@ describe("screens", () => {
     const client = fakeClient();
 
     await mount(client);
-    press("T(authHosted.login.forgotPassword)");
+    follow("T(authHosted.login.forgotPassword)");
 
     expect(page()).toBe("forgot-password");
     expect(document.activeElement).toBe(
@@ -678,7 +898,9 @@ describe("screens", () => {
     press("T(authHosted.forgotPassword.submit)");
     await settle();
 
-    expect(client.requestPasswordReset).toHaveBeenCalledWith(IDENTITY.email);
+    expect(client.requestPasswordReset).toHaveBeenCalledWith(IDENTITY.email, {
+      language: "en",
+    });
     expect(root().querySelector(".hp-alert--success")).not.toBeNull();
   });
 
@@ -888,7 +1110,10 @@ describe("sign-in steps", () => {
     await mount(client);
     await signInWithPassword();
 
-    expect(client.resendVerificationEmail).toHaveBeenCalledWith(IDENTITY.email);
+    expect(client.resendVerificationEmail).toHaveBeenCalledWith(
+      IDENTITY.email,
+      { language: "en" },
+    );
     expect(page()).toBe("verify-first");
     expect(heading()).toBe("T(authHosted.formVerify.signInHeading)");
   });
@@ -1021,6 +1246,7 @@ describe("methods", () => {
 
     expect(client.requestEmailCode).toHaveBeenCalledWith({
       email: IDENTITY.email,
+      language: "en",
     });
     expect(root().querySelector(".hp-alert--success")).not.toBeNull();
 
@@ -1045,7 +1271,7 @@ describe("methods", () => {
         type: "saml",
       } as never);
     await mount(client);
-    press("T(authHosted.login.signInWithSso)");
+    follow("T(authHosted.login.signInWithSso)");
     fill("email", "ada@corp.test");
     press("T(authHosted.login.continueWithSso)");
     await settle();
@@ -1167,7 +1393,7 @@ describe("language", () => {
     const client = fakeClient();
     const handle = await mount(client);
 
-    press("T(authHosted.login.forgotPassword)");
+    follow("T(authHosted.login.forgotPassword)");
     await handle.setLanguage("ar");
 
     expect(client.getText).toHaveBeenLastCalledWith("ar");
@@ -1309,4 +1535,2125 @@ describe("qrMatrix", () => {
     expect(finder(0, size - 7)).toBe(true);
     expect(finder(size - 7, size - 7)).toBe(false);
   });
+});
+
+/** A button, or a link the hosted page draws as an `<a>`, by its text. */
+function control(label: string): HTMLElement | undefined {
+  return Array.from(root().querySelectorAll<HTMLElement>("button, a")).find(
+    (each) => each.textContent?.trim() === label && !each.closest("[hidden]"),
+  );
+}
+
+function follow(label: string): void {
+  const found = control(label);
+
+  if (!found) {
+    throw new Error(`No control "${label}"`);
+  }
+
+  found.click();
+}
+
+function slotText(): string {
+  return root().querySelector(".hp-slot .hp-alert")?.textContent ?? "";
+}
+
+function inputValue(name: string): string | undefined {
+  return root().querySelector<HTMLInputElement>(`input[name="${name}"]`)?.value;
+}
+
+const A = (key: string) => `T(authHosted.acceptInvite.${key})`;
+
+describe("invitations", () => {
+  async function open(
+    client: FakeClient,
+    options: Omit<MountSignInOptions, "client"> = {},
+  ): Promise<SignInFormHandle> {
+    history.replaceState(null, "", "/accept-invite?token=inv-1");
+
+    return mount(client, options);
+  }
+
+  it("asks a new person for their names and a password, and accepts in the form's language", async () => {
+    const client = fakeClient();
+
+    await open(client, { language: "ar" });
+
+    expect(client.getInvitation).toHaveBeenCalledWith("inv-1");
+    expect(page()).toBe("accept-invite");
+    expect(heading()).toBe(A("title"));
+    expect(root().querySelector(".hp-head > .hp-context")?.textContent).toBe(
+      A("invitedTo"),
+    );
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      A("subtitleActivate"),
+    );
+    expect(
+      Array.from(root().querySelectorAll("form input")).map((input) =>
+        input.getAttribute("name"),
+      ),
+    ).toEqual(["first_name", "last_name", "password", "confirm_password"]);
+    expect(inputValue("first_name")).toBe("Maya");
+    expect(inputValue("last_name")).toBe("Chen");
+
+    fill("first_name", "Maya");
+    fill("last_name", "Chen-Ellis");
+    fill("password", "correct horse");
+    fill("confirm_password", "correct horse");
+    press(A("submit"));
+    await settle();
+
+    expect(client.acceptInvitation).toHaveBeenCalledWith({
+      token: "inv-1",
+      firstName: "Maya",
+      lastName: "Chen-Ellis",
+      password: "correct horse",
+      language: "ar",
+    });
+    expect(heading()).toBe(A("title"));
+    expect(root().querySelector(".hp-alert--success")?.textContent).toBe(
+      A("success"),
+    );
+    expect(location.search).toBe("");
+
+    const signIn = control("T(authHosted.common.signIn)");
+
+    expect(signIn?.tagName).toBe("A");
+    expect(signIn?.className).toBe("hp-link");
+
+    follow("T(authHosted.common.signIn)");
+
+    expect(page()).toBe("login");
+    expect(inputValue("email")).toBe("maya@acme.test");
+  });
+
+  it("refuses two different passwords before asking the API, keeping the names typed", async () => {
+    const client = fakeClient();
+
+    await open(client);
+    fill("first_name", "Mia");
+    fill("password", "one password");
+    fill("confirm_password", "another password");
+    press(A("submit"));
+
+    expect(client.acceptInvitation).not.toHaveBeenCalled();
+    expect(slotText()).toBe(A("mismatch"));
+    expect(
+      root()
+        .querySelector('input[name="confirm_password"]')
+        ?.getAttribute("aria-invalid"),
+    ).toBe("true");
+    expect(inputValue("first_name")).toBe("Mia");
+  });
+
+  it("asks only for a new password to reset one, under its own heading", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({ intent: "password_reset" }),
+    );
+    client.acceptInvitation.mockResolvedValueOnce(
+      accepted({ intent: "password_reset" }),
+    );
+    await open(client);
+
+    expect(heading()).toBe(A("resetTitle"));
+    expect(root().querySelector(".hp-context")).toBeNull();
+    expect(root().querySelector('input[name="first_name"]')).toBeNull();
+
+    fill("password", "correct horse");
+    fill("confirm_password", "correct horse");
+    press(A("resetSubmit"));
+    await settle();
+
+    expect(client.acceptInvitation).toHaveBeenCalledWith({
+      token: "inv-1",
+      password: "correct horse",
+      language: "en",
+    });
+    expect(heading()).toBe(A("resetTitle"));
+  });
+
+  it("asks someone joining another application for the password they use, and says a wrong one is wrong", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({ intent: "add_to_app" }),
+    );
+    client.acceptInvitation.mockRejectedValueOnce(
+      new CanopyAuthError(
+        "invite.add_to_app_password_mismatch",
+        undefined,
+        403,
+      ),
+    );
+    await open(client);
+
+    const email = root().querySelector<HTMLInputElement>("input[type=email]");
+
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      A("subtitleAddToApp"),
+    );
+    expect(email?.value).toBe("maya@acme.test");
+    expect(email?.readOnly).toBe(true);
+    expect(email?.getAttribute("name")).toBe("");
+
+    fill("password", "wrong");
+    press(A("submit"));
+    await settle();
+
+    expect(client.acceptInvitation).toHaveBeenCalledWith({
+      token: "inv-1",
+      password: "wrong",
+      language: "en",
+    });
+    expect(slotText()).toBe(
+      "That password is incorrect. Enter the password you already use to sign in.",
+    );
+    expect(root().querySelector(".hp-field-error")?.textContent).toBe(
+      A("checkPassword"),
+    );
+  });
+
+  describe("joining an organization", () => {
+    const GRANT = {
+      intent: "grant" as const,
+      organization_name: "Northwind",
+      node_name: "EMEA",
+      role_name: "Billing Administrator",
+      effective_to: "2027-05-10T00:00:00Z",
+      inviter_name: "Priya Raman",
+    };
+
+    it("shows what the invitation offers, and the consent, above the password", async () => {
+      const client = fakeClient();
+
+      client.getInvitation.mockResolvedValueOnce(invitation(GRANT));
+      await open(client);
+
+      const rows = Array.from(root().querySelectorAll("dl.hp-sum > div")).map(
+        (row) => [
+          row.querySelector("dt")?.textContent,
+          row.querySelector("dd")?.textContent,
+        ],
+      );
+
+      expect(
+        root().querySelector("dl.hp-sum")?.getAttribute("aria-label"),
+      ).toBe(A("summaryLabel"));
+      expect(rows).toEqual([
+        [A("summaryOrganization"), "Northwind"],
+        [A("summaryAccess"), "Billing Administrator at EMEA"],
+        [A("summaryWhen"), "Ends 10 May 2027"],
+        [A("summaryFrom"), "Priya Raman"],
+      ]);
+      expect(root().querySelector("p.hp-consent")?.textContent).toBe(
+        A("consent"),
+      );
+      expect(
+        root()
+          .querySelector('input[name="password"]')
+          ?.getAttribute("autocomplete"),
+      ).toBe("current-password");
+      expect(root().textContent).toContain(A("existingPasswordHint"));
+    });
+
+    it("accepts with no password for the invited person signed in here", async () => {
+      const client = fakeClient();
+
+      client.getIdentity.mockReturnValue({
+        ...IDENTITY,
+        email: "maya@acme.test",
+      });
+      client.getInvitation.mockResolvedValueOnce(
+        invitation({ ...GRANT, signed_in_as_invitee: true }),
+      );
+      client.acceptInvitation.mockResolvedValueOnce(
+        accepted({
+          intent: "grant",
+          organization_name: "Northwind",
+          node_name: "EMEA",
+          role_name: "Billing Administrator",
+        }),
+      );
+      await open(client);
+
+      const who = root().querySelector(".hp-who");
+
+      expect(who?.className).toBe("hp-who hp-who--ok");
+      expect(who?.querySelector("b")?.textContent).toBe("maya@acme.test");
+      expect(who?.textContent).toBe("You're signed in as maya@acme.test");
+      expect(root().querySelector('input[name="password"]')).toBeNull();
+
+      press(A("submit"));
+      await settle();
+
+      expect(client.acceptInvitation).toHaveBeenCalledWith({
+        token: "inv-1",
+        language: "en",
+      });
+      expect(heading()).toBe("You've joined Northwind");
+      expect(root().querySelector(".hp-sub")?.textContent).toBe(
+        "Billing Administrator at EMEA. Your other organizations are unchanged.",
+      );
+      expect(root().querySelector(".hp-mark")?.className).toBe(
+        "hp-mark hp-mark--success",
+      );
+
+      const next = control(A("continue"));
+
+      expect(next?.tagName).toBe("A");
+      expect(next?.className).toBe("hp-button hp-button--primary");
+
+      follow(A("continue"));
+
+      expect(page()).toBe("login");
+      expect(inputValue("email")).toBe("maya@acme.test");
+    });
+
+    it("tells someone signed in as another person so, and offers sign out and the password", async () => {
+      const client = fakeClient();
+
+      client.getIdentity.mockReturnValue({
+        ...IDENTITY,
+        email: "jordan@acme.test",
+      });
+      client.getInvitation.mockResolvedValueOnce(
+        invitation({ ...GRANT, signed_in_as_invitee: false }),
+      );
+      await open(client);
+
+      const who = root().querySelector(".hp-who");
+      const signOut = control(A("signOut"));
+
+      expect(who?.className).toBe("hp-who");
+      expect(
+        Array.from(who?.querySelectorAll("b") ?? []).map((b) => b.textContent),
+      ).toEqual(["jordan@acme.test", "maya@acme.test"]);
+      expect(signOut?.tagName).toBe("BUTTON");
+      expect(signOut?.className).toBe("hp-button hp-button--secondary");
+      expect(signOut?.querySelector("svg")).not.toBeNull();
+      expect(control(A("submit"))).toBeUndefined();
+      expect(control(A("usePassword"))?.tagName).toBe("A");
+
+      follow(A("usePassword"));
+
+      expect(root().querySelector('input[name="password"]')).not.toBeNull();
+    });
+
+    it("signs out, then asks for the invited person's own way in", async () => {
+      const client = fakeClient();
+
+      client.getIdentity.mockReturnValue({
+        ...IDENTITY,
+        email: "jordan@acme.test",
+      });
+      client.signOut.mockImplementationOnce(() => {
+        client.getIdentity.mockReturnValue(null);
+        client.changed();
+
+        return Promise.resolve();
+      });
+      client.getInvitation
+        .mockResolvedValueOnce(
+          invitation({ ...GRANT, signed_in_as_invitee: false }),
+        )
+        .mockResolvedValueOnce(invitation(GRANT));
+      await open(client);
+      press(A("signOut"));
+      await settle();
+
+      expect(client.signOut).toHaveBeenCalledTimes(1);
+      // Read again with nobody signed in, as reopening the page does.
+      expect(client.getInvitation).toHaveBeenCalledTimes(2);
+      expect(root().querySelector(".hp-who")).toBeNull();
+      expect(root().querySelector('input[name="password"]')).not.toBeNull();
+    });
+
+    it("says to sign out and reopen the link when only a sign-in proves it", async () => {
+      const client = fakeClient();
+
+      client.getIdentity.mockReturnValue({
+        ...IDENTITY,
+        email: "jordan@acme.test",
+      });
+      client.getInvitation.mockResolvedValueOnce(
+        invitation({
+          ...GRANT,
+          proof_methods: ["session"],
+          signed_in_as_invitee: false,
+        }),
+      );
+      await open(client);
+
+      expect(control(A("usePassword"))).toBeUndefined();
+      expect(root().querySelector(".hp-body > p.hp-p")?.textContent).toBe(
+        A("signOutThenReopen"),
+      );
+    });
+
+    it("says why a sign-in comes first, and leads to it with the address", async () => {
+      const client = fakeClient();
+
+      client.getInvitation.mockResolvedValueOnce(
+        invitation({ ...GRANT, proof_methods: ["session"] }),
+      );
+      await open(client);
+
+      const who = root().querySelector(".hp-who");
+      const signIn = control(A("signInToAccept"));
+
+      expect(who?.textContent).toBe(A("signInRequired"));
+      expect(control(A("submit"))).toBeUndefined();
+      expect(signIn?.tagName).toBe("A");
+      expect(signIn?.className).toBe("hp-button hp-button--primary");
+      expect(root().textContent).toContain(A("signInThenReopen"));
+
+      follow(A("signInToAccept"));
+
+      expect(page()).toBe("login");
+      expect(inputValue("email")).toBe("maya@acme.test");
+    });
+
+    it("reads the invitation again with a session restored after the screen was drawn", async () => {
+      const client = fakeClient();
+
+      client.getInvitation
+        .mockResolvedValueOnce(invitation(GRANT))
+        .mockResolvedValueOnce(
+          invitation({ ...GRANT, signed_in_as_invitee: true }),
+        );
+      await open(client);
+
+      expect(root().querySelector('input[name="password"]')).not.toBeNull();
+
+      client.getIdentity.mockReturnValue({
+        ...IDENTITY,
+        email: "maya@acme.test",
+      });
+      client.changed();
+      await settle();
+
+      expect(client.getInvitation).toHaveBeenCalledTimes(2);
+      expect(root().querySelector(".hp-who--ok")).not.toBeNull();
+      expect(root().querySelector('input[name="password"]')).toBeNull();
+    });
+  });
+
+  it.each([
+    ["invite.invalid", "invalid", "hp-mark hp-mark--quiet"],
+    ["invite.expired", "expired", "hp-mark hp-mark--quiet"],
+    ["invite.revoked", "revoked", "hp-mark hp-mark--quiet"],
+    ["invite.superseded", "superseded", "hp-mark hp-mark--quiet"],
+    ["invite.accepted", "accepted", "hp-mark hp-mark--success"],
+    ["invite.something_new", "invalid", "hp-mark hp-mark--quiet"],
+  ])(
+    "says an invitation refused on opening with %s is %s",
+    async (code, refusal, mark) => {
+      const client = fakeClient();
+
+      client.getInvitation.mockRejectedValueOnce(
+        new CanopyAuthError(code, undefined, 400),
+      );
+      await open(client);
+
+      expect(page()).toBe("accept-invite");
+      expect(heading()).toBe(A(`${refusal}Title`));
+      expect(root().querySelector(".hp-sub")?.textContent).toBe(
+        A(`${refusal}Body`),
+      );
+      expect(root().querySelector(".hp-mark")?.className).toBe(mark);
+      expect(root().querySelector("form")).toBeNull();
+      expect(control("T(authHosted.common.signIn)") !== undefined).toBe(
+        refusal === "accepted",
+      );
+    },
+  );
+
+  it.each([
+    ["invite.role_not_assignable", "unavailableTitle", "unavailableBody"],
+    ["invite.sender_unauthorized", "unavailableTitle", "unavailableBody"],
+    ["invite.identity_inactive", "unavailableTitle", "inactiveBody"],
+  ])(
+    "says an invitation refused on opening with %s can't be accepted",
+    async (code, title, body) => {
+      const client = fakeClient();
+
+      client.getInvitation.mockRejectedValueOnce(
+        new CanopyAuthError(code, undefined, 409),
+      );
+      await open(client);
+
+      expect(heading()).toBe(A(title));
+      expect(root().querySelector(".hp-sub")?.textContent).toBe(A(body));
+    },
+  );
+
+  it("names the day the access ended when accepting finds it has", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({
+        intent: "grant",
+        organization_name: "Northwind",
+        role_name: "Agent",
+        effective_to: "2026-10-31T00:00:00Z",
+      }),
+    );
+    client.acceptInvitation.mockRejectedValueOnce(
+      new CanopyAuthError("invite.window_ended", undefined, 400, undefined, {
+        effective_to: "2026-10-31T00:00:00.000Z",
+      }),
+    );
+    await open(client);
+    fill("password", "correct horse");
+    press(A("submit"));
+    await settle();
+
+    expect(heading()).toBe(A("windowEndedTitle"));
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      "The access it offered ended on 31 October 2026.",
+    );
+  });
+
+  it("says an invitation revoked while open is revoked", async () => {
+    const client = fakeClient();
+
+    client.acceptInvitation.mockRejectedValueOnce(
+      new CanopyAuthError("invite.revoked", undefined, 409),
+    );
+    await open(client);
+    fill("password", "correct horse");
+    fill("confirm_password", "correct horse");
+    press(A("submit"));
+    await settle();
+
+    expect(heading()).toBe(A("revokedTitle"));
+  });
+});
+
+describe("emailed links on opening", () => {
+  it("says at once that a verification link has expired, and sends a new one in the form's language", async () => {
+    history.replaceState(null, "", "/verify-email?token=verify-1");
+
+    const client = fakeClient();
+
+    client.checkEmailVerificationLink.mockResolvedValueOnce("expired");
+    await mount(client, { language: "ar" });
+
+    expect(client.checkEmailVerificationLink).toHaveBeenCalledWith("verify-1");
+    expect(client.verifyEmail).not.toHaveBeenCalled();
+    expect(heading()).toBe("T(authHosted.verifyEmail.refused.expired.title)");
+    expect(root().querySelector(".hp-mark")?.className).toBe(
+      "hp-mark hp-mark--quiet",
+    );
+    expect(control("T(authHosted.common.signIn)")).toBeUndefined();
+
+    press("T(authHosted.verifyEmail.resendButton)");
+    await settle();
+
+    expect(client.resendVerificationLink).toHaveBeenCalledWith("verify-1", {
+      language: "ar",
+    });
+    expect(heading()).toBe("T(authHosted.verifyEmail.resentTitle)");
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      "T(authHosted.verifyEmail.resentBody) Nothing arriving?",
+    );
+  });
+
+  it("offers a new link from a replaced one, and only signing in from an invalid one", async () => {
+    history.replaceState(null, "", "/verify-email?token=verify-1");
+
+    const client = fakeClient();
+
+    client.checkEmailVerificationLink
+      .mockResolvedValueOnce("replaced")
+      .mockResolvedValueOnce("invalid");
+    await mount(client);
+
+    expect(heading()).toBe("T(authHosted.verifyEmail.refused.replaced.title)");
+    expect(control("T(authHosted.verifyEmail.resendButton)")).toBeDefined();
+
+    handles.pop()?.unmount();
+    await mount(client);
+
+    expect(heading()).toBe("T(authHosted.verifyEmail.refused.invalid.title)");
+    expect(control("T(authHosted.verifyEmail.resendButton)")).toBeUndefined();
+    expect(control("T(authHosted.common.signIn)")).toBeDefined();
+  });
+
+  it("says a link already used was verified", async () => {
+    history.replaceState(null, "", "/verify-email?token=verify-1");
+
+    const client = fakeClient();
+
+    client.checkEmailVerificationLink.mockResolvedValueOnce("verified");
+    await mount(client);
+
+    expect(heading()).toBe("T(authHosted.verifyEmail.alreadyVerifiedTitle)");
+  });
+
+  it("says at once that a reset link was used, with no form", async () => {
+    history.replaceState(null, "", "/reset-password?token=reset-1");
+
+    const client = fakeClient();
+
+    client.checkPasswordResetLink.mockResolvedValueOnce("used");
+    await mount(client);
+
+    expect(client.checkPasswordResetLink).toHaveBeenCalledWith("reset-1");
+    expect(heading()).toBe("T(authHosted.resetPassword.refused.used.title)");
+    expect(root().querySelector('input[name="password"]')).toBeNull();
+  });
+});
+
+describe("the ways an address's organization allows", () => {
+  /** The ways in on screen, by method, that show. */
+  function ways(): string[] {
+    return Array.from(root().querySelectorAll("[data-hp-way]"))
+      .filter((el) => !el.closest("[hidden]"))
+      .map((el) => el.getAttribute("data-hp-way") as string);
+  }
+
+  async function typeEmail(value: string): Promise<void> {
+    fill("email", value);
+    root()
+      .querySelector('input[name="email"]')
+      ?.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+  }
+
+  it("asks nothing until an address is left in the field, and once for it", async () => {
+    const client = fakeClient();
+
+    await mount(client);
+    fill("email", "ada@acme.test");
+
+    expect(client.resolveSso).not.toHaveBeenCalled();
+
+    await typeEmail("ada@acme.test");
+
+    expect(client.resolveSso).toHaveBeenCalledTimes(1);
+    expect(client.resolveSso).toHaveBeenCalledWith("ada@acme.test");
+  });
+
+  it("leaves every way in for an address no organization narrows", async () => {
+    const client = fakeClient();
+
+    client.resolveSso.mockResolvedValue({
+      sso_available: false,
+      allowed_methods: ["password", "email_otp"],
+    });
+    await mount(client);
+
+    const before = ways();
+
+    await typeEmail("ada@acme.test");
+
+    expect(before).toEqual(["password", "email_otp", "sso"]);
+    expect(ways()).toEqual(before);
+    expect(slotText()).toBe("");
+    expect(control("T(authHosted.login.useDifferentEmail)")).toBeUndefined();
+  });
+
+  it("names the ways left when the organization rules out the form on screen", async () => {
+    const client = fakeClient();
+
+    client.resolveSso.mockResolvedValue({
+      sso_available: false,
+      allowed_methods: ["email_otp"],
+    });
+    await mount(client);
+    await typeEmail("ada@acme.test");
+
+    // Single sign-on stays for an address with no connection.
+    expect(ways()).toEqual(["email_otp", "sso"]);
+    expect(slotText()).toBe(
+      "Your organization doesn't allow this way of signing in. Use a code.",
+    );
+    expect(control("T(authHosted.login.useDifferentEmail)")?.tagName).toBe("A");
+
+    // The way back is for someone with another address: every way in again.
+    follow("T(authHosted.login.useDifferentEmail)");
+
+    expect(inputValue("email")).toBe("");
+    expect(ways()).toEqual(["password", "email_otp", "sso"]);
+
+    await typeEmail("ada@acme.test");
+    follow("T(authHosted.login.signInWithCode)");
+    await settle();
+
+    // The step opens with the address, and asks again as the page does on
+    // loading; the code form is allowed, so nothing more is said.
+    expect(inputValue("email")).toBe("ada@acme.test");
+    expect(client.resolveSso).toHaveBeenCalledTimes(3);
+    expect(slotText()).toBe("");
+  });
+
+  it("opens single sign-on with the address when the organization requires it", async () => {
+    const client = fakeClient();
+
+    client.resolveSso.mockResolvedValue({
+      sso_available: true,
+      connection_id: "conn-1",
+      type: "saml",
+      allowed_methods: ["sso"],
+    });
+    await mount(client);
+    await typeEmail("ada@corp.test");
+
+    expect(inputValue("email")).toBe("ada@corp.test");
+    expect(root().querySelector('[data-hp-way="password"]')).toBeNull();
+    expect(root().textContent).toContain("T(authHosted.login.ssoRequiredHint)");
+    expect(client.resolveSso).toHaveBeenCalledTimes(1);
+  });
+
+  it("says when the organization allows none of the ways offered", async () => {
+    const client = fakeClient();
+
+    client.resolveSso.mockResolvedValue({
+      sso_available: true,
+      allowed_methods: [],
+    });
+    await mount(client);
+    await typeEmail("ada@corp.test");
+
+    expect(ways()).toEqual([]);
+    expect(slotText()).toBe(
+      "Your organization doesn't allow any of the ways to sign in here.",
+    );
+  });
+
+  it("asks again when the screen is drawn with the address in it, as the page does on loading", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockRejectedValueOnce(
+      new CanopyAuthError("auth.invalid_credentials", undefined, 401),
+    );
+    await mount(client);
+    await signInWithPassword();
+
+    expect(client.resolveSso).toHaveBeenCalledWith(IDENTITY.email);
+    expect(client.resolveSso).toHaveBeenCalledTimes(1);
+  });
+
+  it("changes nothing with an answer that arrives after a form was sent", async () => {
+    const client = fakeClient();
+    let answer: (route: {
+      sso_available: boolean;
+      allowed_methods: string[];
+    }) => void = () => undefined;
+
+    client.resolveSso.mockImplementationOnce(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    client.signInWithPassword.mockRejectedValueOnce(
+      new CanopyAuthError("auth.invalid_credentials", undefined, 401),
+    );
+    await mount(client);
+    await typeEmail("ada@acme.test");
+    fill("password", "wrong");
+    press("T(authHosted.login.signInButton)");
+    answer({ sso_available: false, allowed_methods: ["email_otp"] });
+    await settle();
+
+    expect(ways()).toContain("password");
+    expect(slotText()).toBe("That email or password is incorrect.");
+  });
+});
+
+describe("passkeys from the email field", () => {
+  let waiting: {
+    signal: AbortSignal;
+    resolve: (step: SignInStep) => void;
+  }[] = [];
+
+  function withConditionalMediation(available: boolean): void {
+    const credential = function PublicKeyCredential() {};
+
+    credential.isConditionalMediationAvailable = () =>
+      Promise.resolve(available);
+    vi.stubGlobal("PublicKeyCredential", credential);
+  }
+
+  function passkeyClient(answers: Partial<DirectAuthConfig> = {}) {
+    const client = fakeClient({ passkey_login_enabled: true, ...answers });
+
+    waiting = [];
+    client.signInWithPasskey.mockImplementation((options) => {
+      if (!options?.autofill) {
+        return Promise.resolve(signedIn());
+      }
+
+      return new Promise((resolve, reject) => {
+        const signal = options.signal as AbortSignal;
+
+        signal.addEventListener("abort", () =>
+          reject(new CanopyAuthError("passkey_cancelled")),
+        );
+        waiting.push({ signal, resolve });
+      });
+    });
+
+    return client;
+  }
+
+  const autofillCalls = (client: FakeClient) =>
+    client.signInWithPasskey.mock.calls.filter((call) => call[0]?.autofill);
+
+  it("offers the passkeys from the email field where the browser can", async () => {
+    withConditionalMediation(true);
+
+    const client = passkeyClient();
+
+    await mount(client, { organization: "org-1" });
+    await settle();
+
+    expect(
+      root().querySelector('input[name="email"]')?.getAttribute("autocomplete"),
+    ).toBe("username webauthn");
+    expect(autofillCalls(client)).toHaveLength(1);
+    expect(autofillCalls(client)[0]?.[0]).toMatchObject({
+      autofill: true,
+      organization: "org-1",
+    });
+  });
+
+  it("offers nothing from the field where the browser cannot, or passkeys are off", async () => {
+    withConditionalMediation(false);
+
+    const unsupported = passkeyClient();
+
+    await mount(unsupported);
+    await settle();
+
+    expect(autofillCalls(unsupported)).toHaveLength(0);
+
+    handles.pop()?.unmount();
+    withConditionalMediation(true);
+
+    const off = passkeyClient({ passkey_login_enabled: false });
+
+    await mount(off);
+    await settle();
+
+    expect(off.signInWithPasskey).not.toHaveBeenCalled();
+  });
+
+  it("cancels the field's request when the person signs in another way", async () => {
+    withConditionalMediation(true);
+
+    const client = passkeyClient();
+
+    await mount(client);
+    await settle();
+
+    const first = waiting[0];
+
+    expect(first?.signal.aborted).toBe(false);
+
+    await signInWithPassword();
+
+    expect(first?.signal.aborted).toBe(true);
+    expect(client.signInWithPassword).toHaveBeenCalledTimes(1);
+    expect(slotText()).toBe("");
+  });
+
+  it("cancels the field's request when the passkey button is pressed, and signs in with the button", async () => {
+    withConditionalMediation(true);
+
+    const client = passkeyClient();
+    const onSignedIn = vi.fn();
+
+    await mount(client, { onSignedIn });
+    await settle();
+    press("T(authHosted.login.signInWithPasskey)");
+    await settle();
+
+    expect(waiting[0]?.signal.aborted).toBe(true);
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("signs in with a passkey picked from the field", async () => {
+    withConditionalMediation(true);
+
+    const client = passkeyClient();
+    const onSignedIn = vi.fn();
+
+    await mount(client, { onSignedIn });
+    await settle();
+    waiting[0]?.resolve(signedIn());
+    await settle();
+
+    expect(onSignedIn).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "signed-in" }),
+    );
+  });
+
+  it("cancels the field's request when the form is taken out of the page", async () => {
+    withConditionalMediation(true);
+
+    const client = passkeyClient();
+    const handle = await mount(client);
+
+    await settle();
+    handle.unmount();
+
+    expect(waiting[0]?.signal.aborted).toBe(true);
+  });
+});
+
+describe("organization", () => {
+  it("reaches every sign-in method that takes one", async () => {
+    vi.stubGlobal("PublicKeyCredential", function PublicKeyCredential() {});
+
+    const client = fakeClient({
+      passkey_login_enabled: true,
+      social_providers: [
+        { slug: "google", kind: "google", display_name: "Google" },
+      ],
+    });
+
+    client.resolveSso.mockResolvedValue({
+      sso_available: true,
+      connection_id: "conn-1",
+      type: "oidc",
+    });
+    await mount(client, { organization: "org-1", returnUrl: "http://x/back" });
+    await signInWithPassword();
+
+    expect(client.signInWithPassword).toHaveBeenCalledWith(
+      expect.objectContaining({ organization: "org-1" }),
+    );
+
+    press("T(authHosted.login.signInWithPasskey)");
+    await settle();
+
+    expect(client.signInWithPasskey).toHaveBeenCalledWith({
+      organization: "org-1",
+    });
+
+    press("Continue with Google");
+    await settle();
+
+    expect(client.signInWithSocial).toHaveBeenCalledWith("google", {
+      returnUrl: "http://x/back",
+      organization: "org-1",
+    });
+  });
+
+  it("reaches the emailed code and single sign-on", async () => {
+    const first = fakeClient({ password_login_enabled: false });
+
+    await mount(first, { organization: "org-1" });
+    fill("email", IDENTITY.email);
+    press("T(authHosted.login.emailMeACode)");
+    await settle();
+    fill("code", "123456");
+    press("T(authHosted.login.verifyAndSignIn)");
+    await settle();
+
+    expect(first.signInWithEmailCode).toHaveBeenCalledWith({
+      email: IDENTITY.email,
+      code: "123456",
+      organization: "org-1",
+    });
+
+    handles.pop()?.unmount();
+
+    const second = fakeClient();
+
+    second.resolveSso.mockResolvedValue({
+      sso_available: true,
+      connection_id: "conn-1",
+      type: "saml",
+    });
+    await mount(second, { organization: "org-1" });
+    follow("T(authHosted.login.signInWithSso)");
+    fill("email", "ada@corp.test");
+    press("T(authHosted.login.continueWithSso)");
+    await settle();
+
+    expect(second.signInWithSso).toHaveBeenCalledWith({
+      connectionId: "conn-1",
+      type: "saml",
+      returnUrl: "http://localhost:3000/",
+      organization: "org-1",
+    });
+  });
+});
+
+describe("the form's language on emails", () => {
+  it("sends it with the second factor's emailed code", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce({
+      status: "mfa-required",
+      challengeToken: "challenge-1",
+      factors: ["email_otp"],
+      expiresAt: "2030-01-01T00:00:00Z",
+      identity: IDENTITY,
+    });
+    await mount(client, { language: "ar" });
+    await signInWithPassword();
+    press("T(authHosted.mfaChallenge.emailOtpSend)");
+    await settle();
+
+    expect(client.sendMfaEmailCode).toHaveBeenCalledWith("challenge-1", {
+      language: "ar",
+    });
+  });
+});
+
+describe("each control is the element the hosted page draws", () => {
+  /** The tag of the control with this text. */
+  function tagOf(label: string): string | undefined {
+    return control(label)?.tagName;
+  }
+
+  it("draws the sign-in screen's links as links, keeping the way each names", async () => {
+    await mount(fakeClient());
+
+    expect(tagOf("T(authHosted.login.forgotPassword)")).toBe("A");
+    expect(tagOf("T(authHosted.login.signInWithCode)")).toBe("A");
+    expect(tagOf("T(authHosted.login.signInWithSso)")).toBe("A");
+    expect(tagOf("T(authHosted.login.createAccount)")).toBe("A");
+    expect(
+      control("T(authHosted.login.signInWithCode)")?.getAttribute(
+        "data-hp-way",
+      ),
+    ).toBe("email_otp");
+    expect(tagOf("T(authHosted.login.signInButton)")).toBe("BUTTON");
+
+    follow("T(authHosted.login.signInWithCode)");
+
+    expect(tagOf("T(authHosted.login.usePasswordInstead)")).toBe("A");
+
+    fill("email", IDENTITY.email);
+    press("T(authHosted.login.emailMeACode)");
+    await settle();
+
+    expect(tagOf("T(authHosted.login.useDifferentEmail)")).toBe("A");
+    expect(tagOf("T(authHosted.login.resendCode)")).toBe("BUTTON");
+
+    follow("T(authHosted.login.useDifferentEmail)");
+    follow("T(authHosted.login.signInWithSso)");
+
+    expect(tagOf("T(authHosted.login.useAnotherWay)")).toBe("A");
+    expect(
+      root().querySelector("details.hp-other-factor > summary"),
+    ).not.toBeNull();
+  });
+
+  it("draws sign-up's links as links", async () => {
+    const handle = await mount(fakeClient(), { initialScreen: "sign-up" });
+
+    expect(tagOf("T(authHosted.register.signInLink)")).toBe("A");
+
+    handles.pop()?.unmount();
+    handle.unmount();
+    await mount(fakeClient({ allow_self_signup: false }), {
+      initialScreen: "sign-up",
+    });
+
+    expect(tagOf("T(authHosted.register.backToSignIn)")).toBe("A");
+  });
+
+  it("draws the form's own verification screen's way back as the button it draws", async () => {
+    await mount(fakeClient(), { initialScreen: "sign-up" });
+    fill("email", "new@acme.test");
+    fill("password", "correct horse");
+    press("T(authHosted.register.createAccountButton)");
+    await settle();
+
+    expect(tagOf("T(authHosted.common.back)")).toBe("BUTTON");
+  });
+
+  it("draws forgot and reset password's links as links", async () => {
+    await mount(fakeClient());
+    follow("T(authHosted.login.forgotPassword)");
+
+    expect(tagOf("T(authHosted.common.back)")).toBe("A");
+
+    handles.pop()?.unmount();
+    history.replaceState(null, "", "/reset-password?token=reset-1");
+
+    const client = fakeClient();
+
+    client.checkPasswordResetLink.mockResolvedValueOnce("expired");
+    await mount(client);
+
+    expect(tagOf("T(authHosted.resetPassword.requestNewLink)")).toBe("A");
+  });
+
+  it("draws the second factor's way back as a link and its methods as buttons", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce({
+      status: "mfa-required",
+      challengeToken: "challenge-1",
+      factors: ["totp", "recovery_code"],
+      expiresAt: "2030-01-01T00:00:00Z",
+      identity: IDENTITY,
+    });
+    client.verifyMfaCode.mockRejectedValueOnce(
+      new CanopyAuthError("mfa.challenge_locked", undefined, 401),
+    );
+    await mount(client);
+    await signInWithPassword();
+
+    expect(root().querySelector('[role="tab"]')?.tagName).toBe("BUTTON");
+
+    fill("code", "000000");
+    press("T(authHosted.mfaChallenge.verify)");
+    await settle();
+
+    expect(tagOf("T(authHosted.common.back)")).toBe("A");
+  });
+
+  it("draws an expired factor set-up's way back as a link, and the recovery codes' download as a link", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce({
+      status: "mfa-enrollment-required",
+      enrollmentToken: "enroll-1",
+      factors: ["totp"],
+      totp: { otpauthUri: "otpauth://totp/a", manualEntryKey: "KEY" },
+      identity: IDENTITY,
+    });
+    client.enrollTotp
+      .mockRejectedValueOnce(
+        new CanopyAuthError("mfa.enrollment_token_invalid", undefined, 401),
+      )
+      .mockResolvedValueOnce(signedIn({ recoveryCodes: ["aaaa-bbbb"] }));
+    await mount(client);
+    await signInWithPassword();
+    fill("code", "123456");
+    press("T(authHosted.mfaEnroll.verifyAndContinue)");
+    await settle();
+
+    expect(tagOf("T(authHosted.common.back)")).toBe("A");
+  });
+
+  it("leaves a link pressed while a request is out doing nothing, as a button would", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockImplementationOnce(
+      () => new Promise(() => undefined),
+    );
+    await mount(client);
+    fill("email", IDENTITY.email);
+    fill("password", "correct horse");
+    press("T(authHosted.login.signInButton)");
+    follow("T(authHosted.login.forgotPassword)");
+
+    expect(page()).toBe("login");
+  });
+});
+
+describe("an emailed link's page opened without its token", () => {
+  it("says a verification link is invalid, asking nothing", async () => {
+    history.replaceState(null, "", "/verify-email");
+
+    const client = fakeClient();
+
+    await mount(client);
+
+    expect(client.checkEmailVerificationLink).not.toHaveBeenCalled();
+    expect(heading()).toBe("T(authHosted.verifyEmail.refused.invalid.title)");
+    expect(control("T(authHosted.common.signIn)")).toBeDefined();
+  });
+
+  it("says a reset link is invalid and offers a new one", async () => {
+    history.replaceState(null, "", "/reset-password");
+
+    const client = fakeClient();
+
+    await mount(client);
+
+    expect(client.checkPasswordResetLink).not.toHaveBeenCalled();
+    expect(heading()).toBe("T(authHosted.resetPassword.refused.invalid.title)");
+    expect(control("T(authHosted.resetPassword.requestNewLink)")).toBeDefined();
+  });
+
+  it("says an invitation link is invalid", async () => {
+    history.replaceState(null, "", "/accept-invite");
+
+    const client = fakeClient();
+
+    await mount(client);
+
+    expect(client.getInvitation).not.toHaveBeenCalled();
+    expect(page()).toBe("accept-invite");
+    expect(heading()).toBe(A("invalidTitle"));
+  });
+});
+
+describe("a passkey from the email field refused", () => {
+  function autofilling(answer: () => Promise<SignInStep | null>) {
+    const credential = function PublicKeyCredential() {};
+
+    credential.isConditionalMediationAvailable = () => Promise.resolve(true);
+    vi.stubGlobal("PublicKeyCredential", credential);
+
+    const client = fakeClient({ passkey_login_enabled: true });
+
+    client.signInWithPasskey.mockImplementation((options) =>
+      options?.autofill
+        ? (answer() as Promise<SignInStep>)
+        : Promise.resolve(signedIn()),
+    );
+
+    return client;
+  }
+
+  it("says nothing when Canopy would not start the request", async () => {
+    const client = autofilling(() => Promise.resolve(null));
+
+    await mount(client);
+    await settle();
+
+    expect(page()).toBe("login");
+    expect(slotText()).toBe("");
+  });
+
+  it("says the passkey could not be used when signing in with it is refused", async () => {
+    let answered = false;
+    // The first request is refused once a passkey is picked; the next one
+    // waits for the person, as the browser's does.
+    const client = autofilling(() => {
+      if (answered) {
+        return new Promise(() => undefined);
+      }
+
+      answered = true;
+
+      return Promise.reject(
+        new CanopyAuthError("auth.invalid_credentials", undefined, 401),
+      );
+    });
+
+    await mount(client);
+    await settle();
+
+    expect(slotText()).toBe("T(authHosted.refusals.passkeyFailed)");
+  });
+});
+
+describe("an invitation for someone signed in as another person, the page's server holding the session", () => {
+  it("draws the line to sign out elsewhere and reopen, not a Sign out that cannot work", async () => {
+    history.replaceState(null, "", "/accept-invite?token=inv-1");
+
+    const client = fakeClient();
+
+    client.session = "server";
+    client.getIdentity.mockReturnValue({
+      ...IDENTITY,
+      email: "jordan@acme.test",
+    });
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({
+        intent: "grant",
+        organization_name: "Northwind",
+        signed_in_as_invitee: false,
+      }),
+    );
+    await mount(client);
+
+    expect(control(A("signOut"))).toBeUndefined();
+    expect(root().textContent).toContain(A("signOutThenReopen"));
+    expect(control(A("usePassword"))?.tagName).toBe("A");
+    expect(root().querySelectorAll("p.hp-p")).toHaveLength(1);
+  });
+});
+
+describe("invitations, as the API now answers them", () => {
+  async function open(client: FakeClient): Promise<SignInFormHandle> {
+    history.replaceState(null, "", "/accept-invite?token=inv-1");
+
+    return mount(client);
+  }
+
+  async function acceptActivate(client: FakeClient): Promise<void> {
+    await open(client);
+    fill("password", "correct horse");
+    fill("confirm_password", "correct horse");
+    press(A("submit"));
+    await settle();
+  }
+
+  it("names the day the access ended on opening, from the refusal", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockRejectedValueOnce(
+      new CanopyAuthError("invite.window_ended", undefined, 400, undefined, {
+        effective_to: "2026-10-31T00:00:00.000Z",
+      }),
+    );
+    await open(client);
+
+    expect(heading()).toBe(A("windowEndedTitle"));
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      "The access it offered ended on 31 October 2026.",
+    );
+  });
+
+  it("says the organization signs its members in with single sign-on when that is why a sign-in comes first", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({
+        intent: "grant",
+        organization_name: "Northwind",
+        role_name: "Agent",
+        proof_methods: ["session"],
+        requires_sso: true,
+      }),
+    );
+    await open(client);
+
+    expect(root().querySelector(".hp-who")?.textContent).toBe(
+      "Northwind signs its members in with single sign-on. Sign in to accept.",
+    );
+  });
+
+  it("says an Account invitation into no application leaves nowhere to sign in yet", async () => {
+    const client = fakeClient();
+
+    client.acceptInvitation.mockResolvedValueOnce(accepted({ app_name: null }));
+    await acceptActivate(client);
+
+    expect(heading()).toBe(A("title"));
+    expect(root().querySelector(".hp-alert--success")?.textContent).toBe(
+      A("successDirectoryOnly"),
+    );
+    expect(control("T(authHosted.common.signIn)")).toBeUndefined();
+  });
+
+  it("says a member with no role yet joined, and when access that starts later begins", async () => {
+    const client = fakeClient();
+
+    client.acceptInvitation.mockResolvedValueOnce(
+      accepted({
+        organization_name: "Northwind",
+        effective_from: "2099-03-01T00:00:00.000Z",
+      }),
+    );
+    await acceptActivate(client);
+
+    expect(heading()).toBe("You've joined Northwind");
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      "Your access as T(authHosted.acceptInvite.accessNoRole) starts on 1 March 2099.",
+    );
+  });
+
+  it("says when the person was already a member, with their access only when there is a role", async () => {
+    const client = fakeClient();
+
+    client.acceptInvitation.mockResolvedValueOnce(
+      accepted({
+        intent: "grant",
+        organization_name: "Northwind",
+        role_name: "Agent",
+        already_member: true,
+      }),
+    );
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({ intent: "grant", organization_name: "Northwind" }),
+    );
+    await open(client);
+    fill("password", "correct horse");
+    press(A("submit"));
+    await settle();
+
+    expect(heading()).toBe("You're already a member of Northwind");
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      "Your access as Agent at Northwind has been added.",
+    );
+
+    handles.pop()?.unmount();
+
+    const noRole = fakeClient();
+
+    noRole.acceptInvitation.mockResolvedValueOnce(
+      accepted({ organization_name: "Northwind", already_member: true }),
+    );
+    await acceptActivate(noRole);
+
+    expect(heading()).toBe("You're already a member of Northwind");
+    expect(root().querySelector(".hp-sub")).toBeNull();
+  });
+
+  it("says a new password outside the policy's length in the hosted words, on the field", async () => {
+    const client = fakeClient();
+
+    client.acceptInvitation.mockRejectedValueOnce(
+      new CanopyAuthError("auth.password_length", undefined, 400),
+    );
+    await acceptActivate(client);
+
+    expect(slotText()).toBe("Choose a password of 8 to 64 characters.");
+    expect(root().querySelector(".hp-field-error")?.textContent).toBe(
+      A("chooseDifferent"),
+    );
+  });
+
+  it("sends an existing password of any length, and says a wrong one for an organization on the field", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({ intent: "grant", organization_name: "Northwind" }),
+    );
+    client.acceptInvitation.mockRejectedValueOnce(
+      new CanopyAuthError("invite.grant_password_mismatch", undefined, 403),
+    );
+    await open(client);
+
+    const password = root().querySelector<HTMLInputElement>(
+      'input[name="password"]',
+    );
+
+    expect(password?.hasAttribute("minlength")).toBe(false);
+    expect(password?.hasAttribute("maxlength")).toBe(false);
+
+    fill("password", "abc");
+    press(A("submit"));
+    await settle();
+
+    expect(client.acceptInvitation).toHaveBeenCalledWith({
+      token: "inv-1",
+      password: "abc",
+      language: "en",
+    });
+    expect(slotText()).toBe(
+      "That password is incorrect. Enter the password you already use to sign in.",
+    );
+    expect(root().querySelector(".hp-field-error")?.textContent).toBe(
+      A("checkPassword"),
+    );
+  });
+});
+
+describe("words the sign-in form's text now carries", () => {
+  it("says single sign-on is unavailable in the required step's own words", async () => {
+    const client = fakeClient();
+
+    client.resolveSso.mockResolvedValueOnce({
+      sso_available: true,
+      connection_id: "conn-1",
+      type: "saml",
+      allowed_methods: ["sso"],
+    });
+    await mount(client);
+    fill("email", "ada@corp.test");
+    root()
+      .querySelector('input[name="email"]')
+      ?.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    press("T(authHosted.login.continueWithSso)");
+    await settle();
+
+    expect(root().querySelector(".hp-field-error")?.textContent).toBe(
+      "T(authHosted.login.ssoRequiredUnavailable)",
+    );
+  });
+
+  it("says an ended second-factor challenge expired", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce({
+      status: "mfa-required",
+      challengeToken: "challenge-1",
+      factors: ["totp"],
+      expiresAt: "2030-01-01T00:00:00Z",
+      identity: IDENTITY,
+    });
+    client.verifyMfaCode.mockRejectedValueOnce(
+      new CanopyAuthError("mfa.challenge_invalid", undefined, 401),
+    );
+    await mount(client);
+    await signInWithPassword();
+    fill("code", "000000");
+    press("T(authHosted.mfaChallenge.verify)");
+    await settle();
+
+    expect(slotText()).toBe("T(authHosted.mfaChallenge.expired)");
+    expect(root().querySelector("form")).toBeNull();
+  });
+});
+
+describe("an invitation opened while the session is still being restored", () => {
+  const GRANT = {
+    intent: "grant" as const,
+    organization_name: "Northwind",
+    role_name: "Agent",
+  };
+  const MAYA = { ...IDENTITY, email: "maya@acme.test" };
+
+  /** A client whose invitation answers as the API does: with the token of whoever is signed in. */
+  function inviteClient() {
+    const client = fakeClient();
+
+    client.getInvitation.mockImplementation(() => {
+      const identity = client.getIdentity();
+
+      return Promise.resolve(
+        invitation({
+          ...GRANT,
+          ...(identity
+            ? { signed_in_as_invitee: identity.email === "maya@acme.test" }
+            : {}),
+        }),
+      );
+    });
+
+    return client;
+  }
+
+  function signInAsMaya(client: FakeClient): void {
+    client.getIdentity.mockReturnValue(MAYA);
+    client.status = "signed-in";
+    client.changed();
+  }
+
+  function onInviteeScreen(): boolean {
+    return (
+      root().querySelector(".hp-who--ok") !== null &&
+      root().querySelector('input[name="password"]') === null
+    );
+  }
+
+  beforeEach(() => {
+    history.replaceState(null, "", "/accept-invite?token=inv-1");
+  });
+
+  it("asks nothing until the restore the page shares settles, then reads it once with the session", async () => {
+    const client = inviteClient();
+    let restore: () => void = () => undefined;
+
+    client.status = "loading";
+    client.start.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          restore = () => {
+            client.getIdentity.mockReturnValue(MAYA);
+            client.status = "signed-in";
+            resolve({ status: "signed-out" as const });
+          };
+        }),
+    );
+
+    const handle = mountSignIn(host, {
+      client: client as unknown as CanopyDirectClient,
+    });
+
+    handles.push(handle);
+    await settle();
+
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(client.getInvitation).not.toHaveBeenCalled();
+
+    restore();
+    client.changed();
+    await handle.ready;
+    await settle();
+
+    expect(client.getInvitation).toHaveBeenCalledTimes(1);
+    expect(onInviteeScreen()).toBe(true);
+  });
+
+  it("reads it once when the session was restored before the form opened", async () => {
+    const client = inviteClient();
+
+    client.getIdentity.mockReturnValue(MAYA);
+    client.status = "signed-in";
+    await mount(client);
+    await settle();
+
+    expect(client.start).not.toHaveBeenCalled();
+    expect(client.getInvitation).toHaveBeenCalledTimes(1);
+    expect(onInviteeScreen()).toBe(true);
+  });
+
+  it("reads it once more when the session arrives while the first answer is on its way", async () => {
+    const client = inviteClient();
+    let answer: () => void = () => undefined;
+
+    client.getInvitation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = () => resolve(invitation(GRANT));
+        }),
+    );
+
+    const handle = mountSignIn(host, {
+      client: client as unknown as CanopyDirectClient,
+    });
+
+    handles.push(handle);
+    await settle();
+    signInAsMaya(client);
+    answer();
+    await handle.ready;
+    await settle();
+
+    expect(client.getInvitation).toHaveBeenCalledTimes(2);
+    expect(onInviteeScreen()).toBe(true);
+  });
+
+  it("reads it once more when the session arrives after the screen is drawn", async () => {
+    const client = inviteClient();
+
+    await mount(client);
+
+    expect(root().querySelector('input[name="password"]')).not.toBeNull();
+
+    signInAsMaya(client);
+    await settle();
+
+    expect(client.getInvitation).toHaveBeenCalledTimes(2);
+    expect(onInviteeScreen()).toBe(true);
+
+    // The same session told of again reads nothing more.
+    client.changed();
+    await settle();
+
+    expect(client.getInvitation).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("passkeys from the email field, once someone is signed in", () => {
+  function autofillClient() {
+    const credential = function PublicKeyCredential() {};
+
+    credential.isConditionalMediationAvailable = () => Promise.resolve(true);
+    vi.stubGlobal("PublicKeyCredential", credential);
+
+    const client = fakeClient({ passkey_login_enabled: true });
+    const waiting: ((step: SignInStep) => void)[] = [];
+
+    client.signInWithPasskey.mockImplementation((options) => {
+      if (!options?.autofill) {
+        return Promise.resolve(signedIn());
+      }
+
+      return new Promise((resolve, reject) => {
+        options.signal?.addEventListener("abort", () =>
+          reject(new CanopyAuthError("passkey_cancelled")),
+        );
+        waiting.push(resolve);
+      });
+    });
+
+    return { client, waiting };
+  }
+
+  /** How many times the email field asked Canopy for a passkey request (`login/passkey/options`). */
+  const offered = (client: FakeClient) =>
+    client.signInWithPasskey.mock.calls.filter((call) => call[0]?.autofill)
+      .length;
+
+  /** The session the client now holds, as a sign-in leaves it. */
+  const holdSession = (client: FakeClient) => () => {
+    client.status = "signed-in";
+    client.changed();
+  };
+
+  /** The app signs the person out: the session ends and the sign-in screen is drawn again. */
+  async function signOutFromApp(client: FakeClient): Promise<void> {
+    client.status = "signed-out";
+    client.changed();
+    await settle();
+  }
+
+  it("asks for no passkey after one picked from the field signs in, and again only once signed out", async () => {
+    const { client, waiting } = autofillClient();
+
+    await mount(client, { onSignedIn: holdSession(client) });
+    await settle();
+
+    expect(offered(client)).toBe(1);
+
+    waiting[0]?.(signedIn());
+    await settle();
+
+    expect(page()).toBe("login");
+    expect(offered(client)).toBe(1);
+
+    await signOutFromApp(client);
+
+    expect(offered(client)).toBe(2);
+  });
+
+  it("asks for no passkey after the passkey button signs in, and again only once signed out", async () => {
+    const { client } = autofillClient();
+
+    await mount(client, { onSignedIn: holdSession(client) });
+    await settle();
+    press("T(authHosted.login.signInWithPasskey)");
+    await settle();
+
+    expect(offered(client)).toBe(1);
+
+    await signOutFromApp(client);
+
+    expect(offered(client)).toBe(2);
+  });
+
+  it("asks for no passkey after a password signs in, even with a client that never says so, and again only once signed out", async () => {
+    const { client } = autofillClient();
+
+    // This client's snapshot stays signed out: the form's own record of the
+    // sign-in is what holds the field back.
+    await mount(client);
+    await settle();
+    await signInWithPassword();
+
+    expect(offered(client)).toBe(1);
+
+    await signOutFromApp(client);
+
+    expect(offered(client)).toBe(2);
+  });
+
+  it("asks for no passkey after a second factor finishes the sign-in", async () => {
+    const { client } = autofillClient();
+
+    client.signInWithPassword.mockResolvedValueOnce({
+      status: "mfa-required",
+      challengeToken: "challenge-1",
+      factors: ["totp"],
+      expiresAt: "2030-01-01T00:00:00Z",
+      identity: IDENTITY,
+    });
+    await mount(client, { onSignedIn: holdSession(client) });
+    await settle();
+    await signInWithPassword();
+    fill("code", "123456");
+    press("T(authHosted.mfaChallenge.verify)");
+    await settle();
+
+    expect(page()).toBe("login");
+    expect(offered(client)).toBe(1);
+  });
+
+  it("asks for none while the session is signed in or still being restored, and once it settles signed out", async () => {
+    const restoring = autofillClient().client;
+
+    restoring.status = "loading";
+    await mount(restoring);
+    await settle();
+
+    expect(offered(restoring)).toBe(0);
+
+    restoring.status = "signed-out";
+    restoring.changed();
+    await settle();
+
+    expect(offered(restoring)).toBe(1);
+
+    handles.pop()?.unmount();
+
+    const signedInAlready = autofillClient().client;
+
+    signedInAlready.status = "signed-in";
+    await mount(signedInAlready);
+    await settle();
+
+    expect(offered(signedInAlready)).toBe(0);
+  });
+});
+
+describe("the session's state when the form opens", () => {
+  function conditional(): void {
+    const credential = function PublicKeyCredential() {};
+
+    credential.isConditionalMediationAvailable = () => Promise.resolve(true);
+    vi.stubGlobal("PublicKeyCredential", credential);
+  }
+
+  /** Requests from the email field (`login/passkey/options`). */
+  const offered = (client: FakeClient) =>
+    client.signInWithPasskey.mock.calls.filter((call) => call[0]?.autofill)
+      .length;
+
+  it("restores the session itself when the app never does, then offers a passkey from the field once", async () => {
+    conditional();
+
+    const client = fakeClient({ passkey_login_enabled: true });
+    let settleSession: () => void = () => undefined;
+
+    client.signInWithPasskey.mockImplementation(
+      () => new Promise<SignInStep>(() => undefined),
+    );
+    client.status = "loading";
+    client.start.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          settleSession = () => {
+            client.status = "signed-out";
+            client.changed();
+            resolve({ status: "signed-out" as const });
+          };
+        }),
+    );
+
+    const handle = mountSignIn(host, {
+      client: client as unknown as CanopyDirectClient,
+    });
+
+    handles.push(handle);
+    await settle();
+
+    // Nothing is drawn, and no passkey asked for, until the session is known.
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(root().querySelector("h1")).toBeNull();
+    expect(offered(client)).toBe(0);
+
+    settleSession();
+    await handle.ready;
+    await settle();
+
+    expect(page()).toBe("login");
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(offered(client)).toBe(1);
+  });
+
+  it("draws the sign-in screen, calls nothing back and asks for no passkey when the session settles signed in", async () => {
+    conditional();
+
+    const client = fakeClient({ passkey_login_enabled: true });
+    const onSignedIn = vi.fn();
+
+    client.status = "loading";
+    client.start.mockImplementation(() => {
+      client.status = "signed-in";
+      client.getIdentity.mockReturnValue(IDENTITY);
+
+      return Promise.resolve({ ...signedIn(), returnTo: undefined } as never);
+    });
+    await mount(client, { onSignedIn });
+    await settle();
+
+    expect(page()).toBe("login");
+    expect(heading()).toBe("Sign in");
+    expect(onSignedIn).not.toHaveBeenCalled();
+    expect(offered(client)).toBe(0);
+  });
+});
+
+describe("one restore, shared with the page", () => {
+  /** A real client over a stand-in Direct API, counting each refresh it sends. */
+  function counted(session: "browser" | "server") {
+    let refreshes = 0;
+    let answerRefresh: () => void = () => undefined;
+    const answer = (data: unknown, status = 200) =>
+      new Response(JSON.stringify(status === 200 ? { data } : data), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      });
+    const fetch = vi.fn((input: string | URL | Request) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      const route = (url.split("?")[0] as string).split(
+        "/v1/identity/auth/",
+      )[1];
+
+      if (route === "refresh") {
+        refreshes += 1;
+
+        // Held until the test lets it go, so the page's and the form's
+        // asking overlap.
+        return new Promise<Response>((resolve) => {
+          answerRefresh = () =>
+            resolve(
+              answer(
+                { error: { code: "auth.refresh_token_missing", message: "" } },
+                401,
+              ),
+            );
+        });
+      }
+
+      const answers: Record<string, unknown> = {
+        config: config(),
+        "config/text": {
+          ...text(),
+          texts: { "authHosted.login.signInHeading": "Sign in" },
+        },
+        "config/css": { root_class: "hp-root", css: CSS },
+      };
+
+      return Promise.resolve(answer(answers[route ?? ""]));
+    });
+    // On the page's own site, as the session cookie needs.
+    const client = createCanopyDirectClient({
+      publishableKey: "pk_test_1",
+      baseUrl: "/auth/direct",
+      session,
+      fetch,
+    });
+
+    return {
+      client,
+      refreshes: () => refreshes,
+      answerRefresh: () => answerRefresh(),
+    };
+  }
+
+  it("sends one refresh when the page has already started restoring the session", async () => {
+    const { client, refreshes, answerRefresh } = counted("browser");
+    const restored = client.start();
+    const handle = mountSignIn(host, { client });
+
+    handles.push(handle);
+    await settle();
+    answerRefresh();
+    await restored;
+    await handle.ready;
+
+    expect(refreshes()).toBe(1);
+    expect(heading()).toBe("Sign in");
+  });
+
+  it("sends one refresh when the page never restores the session itself", async () => {
+    const { client, refreshes, answerRefresh } = counted("browser");
+    const handle = mountSignIn(host, { client });
+
+    handles.push(handle);
+    await settle();
+    answerRefresh();
+    await handle.ready;
+
+    expect(refreshes()).toBe(1);
+    expect(client.getSnapshot().status).toBe("signed-out");
+  });
+
+  it("sends no refresh at all when the page's server holds the session", async () => {
+    const { client, refreshes } = counted("server");
+    const handle = mountSignIn(host, { client });
+
+    handles.push(handle);
+    await handle.ready;
+
+    expect(refreshes()).toBe(0);
+    expect(client.getSnapshot().status).toBe("signed-out");
+    expect(heading()).toBe("Sign in");
+  });
+});
+
+describe("every way in tells the page once", () => {
+  type Order = "before" | "after";
+
+  /**
+   * A sign-in answering `step`, with the client reporting the new session
+   * `order` its promise resolves: before, as the Direct API client does
+   * (it holds the session, then answers), or after.
+   */
+  function answering<T>(client: FakeClient, step: T, order: Order) {
+    return (): Promise<T> => {
+      const open = () => {
+        client.status = "signed-in";
+        client.changed();
+      };
+
+      if (order === "before") {
+        open();
+
+        return Promise.resolve(step);
+      }
+
+      setTimeout(open, 0);
+
+      return Promise.resolve(step);
+    };
+  }
+
+  function conditional(available: boolean): void {
+    const credential = function PublicKeyCredential() {};
+
+    credential.isConditionalMediationAvailable = () =>
+      Promise.resolve(available);
+    vi.stubGlobal("PublicKeyCredential", credential);
+  }
+
+  const MFA: SignInStep = {
+    status: "mfa-required",
+    challengeToken: "challenge-1",
+    factors: ["totp"],
+    expiresAt: "2030-01-01T00:00:00Z",
+    identity: IDENTITY,
+  };
+  const ENROLL: SignInStep = {
+    status: "mfa-enrollment-required",
+    enrollmentToken: "enroll-1",
+    factors: ["totp"],
+    totp: { otpauthUri: "otpauth://totp/a", manualEntryKey: "KEY" },
+    identity: IDENTITY,
+  };
+
+  interface Way {
+    name: string;
+    /** The step the way in finishes with. */
+    step: SignInStep;
+    config?: Partial<DirectAuthConfig>;
+    /** Before mounting: the address the page opens on, the stand-in's answers. */
+    arrange?: (client: FakeClient, order: Order, step: SignInStep) => void;
+    /** After mounting: what the person does. */
+    act: (client: FakeClient, order: Order, step: SignInStep) => Promise<void>;
+  }
+
+  const WAYS: Way[] = [
+    {
+      name: "password",
+      step: signedIn(),
+      arrange: (client, order, step) => {
+        client.signInWithPassword.mockImplementation(
+          answering(client, step, order),
+        );
+      },
+      act: () => signInWithPassword(),
+    },
+    {
+      name: "emailed code",
+      step: signedIn(),
+      config: { password_login_enabled: false },
+      arrange: (client, order, step) => {
+        client.signInWithEmailCode.mockImplementation(
+          answering(client, step, order),
+        );
+      },
+      act: async () => {
+        fill("email", IDENTITY.email);
+        press("T(authHosted.login.emailMeACode)");
+        await settle();
+        fill("code", "123456");
+        press("T(authHosted.login.verifyAndSignIn)");
+        await settle();
+      },
+    },
+    {
+      name: "passkey button",
+      step: signedIn(),
+      config: { passkey_login_enabled: true },
+      arrange: (client, order, step) => {
+        conditional(false);
+        client.signInWithPasskey.mockImplementation(
+          answering(client, step, order),
+        );
+      },
+      act: async () => {
+        press("T(authHosted.login.signInWithPasskey)");
+        await settle();
+      },
+    },
+    {
+      name: "passkey picked from the email field",
+      step: signedIn(),
+      config: { passkey_login_enabled: true },
+      arrange: (client, order, step) => {
+        conditional(true);
+        client.signInWithPasskey.mockImplementation((options) =>
+          options?.autofill
+            ? // The authenticator answers the field's request on its own.
+              answering(client, step, order)()
+            : Promise.resolve(signedIn()),
+        );
+      },
+      act: () => settle(),
+    },
+    {
+      name: "social or SSO return redeemed by start()",
+      step: signedIn(),
+      arrange: (client, order, step) => {
+        history.replaceState(null, "", "/?sso_token=t-1&state=s-1");
+        client.start.mockImplementation(() =>
+          answering(client, { ...step, returnTo: undefined } as never, order)(),
+        );
+      },
+      act: () => settle(),
+    },
+    {
+      name: "second factor",
+      step: signedIn({ deviceRemembered: false }),
+      arrange: (client, order, step) => {
+        client.signInWithPassword.mockResolvedValue(MFA);
+        client.verifyMfaCode.mockImplementation(answering(client, step, order));
+      },
+      act: async () => {
+        await signInWithPassword();
+        fill("code", "123456");
+        press("T(authHosted.mfaChallenge.verify)");
+        await settle();
+      },
+    },
+    {
+      name: "first factor enrolled during sign-in",
+      step: signedIn({ recoveryCodes: ["aaaa-bbbb"] }),
+      arrange: (client, order, step) => {
+        client.signInWithPassword.mockResolvedValue(ENROLL);
+        client.enrollTotp.mockImplementation(answering(client, step, order));
+      },
+      act: async () => {
+        await signInWithPassword();
+        fill("code", "123456");
+        press("T(authHosted.mfaEnroll.verifyAndContinue)");
+        await settle();
+        (
+          root().querySelector('input[name="acknowledged"]') as HTMLInputElement
+        ).checked = true;
+        press("T(authHosted.recoveryCodes.continue)");
+        await settle();
+      },
+    },
+    {
+      name: "SSO recovery code",
+      step: signedIn(),
+      arrange: (client, order, step) => {
+        client.signInWithSsoRecoveryCode.mockImplementation(
+          answering(client, step, order),
+        );
+      },
+      act: async () => {
+        follow("T(authHosted.login.signInWithSso)");
+
+        const recovery = root().querySelector(
+          "details.hp-other-factor form",
+        ) as HTMLFormElement;
+
+        fill("email", IDENTITY.email, recovery);
+        fill("code", "ABCD-EFGH", recovery);
+        recovery.requestSubmit();
+        await settle();
+      },
+    },
+  ];
+
+  const CASES = WAYS.flatMap((way) =>
+    (["before", "after"] as const).map((order) => ({ ...way, order })),
+  );
+
+  it.each(CASES)(
+    "$name, the session reported $order the answer: onSignedIn and the event once each, with its step",
+    async ({ step, config: answers, arrange, act, order }) => {
+      const client = fakeClient(answers);
+      const onSignedIn = vi.fn();
+      const heard = vi.fn();
+
+      host.addEventListener(SIGNED_IN_EVENT, heard);
+      arrange?.(client, order, step);
+      await mount(client, { onSignedIn });
+      await act(client, order, step);
+      await settle();
+
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+      expect(onSignedIn).toHaveBeenCalledWith(step);
+      expect(heard).toHaveBeenCalledTimes(1);
+      expect((heard.mock.calls[0]?.[0] as CustomEvent).detail).toEqual(step);
+    },
+  );
 });

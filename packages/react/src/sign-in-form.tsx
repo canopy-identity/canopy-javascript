@@ -47,8 +47,8 @@ interface Mounted {
  * API by `mountSignIn` from `@canopy-io/browser/sign-in-form`. It mounts once
  * the element is in the page and unmounts with the component. A new
  * `language` or `initialScreen` is passed to the form where it stands; a new
- * client, publishable key, base URL, `appearance` or `returnUrl` mounts it
- * again.
+ * client, publishable key, base URL, `appearance`, `returnUrl` or
+ * `organization` mounts it again, as the form's handle cannot change them.
  *
  * Renders the empty element (with the fallback) on the server and does
  * nothing there: the form mounts in an effect.
@@ -62,6 +62,7 @@ export function SignInForm(props: SignInFormProps): ReactNode {
     initialScreen,
     appearance,
     returnUrl,
+    organization,
     className,
     style,
     id,
@@ -96,6 +97,7 @@ export function SignInForm(props: SignInFormProps): ReactNode {
         : { initialScreen: now.initialScreen }),
       ...(now.appearance === undefined ? {} : { appearance: now.appearance }),
       ...(returnUrl === undefined ? {} : { returnUrl }),
+      ...(organization === undefined ? {} : { organization }),
       onSignedIn: (step) => latest.current.onSignedIn?.(step),
       onScreenChange: (screen) => latest.current.onScreenChange?.(screen),
     });
@@ -123,7 +125,7 @@ export function SignInForm(props: SignInFormProps): ReactNode {
       handle.unmount();
       setDrawn(false);
     };
-  }, [client, publishableKey, baseUrl, look, returnUrl]);
+  }, [client, publishableKey, baseUrl, look, returnUrl, organization]);
 
   useEffect(() => {
     const current = mounted.current;

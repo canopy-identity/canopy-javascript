@@ -77,13 +77,6 @@ export class Words {
     return interpolate(value, vars);
   }
 
-  /** The text for `key`, or for `fallback` when the Environment's text has no `key`. */
-  getOr(key: string, fallback: string, vars?: Vars): string {
-    return key in this.text.texts
-      ? this.get(key, vars)
-      : this.get(fallback, vars);
-  }
-
   /**
    * What the form says when a request is refused: the sentence for the
    * refusal's code, the generic one for a code it has none for or for a

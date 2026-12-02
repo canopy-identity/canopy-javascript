@@ -6,6 +6,7 @@ import {
   type AccountSessionsPage,
   AccountCalls,
   type EmailVerificationLinkState,
+  type AcceptedInvitation,
   type FactorEnrolled,
   type InvitationInfo,
   type LinkedAccount,
@@ -451,6 +452,11 @@ export class CanopyDirectClient {
     return this.#publicBaseUrl;
   }
 
+  /** Who keeps the session: this object (`"browser"`) or the page's own server (`"server"`). */
+  get session(): "browser" | "server" {
+    return this.#serverHeld ? "server" : "browser";
+  }
+
   /**
    * Run when the app loads. Redeems a social or SSO sign-in the browser has
    * just come back from; otherwise restores the session with one refresh,
@@ -689,18 +695,53 @@ export class CanopyDirectClient {
   /**
    * Sign in with a passkey: the browser offers the passkeys it holds for the
    * Environment, and the one the person picks signs Canopy's challenge.
+   *
+   * With `autofill`, the browser offers them from the email field (its
+   * `autocomplete` names `webauthn`) instead of in a prompt, and the call
+   * waits until one is picked or `signal` cancels it. Nothing is offered
+   * when Canopy refuses to start the request, or cannot be reached: the
+   * call then answers `null`, as nothing the person did failed. A refused
+   * sign-in with the passkey they picked still throws.
    */
+  signInWithPasskey(options: {
+    /** Sign straight into this organization (its id). */
+    organization?: string;
+    autofill: true;
+    signal?: AbortSignal;
+  }): Promise<SignInStep | null>;
+  signInWithPasskey(options?: {
+    /** Sign straight into this organization (its id). */
+    organization?: string;
+  }): Promise<SignInStep>;
   async signInWithPasskey(
-    options: { organization?: string } = {},
-  ): Promise<SignInStep> {
-    const { data } = await this.#call("login/passkey/options", {
-      body: { publishable_key: this.#publishableKey },
-    });
-    const { passkey_token, options: request } = data as {
+    options: {
+      organization?: string;
+      autofill?: boolean;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<SignInStep | null> {
+    let started: Answer;
+
+    try {
+      started = await this.#call("login/passkey/options", {
+        body: { publishable_key: this.#publishableKey },
+      });
+    } catch (caught) {
+      if (options.autofill) {
+        return null;
+      }
+
+      throw caught;
+    }
+
+    const { passkey_token, options: request } = started.data as {
       passkey_token: string;
       options: RequestOptionsJSON;
     };
-    const response = await getAssertion(this.#webAuthn(), request);
+    const response = await getAssertion(this.#webAuthn(), request, {
+      ...(options.autofill ? { conditional: true } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
 
     return this.#signIn(
       "login/passkey/verify",
@@ -1523,16 +1564,33 @@ export class CanopyDirectClient {
     return this.#account.unlinkSocialAccount(linkId, options);
   }
 
-  /** The invitation with `token`, from its email's link: what it grants, and how it may be accepted. */
-  getInvitation(token: string): Promise<InvitationInfo> {
-    return this.#account.getInvitation(token);
+  /**
+   * The invitation with `token`, from its email's link: what it grants, and
+   * how it may be accepted. While someone is signed in here, their access
+   * token goes with it, so `signed_in_as_invitee` says whether they are the
+   * invited person.
+   */
+  async getInvitation(token: string): Promise<InvitationInfo> {
+    const bearer =
+      !this.#serverHeld && this.#session ? await this.getAccessToken() : null;
+    const { data } = await this.#call("invite-info", {
+      body: { token },
+      // The page's server adds the session it holds, by its own cookie.
+      cookie: this.#serverHeld,
+      ...(bearer ? { token: bearer } : {}),
+    });
+
+    return data as InvitationInfo;
   }
 
   /**
    * Accept an invitation. By its `intent`: `activate` takes the names and a
    * new password, `password_reset` a new password, `add_to_app` and `grant`
    * the existing password, or nothing while the invited person is signed in
-   * here, whose session then proves it.
+   * here, whose session then proves it. Answers with what accepting did,
+   * which the success screen is worded from. A new password outside the
+   * policy's length is refused with `auth.password_length`; an existing
+   * one is checked whatever its length.
    */
   async acceptInvitation(acceptance: {
     token: string;
@@ -1541,11 +1599,10 @@ export class CanopyDirectClient {
     password?: string;
     /** The language the form is shown in: a new person keeps it, and the emails are written in it. */
     language?: string;
-  }): Promise<void> {
+  }): Promise<AcceptedInvitation> {
     const token =
       !this.#serverHeld && this.#session ? await this.getAccessToken() : null;
-
-    await this.#call("accept-invite", {
+    const { data } = await this.#call("accept-invite", {
       body: {
         token: acceptance.token,
         first_name: acceptance.firstName,
@@ -1557,6 +1614,8 @@ export class CanopyDirectClient {
       cookie: this.#serverHeld,
       ...(token ? { token } : {}),
     });
+
+    return data as AcceptedInvitation;
   }
 
   /**

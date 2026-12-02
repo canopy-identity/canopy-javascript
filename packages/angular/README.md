@@ -137,7 +137,7 @@ export class SignInPage {
 }
 ```
 
-The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session, and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
+The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session before its own first read and to get the result of a social or SSO return (the form shares that run, and restores the session itself if the app has not), and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
 
 ## API
 
@@ -165,7 +165,7 @@ The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the g
 
 **Component**
 
-- `<canopy-sign-in-form>` (`CanopySignInFormComponent` from `@canopy-io/angular/sign-in-form`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
+- `<canopy-sign-in-form>` (`CanopySignInFormComponent` from `@canopy-io/angular/sign-in-form`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `organization`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
 
 ## Permissions
 

@@ -64,15 +64,22 @@ export function refusalOf(
   response: Response,
   parsed: unknown,
 ): CanopyAuthError {
-  const failure = (parsed as { error?: { code?: string; message?: string } })
-    .error;
+  const failure = (
+    parsed as {
+      error?: { code?: string; message?: string; data?: unknown };
+    }
+  ).error;
   const retryAfter = Number(response.headers.get("retry-after"));
+  const data = failure?.data;
 
   return new CanopyAuthError(
     failure?.code ?? "server_error",
     failure?.message,
     response.status,
     Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    typeof data === "object" && data !== null && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : undefined,
   );
 }
 

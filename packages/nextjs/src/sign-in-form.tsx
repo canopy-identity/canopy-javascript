@@ -2,6 +2,7 @@ import { createCanopyDirectClient } from "@canopy-io/browser";
 import type {
   MountSignInOptions,
   SignedInStep,
+  SignInScreen,
 } from "@canopy-io/browser/sign-in-form";
 import { SignInForm as EmbeddedSignInForm } from "@canopy-io/react/sign-in-form";
 import { useRouter } from "next/navigation";
@@ -27,10 +28,23 @@ export interface SignInFormProps extends SignInFormConfig {
   returnTo?: string;
   language?: string;
   initialScreen?: "sign-in" | "sign-up";
+  /**
+   * Sign straight into this organization (its id), on every way in that
+   * takes one. The proxy passes it on with each sign-in. A new one mounts
+   * the form again.
+   */
+  organization?: string;
   /** Published `--hp-*` tokens set on the form's root. */
   appearance?: NonNullable<MountSignInOptions["appearance"]>;
+  /**
+   * Where a social or SSO sign-in comes back to: one of the Environment's
+   * redirect URLs. Default: this page, without its query.
+   */
+  returnUrl?: string;
   /** Called after a sign-in in place of going to `returnTo`. */
   onSignedIn?: (step: SignedInStep) => void;
+  /** The form moved to another screen. */
+  onScreenChange?: (screen: SignInScreen) => void;
   /** Shown until the form has drawn its first screen. */
   fallback?: ReactNode;
   className?: string;

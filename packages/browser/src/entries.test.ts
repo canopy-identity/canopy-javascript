@@ -93,6 +93,10 @@ function fakeClient(signInWithPassword: () => Promise<never>) {
       }),
     getCss: () => Promise.resolve({ root_class: "hp-root", css: null }),
     start: () => Promise.resolve({ status: "signed-out" }),
+    subscribe: () => () => undefined,
+    getSnapshot: () => ({ status: "signed-out" }),
+    getIdentity: () => null,
+    resolveSso: () => Promise.resolve({ sso_available: false }),
     signInWithPassword,
   };
 }

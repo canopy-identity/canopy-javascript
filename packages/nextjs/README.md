@@ -135,7 +135,7 @@ After a sign-in the form goes to `returnTo` and refreshes the route, so server c
 
 **Sign-in form** (`@canopy-io/nextjs/sign-in-form`)
 
-- `<SignInForm>` takes `signInFormProps()` and `returnTo` (a path on this site; anything else goes to `/`), plus `onSignedIn`, `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `fallback` and `className`. Rendering again sends nothing.
+- `<SignInForm>` takes `signInFormProps()` and `returnTo` (a path on this site; anything else goes to `/`), plus `onSignedIn`, `onScreenChange`, `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `organization` (an organization's id to sign straight into; the proxy passes it on with each sign-in), `appearance` (published `--hp-*` tokens), `returnUrl` (where a social or SSO sign-in comes back to, one of the Environment's redirect URLs), `fallback` and `className`. Rendering again sends nothing.
 
 **Client** (`@canopy-io/nextjs/client`)
 

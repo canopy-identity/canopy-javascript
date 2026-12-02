@@ -256,6 +256,30 @@ describe("the direct route", () => {
     expect(directCalls()).toHaveLength(FORWARDED.length);
   });
 
+  it("passes on the organization a sign-in names, on each sign-in that takes one", async () => {
+    const proxy = canopyProxy();
+
+    canopy.directAnswer = () => Promise.resolve(json({ data: { ok: true } }));
+
+    for (const route of [
+      "login",
+      "login/email-otp/verify",
+      "login/passkey/verify",
+      "sso/authenticate",
+    ]) {
+      await proxy(
+        post(`/auth/direct/v1/identity/auth/${route}`, {
+          email: "maya@acme.io",
+          organization: "org_1",
+        }),
+      );
+
+      expect(canopy.requests.at(-1)?.json).toMatchObject({
+        organization: "org_1",
+      });
+    }
+  });
+
   it("answers 404 to anything not on the list, refresh and logout included, and sends nothing", async () => {
     const proxy = canopyProxy();
 

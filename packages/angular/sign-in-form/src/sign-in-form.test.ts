@@ -56,6 +56,7 @@ vi.mock("@canopy-io/browser/sign-in-form", async (importOriginal) => {
       [initialScreen]="initialScreen()"
       [appearance]="appearance()"
       [returnUrl]="returnUrl()"
+      [organization]="organization()"
       (screenChange)="shown.set($event)"
     />
     <p id="shown">{{ shown() }}</p>
@@ -70,6 +71,7 @@ class Host {
   readonly appearance =
     signal<Form.MountSignInOptions["appearance"]>(undefined);
   readonly returnUrl = signal<string | undefined>(undefined);
+  readonly organization = signal<string | undefined>(undefined);
   readonly shown = signal<Form.SignInScreen | null>(null);
 }
 
@@ -259,6 +261,33 @@ describe("CanopySignInFormComponent", () => {
     expect(mounts[3]?.options.returnUrl).toBe(
       "https://app.acme.test/signed-in",
     );
+    expect(forms()).toHaveLength(1);
+  });
+
+  it("signs straight into the organization it is given, and mounts again, once, for another", async () => {
+    vi.stubGlobal("fetch", vi.fn(api.fetch));
+
+    const page = host();
+
+    page.publishableKey.set(KEY);
+    page.baseUrl.set(BASE);
+    page.organization.set("org-1");
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]?.options.organization).toBe("org-1");
+
+    page.language.set("en");
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+
+    page.organization.set("org-2");
+    await settle();
+
+    expect(mounts).toHaveLength(2);
+    expect(mounts[0]?.unmount).toHaveBeenCalledTimes(1);
+    expect(mounts[1]?.options.organization).toBe("org-2");
     expect(forms()).toHaveLength(1);
   });
 

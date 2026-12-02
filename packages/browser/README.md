@@ -81,14 +81,22 @@ const form = mountSignIn(document.getElementById("sign-in")!, {
   onSignedIn: () => location.assign("/"),
 });
 
-// Once per page load, after the form is mounted: restores a session.
+// Once per page load, after the form is mounted: restores the session for
+// the app's own reads, and answers a social or SSO return. The form shares
+// this one run.
 await direct.start();
 
 // Later, to take it out of the page.
 form.unmount();
 ```
 
-The form does not navigate after a sign-in: `onSignedIn` decides what follows. The rest of the app reads the session from the same `direct` client.
+The form does not navigate after a sign-in: `onSignedIn` decides what follows; the form clears what was typed and shows its sign-in screen again until the app replaces the page. The rest of the app reads the session from the same `direct` client.
+
+The form does not depend on the app calling `start()`: while the client's session is still unknown, it calls the shared `start()` itself and draws once the session is known, with no second refresh when the app has called it too. With `session: "server"`, that sends nothing. The app still calls `start()` to get the result of a social or SSO return and to restore the session before its own first read. A form that opens with someone already signed in shows its sign-in screen, offers no passkey from the email field, and calls nothing back.
+
+Pass `organization` (an organization's id) to sign straight into it, by every way in that takes one. As the hosted sign-in page does, the form asks which ways in the typed address's organization allows and offers only those, and where passkey sign-in is on and the browser can, it offers the person's passkeys from the email field. Emails it asks for are written in the language the form is shown in.
+
+**Emailed links.** When the Environment's **Auth email links land on** setting is your app's origin, its verification, password-reset and invitation emails link to `/verify-email`, `/reset-password` and `/accept-invite` there, with the link's `?token=`: mount the form on those pages. The form checks a verification or reset link as it opens, so a spent one says so at once, and offers a new verification link from an expired one. An invitation link opens "Accept your invitation", the screen `accept-invite`: the invited person sets up their account, or confirms it is them with their password or the session they hold with the same `direct` client (the API says whether that session is the invited person's), and is then led to sign in with the address filled in. The success screen says what accepting did: the organization joined and the access it brings, from when, or that the person was already a member.
 
 ## Embedded account form
 
@@ -131,7 +139,7 @@ The form reads what each screen needs when it opens, and after each change reads
 **Direct API client** (`createCanopyDirectClient`)
 
 - `publishableKey` and `baseUrl` are required. `session: "server"` is for a page whose own server keeps the tokens, and `publicBaseUrl` is then where the browser reaches Canopy itself. [`@canopy-io/nextjs`](https://www.npmjs.com/package/@canopy-io/nextjs) sets this up for you.
-- `start()` restores the session on a page load and finishes a social or SSO return. With a form on the page, mount the form first: the two share one redemption.
+- `start()` restores the session on a page load and finishes a social or SSO return. Calls share one run, so the form on the page (which calls it too while the session is unknown) and the app never restore twice. With a form on the page, mount the form first: the two share one redemption.
 - `getAccessToken()`, `subscribe()` and `signOut()` work as on the Hosted Login client. There is no ID token: `getIdentity()` returns who signed in, `getClaims()` and `getAccessTokenClaims()` both return the access token's claims, and `getSnapshot()` is `{ status, claims, identity, error }`.
 - A method for each Direct API step (`signInWithPassword`, `signUp`, `verifyMfaCode` and the rest), for a form of your own.
 

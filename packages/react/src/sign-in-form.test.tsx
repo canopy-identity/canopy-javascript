@@ -250,6 +250,51 @@ describe("SignInForm", () => {
     expect(forms()).toHaveLength(1);
   });
 
+  it("signs straight into the organization it is given, and mounts again, once, for another", async () => {
+    vi.stubGlobal("fetch", vi.fn(api.fetch));
+
+    const { rerender } = render(
+      <SignInForm
+        publishableKey={KEY}
+        baseUrl={BASE}
+        id="sign-in"
+        organization="org-1"
+      />,
+    );
+
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]?.options.organization).toBe("org-1");
+
+    rerender(
+      <SignInForm
+        publishableKey={KEY}
+        baseUrl={BASE}
+        id="sign-in"
+        organization="org-1"
+      />,
+    );
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+
+    rerender(
+      <SignInForm
+        publishableKey={KEY}
+        baseUrl={BASE}
+        id="sign-in"
+        organization="org-2"
+      />,
+    );
+    await settle();
+
+    expect(mounts).toHaveLength(2);
+    expect(mounts[0]?.unmount).toHaveBeenCalledTimes(1);
+    expect(mounts[1]?.options.organization).toBe("org-2");
+    expect(forms()).toHaveLength(1);
+  });
+
   it("calls the callback it was last given", async () => {
     const client = api.client();
     const first = vi.fn();
