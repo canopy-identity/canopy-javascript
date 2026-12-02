@@ -1,5 +1,15 @@
 # @canopy-io/nextjs
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [87156a8]
+- Updated dependencies [fe83328]
+- Updated dependencies [9a6ac67]
+  - @canopy-io/node@0.29.0
+  - @canopy-io/browser@0.7.1
+
 ## 0.3.0
 
 ### Minor Changes
