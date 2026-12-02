@@ -5,6 +5,7 @@ import {
 } from "@angular/core";
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
 import type * as Browser from "@canopy-io/browser";
+import type * as Form from "@canopy-io/browser/sign-in-form";
 import {
   afterEach,
   beforeEach,
@@ -16,23 +17,22 @@ import {
 } from "vitest";
 
 import { CanopySignInFormComponent } from "./sign-in-form";
-import { BASE, FakeDirectApi, KEY } from "./testing/fake-direct-api";
+import { BASE, FakeDirectApi, KEY } from "../../src/testing/fake-direct-api";
 
 /** Every form mounted, and its handle's `unmount` as a spy. */
 const mounts = vi.hoisted(
-  () =>
-    [] as { options: Browser.MountSignInOptions; unmount: Mock<() => void> }[],
+  () => [] as { options: Form.MountSignInOptions; unmount: Mock<() => void> }[],
 );
 
-vi.mock("@canopy-io/browser", async (importOriginal) => {
-  const actual = await importOriginal<typeof Browser>();
+vi.mock("@canopy-io/browser/sign-in-form", async (importOriginal) => {
+  const actual = await importOriginal<typeof Form>();
 
   return {
     ...actual,
     mountSignIn: (
       element: HTMLElement,
-      options: Browser.MountSignInOptions,
-    ): Browser.SignInFormHandle => {
+      options: Form.MountSignInOptions,
+    ): Form.SignInFormHandle => {
       const handle = actual.mountSignIn(element, options);
       const unmount = vi.fn(handle.unmount.bind(handle));
 
@@ -56,6 +56,7 @@ vi.mock("@canopy-io/browser", async (importOriginal) => {
       [initialScreen]="initialScreen()"
       [appearance]="appearance()"
       [returnUrl]="returnUrl()"
+      [organization]="organization()"
       (screenChange)="shown.set($event)"
     />
     <p id="shown">{{ shown() }}</p>
@@ -68,9 +69,10 @@ class Host {
   readonly language = signal<string | undefined>(undefined);
   readonly initialScreen = signal<"sign-in" | "sign-up" | undefined>(undefined);
   readonly appearance =
-    signal<Browser.MountSignInOptions["appearance"]>(undefined);
+    signal<Form.MountSignInOptions["appearance"]>(undefined);
   readonly returnUrl = signal<string | undefined>(undefined);
-  readonly shown = signal<Browser.SignInScreen | null>(null);
+  readonly organization = signal<string | undefined>(undefined);
+  readonly shown = signal<Form.SignInScreen | null>(null);
 }
 
 let api: FakeDirectApi;
@@ -259,6 +261,33 @@ describe("CanopySignInFormComponent", () => {
     expect(mounts[3]?.options.returnUrl).toBe(
       "https://app.acme.test/signed-in",
     );
+    expect(forms()).toHaveLength(1);
+  });
+
+  it("signs straight into the organization it is given, and mounts again, once, for another", async () => {
+    vi.stubGlobal("fetch", vi.fn(api.fetch));
+
+    const page = host();
+
+    page.publishableKey.set(KEY);
+    page.baseUrl.set(BASE);
+    page.organization.set("org-1");
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+    expect(mounts[0]?.options.organization).toBe("org-1");
+
+    page.language.set("en");
+    await settle();
+
+    expect(mounts).toHaveLength(1);
+
+    page.organization.set("org-2");
+    await settle();
+
+    expect(mounts).toHaveLength(2);
+    expect(mounts[0]?.unmount).toHaveBeenCalledTimes(1);
+    expect(mounts[1]?.options.organization).toBe("org-2");
     expect(forms()).toHaveLength(1);
   });
 

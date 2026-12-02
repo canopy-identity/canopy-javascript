@@ -75,10 +75,21 @@ export interface RegistrationResponseJSON {
   authenticatorAttachment?: string;
 }
 
+/**
+ * How a passkey request is offered: `conditional` offers the passkeys from
+ * a field whose `autocomplete` names `webauthn` rather than in a prompt,
+ * and `signal` cancels a request still waiting.
+ */
+export interface AssertionRequest {
+  conditional?: boolean;
+  signal?: AbortSignal;
+}
+
 /** Ask the browser to sign Canopy's challenge with a passkey it holds. */
 export async function getAssertion(
   credentials: WebAuthnCredentials,
   options: RequestOptionsJSON,
+  request: AssertionRequest = {},
 ): Promise<AuthenticationResponseJSON> {
   const publicKey: PublicKeyCredentialRequestOptions = {
     challenge: base64UrlToBytes(options.challenge),
@@ -92,12 +103,20 @@ export async function getAssertion(
           extensions: options.extensions,
         }
       : {}),
-    ...(options.allowCredentials !== undefined
-      ? { allowCredentials: options.allowCredentials.map(descriptorOf) }
-      : {}),
+    // A request offered from a field names no credential: the browser
+    // lists every passkey it holds for the site.
+    ...(request.conditional
+      ? { allowCredentials: [] }
+      : options.allowCredentials !== undefined
+        ? { allowCredentials: options.allowCredentials.map(descriptorOf) }
+        : {}),
   };
   const credential = (await ceremony(() =>
-    credentials.get({ publicKey }),
+    credentials.get({
+      publicKey,
+      ...(request.conditional ? { mediation: "conditional" as const } : {}),
+      ...(request.signal ? { signal: request.signal } : {}),
+    }),
   )) as PublicKeyCredential;
   const response = credential.response as AuthenticatorAssertionResponse;
 

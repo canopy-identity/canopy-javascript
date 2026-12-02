@@ -2,7 +2,7 @@
 
 ```bash
 npm ci
-npm run verify   # build, lint, typecheck, spec drift, test — across every package
+npm run verify   # build, lint, typecheck, spec drift, test and bundle sizes, across every package
 ```
 
 Run `verify` before every push, not the pieces: CI runs the same steps in the

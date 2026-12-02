@@ -44,6 +44,10 @@ jobs:
       # blip does not read as "the API changed".
       - run: npm run generate:check
       - run: npm run test
+      # Bundles small apps against the built packages with esbuild and Rollup,
+      # and fails when an app holds a form it never imported, or a hosted-only
+      # app outgrows its size limit.
+      - run: npm run check:bundles
       # What the authorizer's hierarchy cache costs per node, the figure the
       # Canopy docs give for sizing a server. Apart from the unit tests
       # because it needs --expose-gc; fails a change that bloats the cache.

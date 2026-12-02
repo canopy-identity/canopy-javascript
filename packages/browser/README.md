@@ -68,7 +68,8 @@ const token = await canopy.getAccessToken();
 **Example**
 
 ```ts
-import { createCanopyDirectClient, mountSignIn } from "@canopy-io/browser";
+import { createCanopyDirectClient } from "@canopy-io/browser";
+import { mountSignIn } from "@canopy-io/browser/sign-in-form";
 
 const direct = createCanopyDirectClient({
   publishableKey: "<web publishable key>",
@@ -80,14 +81,49 @@ const form = mountSignIn(document.getElementById("sign-in")!, {
   onSignedIn: () => location.assign("/"),
 });
 
-// Once per page load, after the form is mounted: restores a session.
+// Once per page load, after the form is mounted: restores the session for
+// the app's own reads, and answers a social or SSO return. The form shares
+// this one run.
 await direct.start();
 
 // Later, to take it out of the page.
 form.unmount();
 ```
 
-The form does not navigate after a sign-in: `onSignedIn` decides what follows. The rest of the app reads the session from the same `direct` client.
+The form does not navigate after a sign-in: `onSignedIn` decides what follows; the form clears what was typed and shows its sign-in screen again until the app replaces the page. The rest of the app reads the session from the same `direct` client.
+
+The form does not depend on the app calling `start()`: while the client's session is still unknown, it calls the shared `start()` itself and draws once the session is known, with no second refresh when the app has called it too. With `session: "server"`, that sends nothing. The app still calls `start()` to get the result of a social or SSO return and to restore the session before its own first read. A form that opens with someone already signed in shows its sign-in screen, offers no passkey from the email field, and calls nothing back.
+
+Pass `organization` (an organization's id) to sign straight into it, by every way in that takes one. As the hosted sign-in page does, the form asks which ways in the typed address's organization allows and offers only those, and where passkey sign-in is on and the browser can, it offers the person's passkeys from the email field. Emails it asks for are written in the language the form is shown in.
+
+**Emailed links.** When the Environment's **Auth email links land on** setting is your app's origin, its verification, password-reset and invitation emails link to `/verify-email`, `/reset-password` and `/accept-invite` there, with the link's `?token=`: mount the form on those pages. The form checks a verification or reset link as it opens, so a spent one says so at once, and offers a new verification link from an expired one. An invitation link opens "Accept your invitation", the screen `accept-invite`: the invited person sets up their account, or confirms it is them with their password or the session they hold with the same `direct` client (the API says whether that session is the invited person's), and is then led to sign in with the address filled in. The success screen says what accepting did: the organization joined and the access it brings, from when, or that the person was already a member.
+
+## Embedded account form
+
+`mountAccount` draws Canopy's account screens inside an element of your page, through the Direct API, for the person signed in there: the hosted security pages, in the Environment's words, languages and styles. It shows what the person may do and nothing else: an action they cannot take is not drawn.
+
+The setup is the sign-in form's. If you offer linking social accounts, the page that holds the form must also be one of the Environment's **Redirect URLs**.
+
+```ts
+import { createCanopyDirectClient } from "@canopy-io/browser";
+import { mountAccount } from "@canopy-io/browser/account-form";
+
+const direct = createCanopyDirectClient({
+  publishableKey: "<web publishable key>",
+  baseUrl: "https://auth.example.com",
+});
+
+const account = mountAccount(document.getElementById("account")!, {
+  client: direct,
+  onSessionEnded: () => location.assign("/sign-in"),
+});
+
+// Once per page load, after the form is mounted: restores the session and
+// finishes a social account link the page came back from.
+await direct.start();
+```
+
+The form reads what each screen needs when it opens, and after each change reads again what changed; it holds no copy of its own and runs no timer. A change that needs the person to prove themselves again asks for it first ("Verify it's you"), with the proofs `getSecurity().step_up_proofs` lists, every time, as the hosted pages do: the form drops the proof when the change is done or the person leaves it, and never carries one from one action to the next. Emails it sends are written in the language the form is shown in. With no session, or once the session ends while it is open (signing out everywhere included), it says so, calls `onSessionEnded` and dispatches `canopy-account:session-ended` from its root; it does not navigate.
 
 ## API
 
@@ -102,16 +138,82 @@ The form does not navigate after a sign-in: `onSignedIn` decides what follows. T
 
 **Direct API client** (`createCanopyDirectClient`)
 
-- `publishableKey` and `baseUrl` are required. `session: "server"` is for a page whose own server keeps the tokens, and `publicBaseUrl` is then where the browser reaches Canopy itself. [`@canopy-io/nextjs`](https://www.npmjs.com/package/@canopy-io/nextjs) sets this up for you.
-- `start()` restores the session on a page load and finishes a social or SSO return. With a form on the page, mount the form first: the two share one redemption.
-- `getAccessToken()`, `subscribe()` and `signOut()` work as on the Hosted Login client. There is no ID token: `getIdentity()` returns who signed in, `getClaims()` and `getAccessTokenClaims()` both return the access token's claims, and `getSnapshot()` is `{ status, claims, identity, error }`.
+- `publishableKey` and `baseUrl` are required. `session: "server"` is for a page whose own server keeps the tokens and the step-up proof, and `publicBaseUrl` is then where the browser reaches Canopy itself; `identity` (`{ id, email, first_name, last_name }`, no token) is who that server's session names as the page is drawn, so the client starts signed in as them. [`@canopy-io/nextjs`](https://www.npmjs.com/package/@canopy-io/nextjs) sets this up for you.
+- `start()` restores the session on a page load and finishes a social or SSO return. Calls share one run, so the form on the page (which calls it too while the session is unknown) and the app never restore twice. With a form on the page, mount the form first: the two share one redemption. A return this browser did not start answers `state_mismatch`, and the session is restored as on any page load, so a crafted link cannot make the page look signed out.
+- `getAccessToken()`, `subscribe()` and `signOut()` work as on the Hosted Login client. With `session: "server"`, `signOut()` asks that server to end the session (`POST <baseUrl>/v1/identity/auth/logout`) and `getAccessToken()` throws `server_held_session`; an account call with nobody signed in is refused with `login_required` and sends nothing. In either mode, an account call refused because the session is over (`login_required`, `auth.invalid_token`, `auth.missing_token`, `auth.no_account_context`, `auth.account_deactivated`) ends the session in the client, as a refused refresh does: memory and the step-up proof are dropped and `onSessionEnd` is called once. The call is not retried: the token is refreshed before a call when it is within `refreshLeewaySeconds` of expiring. A sign-in, an organization switch or a step-up that answers after the session ended (a sign-out, every session revoked, a refused refresh) is not kept: it is refused with `session_changed`, the client stays signed out, and a session the late sign-in opened is signed out with one `logout` call. There is no ID token: `getIdentity()` returns who signed in, `getClaims()` and `getAccessTokenClaims()` both return the access token's claims, and `getSnapshot()` is `{ status, claims, identity, error }`.
 - A method for each Direct API step (`signInWithPassword`, `signUp`, `verifyMfaCode` and the rest), for a form of your own.
+- The browser is sent only to an `https:` address, or to `http:` on `localhost`, `127.0.0.1` or `[::1]` for local development: a social or SSO start, and a link's provider page, anywhere else is refused with `insecure_redirect` and the page stays where it is. An id or a provider put into a request's path (`revokeSession`, `removeMfaFactor`, `revokeTrustedDevice`, `unlinkSocialAccount`, `linkSocialAccount`, `signInWithSocial`, `signInWithSso`) that is empty, `.` or `..`, or holds a slash or a backslash, throws a `TypeError` and sends nothing.
 
-**Embedded form** (`mountSignIn(element, options)`)
+**Embedded form** (`mountSignIn(element, options)`, from `@canopy-io/browser/sign-in-form`)
 
-- Options: `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `appearance` (published `--hp-*` tokens), `returnUrl` (where social and SSO sign-in come back to), `onSignedIn` and `onScreenChange`.
-- The handle has `ready`, `screen`, `setLanguage()`, `showScreen()` and `unmount()`. After a sign-in the form also dispatches `canopy-sign-in:signed-in` from its root.
+The options (`MountSignInOptions`):
+
+| Option           | Type                                 | Required                                            | Default                                                                             | Description                                                                                                                                     |
+| ---------------- | ------------------------------------ | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`         | `CanopyDirectClient`                 | Either `client`, or `publishableKey` with `baseUrl` | A client created from `publishableKey` and `baseUrl`                                | The Direct API client the form signs in with. Pass the one the rest of the app reads the session from.                                          |
+| `publishableKey` | `string`                             | With `baseUrl`, when there is no `client`           | None                                                                                | The Environment's `web` publishable key.                                                                                                        |
+| `baseUrl`        | `string`                             | With `publishableKey`, when there is no `client`    | None                                                                                | Where the Direct API is (see `createCanopyDirectClient`).                                                                                       |
+| `language`       | `string`                             | No                                                  | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it.                                                                                           |
+| `initialScreen`  | `"sign-in" \| "sign-up"`             | No                                                  | `"sign-in"`                                                                         | Open on signing in or on signing up.                                                                                                            |
+| `organization`   | `string`                             | No                                                  | None                                                                                | An organization's id to sign straight into, on every way in that takes one: password, emailed code, passkey, social and SSO.                    |
+| `appearance`     | ``Record<`--hp-${string}`, string>`` | No                                                  | None: the Environment's own look                                                    | Published tokens set on the form's root, such as `{ "--hp-button-radius": "999px" }`. A name that is not an `--hp-` token throws a `TypeError`. |
+| `returnUrl`      | `string`                             | No                                                  | This page, without its query                                                        | Where a social or SSO sign-in comes back to: one of the Environment's **Redirect URLs**.                                                        |
+| `onSignedIn`     | `(step: SignedInStep) => void`       | No                                                  | None                                                                                | Someone signed in. The form does not navigate; the app decides what follows.                                                                    |
+| `onScreenChange` | `(screen: SignInScreen) => void`     | No                                                  | None                                                                                | The form moved to another screen.                                                                                                               |
+
+Without a `client`, or a `publishableKey` and a `baseUrl`, `mountSignIn` throws a `TypeError`. `SignInScreen` names each screen as its hosted page is: `login`, `register`, `verify-first`, `verify-email`, `forgot-password`, `reset-password`, `mfa-challenge`, `mfa-enroll`, `mfa-enrollment-codes` or `accept-invite`.
+
+The handle `mountSignIn` returns (`SignInFormHandle`):
+
+| Member                  | Type                                       | Description                                                                                   |
+| ----------------------- | ------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| `ready`                 | `Promise<void>`                            | Settles once the first screen, or the failure to load one, is drawn.                          |
+| `screen`                | `SignInScreen \| null`                     | The screen shown now, or `null` while loading or after a failed load. Read-only.              |
+| `setLanguage(language)` | `(language: string) => Promise<void>`      | Shows the form in another language the Environment offers, where it stands.                   |
+| `showScreen(screen)`    | `(screen: "sign-in" \| "sign-up") => void` | Starts over on signing in or on signing up. Before the first screen is drawn it does nothing. |
+| `unmount()`             | `() => void`                               | Takes the form out of the page, with everything it added.                                     |
+
+The event the form dispatches from its root:
+
+| Event                      | Constant          | Detail         | Description                                                                                                 |
+| -------------------------- | ----------------- | -------------- | ----------------------------------------------------------------------------------------------------------- |
+| `canopy-sign-in:signed-in` | `SIGNED_IN_EVENT` | `SignedInStep` | Someone signed in, after `onSignedIn` is called. It bubbles, and is `composed`, so it leaves a shadow root. |
+
 - Where the Environment requires CAPTCHA, the form shows `<canopy-captcha>`: load its script from `<publicBaseUrl>/auth/static/canopy-captcha.js`. This package exports its types (`CanopyCaptchaElement` and its events).
+
+**Embedded account form** (`mountAccount(element, options)`, from `@canopy-io/browser/account-form`)
+
+The options (`MountAccountOptions`):
+
+| Option           | Type                                   | Required                                            | Default                                                                             | Description                                                                                                                                                 |
+| ---------------- | -------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `client`         | `CanopyDirectClient`                   | Either `client`, or `publishableKey` with `baseUrl` | A client created from `publishableKey` and `baseUrl`                                | The Direct API client the person is signed in with. Pass the one the rest of the app reads the session from.                                                |
+| `publishableKey` | `string`                               | With `baseUrl`, when there is no `client`           | None                                                                                | The Environment's `web` publishable key.                                                                                                                    |
+| `baseUrl`        | `string`                               | With `publishableKey`, when there is no `client`    | None                                                                                | Where the Direct API is (see `createCanopyDirectClient`).                                                                                                   |
+| `language`       | `string`                               | No                                                  | The browser's first language the Environment offers, else the Environment's default | The language to show, when the Environment offers it. Emails the form sends are written in the language shown.                                              |
+| `initialScreen`  | `"security" \| "profile"`              | No                                                  | `"security"`                                                                        | Open on the security settings or on the profile.                                                                                                            |
+| `appearance`     | ``Record<`--hp-${string}`, string>``   | No                                                  | None: the Environment's own look                                                    | Published tokens set on the form's root, such as `{ "--hp-button-radius": "999px" }`. A name that is not an `--hp-` token throws a `TypeError`.             |
+| `returnUrl`      | `string`                               | No                                                  | This page, without its query                                                        | Where linking a social account comes back to: one of the Environment's **Redirect URLs**.                                                                   |
+| `onSessionEnded` | `(ended: AccountSessionEnded) => void` | No                                                  | None                                                                                | There is no session, or it ended while the form was open. `ended.reason` is `"ended"` or `"signed-out-everywhere"`. The form says so and does not navigate. |
+| `onScreenChange` | `(screen: AccountScreen) => void`      | No                                                  | None                                                                                | The form moved to another screen.                                                                                                                           |
+
+Without a `client`, or a `publishableKey` and a `baseUrl`, `mountAccount` throws a `TypeError`. `AccountScreen` is one of `security`, `profile`, `change-password`, `set-password`, `change-email`, `confirm-email`, `link-account`, `unlink-account`, `verify`, `add-method`, `add-authenticator`, `add-security-key`, `add-passkey`, `recovery-codes`, `remove-method`, `regenerate-codes`, `sign-out-everywhere`, `stop-trusting-devices`, `session-ended` or `signed-out-everywhere`.
+
+The handle `mountAccount` returns (`AccountFormHandle`):
+
+| Member                  | Type                                        | Description                                                                                                                                             |
+| ----------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ready`                 | `Promise<void>`                             | Settles once the first screen, or the failure to load one, is drawn.                                                                                    |
+| `screen`                | `AccountScreen \| null`                     | The screen shown now, or `null` while loading or after a failed load. Read-only.                                                                        |
+| `setLanguage(language)` | `(language: string) => Promise<void>`       | Shows the form in another language the Environment offers, where it stands.                                                                             |
+| `showScreen(screen)`    | `(screen: "security" \| "profile") => void` | Goes to the security settings or the profile, read afresh. Before the first screen is drawn, or once the session has ended, it does nothing.            |
+| `unmount()`             | `() => void`                                | Takes the form out of the page, with everything it added, and drops the step-up proof (`clearStepUp()`), so one earned in the form does not outlive it. |
+
+The event the form dispatches from its root:
+
+| Event                          | Constant              | Detail                | Description                                                                                                                    |
+| ------------------------------ | --------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `canopy-account:session-ended` | `SESSION_ENDED_EVENT` | `AccountSessionEnded` | There is no session, or it ended, after `onSessionEnded` is called. It bubbles, and is `composed`, so it leaves a shadow root. |
 
 ## Permissions
 
@@ -134,13 +236,42 @@ canopy.getPermissionState("deals.update", { nodeId: team.id });
 
 These checks decide what a page shows. Your API still verifies the access token (`TokenVerifier` in `@canopy-io/node`, with `audience` set to the public `client_id` for Hosted Login, or to the Environment's id for the Direct API) and authorizes every request it receives.
 
+## Account screens
+
+The Direct API client manages the signed-in person's own account, for an app that draws its own account pages. Each method sends one request (a passkey sends two: its options, then its answer) and holds nothing but the step-up proof. Answers are the API's own shapes, typed by this package (`AccountProfile`, `AccountSecurity`, `AccountSessionsPage`, `AccountFactor` and the rest).
+
+```ts
+const security = await direct.getSecurity();
+
+// A change that needs re-verification: step up first, then make it.
+await direct.stepUpWithTotp(code);
+await direct.regenerateRecoveryCodes();
+```
+
+- **Profile:** `getProfile()`, and `updateProfile({ firstName, lastName, version })` with the `version` the profile carried, which is refused with `409` when someone saved since. The identity the client holds follows the profile either call answers with, so `getIdentity()` and the session snapshot show a new name, or a new address after an email change, with no request of their own.
+- **Password and email:** `changePassword({ currentPassword, newPassword })`, `setPassword(newPassword)` for a person with none, `requestEmailChange({ newEmail, currentPassword })` and `confirmEmailChange(code)`.
+- **Sessions:** `listSessions({ page, take })`, `revokeSession(id)`, `revokeOtherSessions()` and `revokeAllSessions()`. Ending every session ends this one too: memory is cleared and `onSessionEnd` is called with the code `session_revoked`.
+- **Second factors:** `listMfaFactors()`, `startTotpEnrollment()` then `verifyTotpEnrollment({ enrollmentToken, code, label })`, `addSecurityKey({ label })`, `addSignInPasskey({ label })`, `removeMfaFactor(id)` and `regenerateRecoveryCodes()`. A first second factor answers with recovery codes: show them once.
+- **Trusted devices:** `listTrustedDevices()`, `revokeTrustedDevice(id)` and `revokeAllTrustedDevices()`.
+- **What the screen may offer:** `getSecurity()` names the second factors the person can add, whether they can set or change a password or the email, the step-up proofs they can give in the order to offer them, and the providers they can link.
+- **Linked accounts:** `listLinkedAccounts()`, `linkSocialAccount(provider, { returnUrl, returnTo, currentPassword })` and `unlinkSocialAccount(id, { currentPassword })`. Linking sends the browser to the provider and back to `returnUrl`, one of the Environment's **Redirect URLs**, with a single-use `link_code` (or an `error`) and the `state` this browser sent. Nothing is linked yet: `start()` checks `state` as it does a sign-in's (a return this browser did not start is refused with `state_mismatch` and the code is sent nowhere), takes the return out of the address bar, restores the session as on any page load, and then claims the code for the person signed in (`POST social-links/complete`, through the page's server with `session: "server"`), so a link finishes only for the person who started it. It answers `{ status: "linked", provider, returnTo }`, or `{ status: "error", error, returnTo, provider }` with Canopy's refusal (`social.link_code_invalid`, `social.link_code_not_yours`, `social.link_taken`, `social.provider_already_linked` and the rest), the `error` the return carried, or `login_required` when nobody is signed in any more, which sends nothing. `handleRedirect()` does the same, restoring the session first only when none is in memory.
+- **Invitations:** `getInvitation(token)` and `acceptInvitation({ token, firstName, lastName, password })`. While the invited person is signed in here, their session proves who they are and no password is needed.
+- **Emailed links:** `checkEmailVerificationLink(token)` and `checkPasswordResetLink(token)` say what a link would do without spending it, and `resendVerificationLink(token)` mails a new one in place of an expired one.
+- **Organizations:** `switchOrganization(id)` moves the session into another of the person's organizations and answers like a sign-in step, a second factor included.
+
+**The step-up proof.** Changing a password, the email, a factor, the recovery codes or a linked account asks the person to prove themselves again first. `stepUpWithTotp`, `stepUpWithRecoveryCode`, `stepUpWithPassword`, `stepUpWithEmailCode` (after `sendStepUpEmailCode`) and `stepUpWithPasskey` each answer with `expires_at`, and `getSecurity().step_up_proofs` says which to offer. The client holds the proof in memory only, never in `sessionStorage` or `localStorage`, and sends it as `x-mfa-step-up-token` on exactly the calls the API reads it on. It checks the expiry when a call is made, with no timer, and drops the proof once it has expired, on sign-out, whenever the session ends, changes organization or, on a refresh, names another person, and when a step-up answers after the session it was given in ended or changed (refused with `session_changed`; with `session: "server"`, your server is asked to drop the copy it kept, and if that request cannot be sent, the next call that would carry a proof asks again first). `hasStepUp()` says whether one is held, and `clearStepUp()` drops it, sending nothing, so the next call that needs one asks again. A call made without one is refused with the API's code: step up and call again.
+
+With `session: "server"`, your server keeps the proof and adds it to the calls that read it; the step-up answers carry only `expires_at`, which is all the client holds, so `hasStepUp()` still answers. `clearStepUp()` then also asks your server to drop its copy (`DELETE <baseUrl>/v1/identity/auth/mfa/step-up`, one request, and only while a proof stands), and a later call that needs a proof waits for that first.
+
+With `session: "server"`, these calls go to `baseUrl`, your server, with no token, as the sign-in calls do; your server adds the person's token. The calls that send an email take a `language`, the one your form is shown in: `signUp`, `requestEmailCode`, `resendVerificationEmail`, `requestPasswordReset`, `requestPasswordResetCode`, `sendMfaEmailCode` and `resendVerificationLink` when signing in, and `requestEmailChange`, `sendStepUpEmailCode`, `verifyTotpEnrollment`, `addSecurityKey`, `addSignInPasskey`, `removeMfaFactor`, `regenerateRecoveryCodes` and `acceptInvitation` on the account. The email is written in it when the Environment offers that language, as on the hosted pages. `signInWithEmailCode`, `signInWithSocial` and `signInWithSso` take an `organization` to start the session in.
+
 ## Sessions
 
 A Hosted Login session ends a fixed time after sign-in, however often it refreshes: 30 days by default, set per Environment from 1 to 90 days (**Public app session lifetime**). Then `getAccessToken()` returns `null` and `onSessionEnd` is called.
 
 ## Errors
 
-- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited` or `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work). `needsSignIn` tells an expected "sign in again" from a fault, and `retryAfterSeconds` says how long a `429` asks to wait.
+- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited`, `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work), `session_changed` (an answer arrived after its session ended, and was not kept) or `insecure_redirect` (the browser was not sent to an address that is neither https nor local). `needsSignIn` tells an expected "sign in again" from a fault, and `retryAfterSeconds` says how long a `429` asks to wait.
 - `CanopyConnectionError`: no response could be read. A browser reports a cross-origin refusal the same way as a network failure, so check **Allowed web origins**.
 
 ## Learn more

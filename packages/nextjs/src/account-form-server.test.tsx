@@ -2,27 +2,29 @@
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SignInForm } from "./client";
-
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }),
-}));
+import { AccountForm } from "./account-form";
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("SignInForm on the server", () => {
+describe("AccountForm on the server", () => {
   it("renders its element and the fallback, touches no browser global and sends nothing", () => {
     const fetch = vi.fn();
 
     vi.stubGlobal("fetch", fetch);
 
     const html = renderToString(
-      <SignInForm
+      <AccountForm
         publishableKey="pk_test_1"
         canopyOrigin="https://canopy.test"
         directPath="/auth/direct"
+        identity={{
+          id: "identity_1",
+          email: "maya@acme.io",
+          first_name: "Maya",
+          last_name: "Chen",
+        }}
         className="panel"
         fallback={<span>loading</span>}
       />,

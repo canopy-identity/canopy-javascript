@@ -12,14 +12,14 @@ import {
   type OnDestroy,
   type SimpleChanges,
 } from "@angular/core";
+import type { CanopyDirectClient } from "@canopy-io/browser";
 import {
   mountSignIn,
-  type CanopyDirectClient,
   type MountSignInOptions,
   type SignedInStep,
   type SignInFormHandle,
   type SignInScreen,
-} from "@canopy-io/browser";
+} from "@canopy-io/browser/sign-in-form";
 
 /** The form on the element now, and the options it was last given in place. */
 interface Mounted {
@@ -33,15 +33,22 @@ interface Mounted {
 }
 
 /** The inputs a mounted form cannot take where it stands. */
-const REMOUNTING = ["client", "publishableKey", "baseUrl", "returnUrl"];
+const REMOUNTING = [
+  "client",
+  "publishableKey",
+  "baseUrl",
+  "returnUrl",
+  "organization",
+];
 
 /**
  * Canopy's embedded sign-in form, drawn inside this element through the
- * Direct API by `mountSignIn` from `@canopy-io/browser`. It mounts once the
- * element is rendered in a browser and unmounts with the component. A new
- * `language` or `initialScreen` is passed to the form where it stands; a new
- * client, publishable key, base URL, `appearance` or `returnUrl` mounts it
- * again.
+ * Direct API by `mountSignIn` from `@canopy-io/browser/sign-in-form`. It
+ * mounts once the element is rendered in a browser and unmounts with the
+ * component. A new `language` or `initialScreen` is passed to the form where
+ * it stands; a new client, publishable key, base URL, `appearance`,
+ * `returnUrl` or `organization` mounts it again, as the form's handle cannot
+ * change them.
  *
  *   <canopy-sign-in-form [client]="direct" (signedIn)="done($event)" />
  *
@@ -76,6 +83,8 @@ export class CanopySignInFormComponent implements OnChanges, OnDestroy {
   @Input() appearance: MountSignInOptions["appearance"];
   /** Where a social or SSO sign-in comes back to. */
   @Input() returnUrl: string | undefined;
+  /** Sign straight into this organization (its id), on every way in that takes one. */
+  @Input() organization: string | undefined;
 
   /** Someone signed in. The form does not navigate; the app decides what follows. */
   @Output() readonly signedIn = new EventEmitter<SignedInStep>();
@@ -135,6 +144,9 @@ export class CanopySignInFormComponent implements OnChanges, OnDestroy {
         : { initialScreen: this.initialScreen }),
       ...(this.appearance === undefined ? {} : { appearance: this.appearance }),
       ...(this.returnUrl === undefined ? {} : { returnUrl: this.returnUrl }),
+      ...(this.organization === undefined
+        ? {}
+        : { organization: this.organization }),
       // Back in the zone, so an app with zone.js runs change detection; a
       // zoneless app is told by the output's listener.
       onSignedIn: (step) => this.#zone.run(() => this.signedIn.emit(step)),

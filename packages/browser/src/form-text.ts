@@ -1,5 +1,6 @@
 import type { DirectAuthText } from "./direct.js";
-import { CanopyAuthError } from "./errors.js";
+// Through the main entry, as `sign-in-form.ts` explains.
+import { CanopyAuthError } from "./index.js";
 
 /**
  * The words the sign-in form shows, read from the Environment's text by the
@@ -12,6 +13,8 @@ import { CanopyAuthError } from "./errors.js";
 export const FALLBACK_WORDS = {
   language: "en",
   message: "The sign-in form couldn't load.",
+  /** The account form's, the hosted pages' own English for anything that went wrong. */
+  accountMessage: "Something went wrong. Please try again.",
   retry: "Try again",
 } as const;
 
@@ -72,13 +75,6 @@ export class Words {
     }
 
     return interpolate(value, vars);
-  }
-
-  /** The text for `key`, or for `fallback` when the Environment's text has no `key`. */
-  getOr(key: string, fallback: string, vars?: Vars): string {
-    return key in this.text.texts
-      ? this.get(key, vars)
-      : this.get(fallback, vars);
   }
 
   /**

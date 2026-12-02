@@ -9,7 +9,7 @@ Use the Canopy agent skill in [canopy-identity/canopy-plugins](https://github.co
 ## Working in this repository
 
 - npm workspaces: `packages/node` (`@canopy-io/node`) and `packages/nestjs` (`@canopy-io/nestjs`). `CONTRIBUTING.md` covers building, testing and releasing.
-- `npm run verify` builds, lints, typechecks, checks the generated types against the published spec and runs the tests.
+- `npm run verify` builds, lints, typechecks, checks the generated types against the published spec, runs the tests and bundles small apps against the built packages (`scripts/check-bundles.mjs`), failing when one holds a form it never imported.
 - `src/generated/types.ts` is generated from the published OpenAPI document; never edit it by hand (`npm run generate`).
 - `@canopy-io/node` has zero runtime dependencies, and CI enforces it.
 - Every change to a published package carries a changeset (`npm run changeset`).

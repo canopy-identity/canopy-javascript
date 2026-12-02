@@ -6,6 +6,36 @@ export const CROSS_SITE_COOKIE = "cross_site_cookie";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
+ * Whether `hostname` (a URL's, as `URL` writes it) names this machine:
+ * exactly `localhost`, `127.0.0.1` or `[::1]`, the hosts the same-site check
+ * already lets through. A local API or a local issuer is served over plain
+ * http on one of them; any other host is not this machine.
+ */
+export function isLoopbackHost(hostname: string): boolean {
+  return LOOPBACK.has(hostname);
+}
+
+/**
+ * Whether `url` is an address the browser may be sent to or load from: an
+ * absolute `https:` address, or `http:` on this machine for local
+ * development. Anything else, a relative address included, is not.
+ */
+export function isSecureAddress(url: string): boolean {
+  let parsed: URL;
+
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+
+  return (
+    parsed.protocol === "https:" ||
+    (parsed.protocol === "http:" && isLoopbackHost(parsed.hostname))
+  );
+}
+
+/**
  * The refusal for a page and a Direct API that are plainly on different
  * sites, or null when they may be on the same one.
  *

@@ -4,14 +4,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CanopyConfigError, environmentId, resolveConfig } from "./config";
 import { canopyProxy } from "./proxy";
 import {
-  DEVICE_COOKIE,
   deviceWrite,
   readDevice,
   readSession,
   sessionWrites,
   type DirectSession,
 } from "./session";
-import { signInFormProps } from "./sign-in-form-props";
+import { signInFormProps } from "./form-props";
 import {
   APP_URL,
   BASE,
@@ -25,6 +24,16 @@ import {
   PUBLISHABLE_KEY,
   type FakeCanopy,
 } from "./testing/fake-canopy";
+
+/** The remembered device's cookie on this HTTPS app. */
+const DEVICE_COOKIE = "__Host-canopy_device";
+
+/** The cookies `signInFormProps()` reads through `next/headers`. */
+let jar: { name: string; value: string }[] = [];
+
+vi.mock("next/headers", () => ({
+  cookies: () => Promise.resolve({ getAll: () => jar }),
+}));
 
 const SECRET = "a-test-secret-that-is-at-least-32-characters";
 const API_KEY = "cnpy_secret_key_for_tests";
@@ -72,6 +81,7 @@ const WITH_DEVICE = new Set([
 let canopy: FakeCanopy;
 
 beforeEach(async () => {
+  jar = [];
   canopy = await fakeCanopy();
   vi.stubGlobal("fetch", canopy.fetch);
   vi.stubEnv("CANOPY_ISSUER", ISSUER);
@@ -158,7 +168,7 @@ function asCookies(response: Response): { name: string; value: string }[] {
 
 function sessionCookiesOf(response: Response) {
   return asCookies(response).filter((cookie) =>
-    cookie.name.startsWith("canopy_session."),
+    cookie.name.startsWith("__Host-canopy_session."),
   );
 }
 
@@ -243,7 +253,8 @@ describe("the direct route", () => {
       expect(headersOf(sent?.headers)).toEqual({
         "content-type": "application/json",
         "x-api-key": API_KEY,
-        "x-canopy-client-ip": "203.0.113.7",
+        // The nearest proxy's entry, the right end: the left is the caller's.
+        "x-canopy-client-ip": "10.0.0.1",
         "x-canopy-client-user-agent": "Browser/1.0",
         "accept-language": "es-ES,es;q=0.9",
       });
@@ -256,17 +267,40 @@ describe("the direct route", () => {
     expect(directCalls()).toHaveLength(FORWARDED.length);
   });
 
-  it("answers 404 to anything not on the list, refresh and logout included, and sends nothing", async () => {
+  it("passes on the organization a sign-in names, on each sign-in that takes one", async () => {
+    const proxy = canopyProxy();
+
+    canopy.directAnswer = () => Promise.resolve(json({ data: { ok: true } }));
+
+    for (const route of [
+      "login",
+      "login/email-otp/verify",
+      "login/passkey/verify",
+      "sso/authenticate",
+    ]) {
+      await proxy(
+        post(`/auth/direct/v1/identity/auth/${route}`, {
+          email: "maya@acme.io",
+          organization: "org_1",
+        }),
+      );
+
+      expect(canopy.requests.at(-1)?.json).toMatchObject({
+        organization: "org_1",
+      });
+    }
+  });
+
+  it("answers 404 to anything not on the list, refresh included, and sends nothing", async () => {
     const proxy = canopyProxy();
 
     for (const path of [
       "/auth/direct",
       "/auth/direct/",
       "/auth/direct/v1/identity/auth/refresh",
-      "/auth/direct/v1/identity/auth/logout",
       "/auth/direct/v1/identity/auth/config",
       "/auth/direct/v1/identity/auth/switch-organization",
-      "/auth/direct/v1/identity/auth/sessions/revoke-all",
+      "/auth/direct/v1/identity/auth/organizations",
       "/auth/direct/v1/identity/auth/login/",
       "/auth/direct/v1/identity/auth/LOGIN",
       "/auth/direct/v1/identity/auth/%6Cogin",
@@ -496,9 +530,15 @@ describe("a sign-in answer", () => {
     expect(raw).not.toContain("drt_");
     expect(raw).not.toContain("device_1");
     expect(written.every((cookie) => /HttpOnly/i.test(cookie.raw))).toBe(true);
-    expect(written.every((cookie) => /SameSite=lax/i.test(cookie.raw))).toBe(
-      true,
-    );
+    expect(
+      written
+        .filter((cookie) => cookie.name !== "__Host-canopy_step_up")
+        .every((cookie) => /SameSite=lax/i.test(cookie.raw)),
+    ).toBe(true);
+    // A new session carries no step-up proof of an earlier one.
+    expect(
+      written.find((cookie) => cookie.name === "__Host-canopy_step_up")?.raw,
+    ).toMatch(/Max-Age=0/);
 
     const stored = await readSession(
       { getAll: () => sessionCookiesOf(response) },
@@ -738,7 +778,7 @@ describe("a Direct API session", () => {
       who: IDENTITY,
     });
     expect(response.headers.get("x-middleware-request-cookie")).toContain(
-      "canopy_session.0=",
+      "__Host-canopy_session.0=",
     );
   });
 
@@ -781,7 +821,7 @@ describe("a Direct API session", () => {
     expect(location.searchParams.get("returnTo")).toBe("/reports/2026?tab=q1");
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });
@@ -794,13 +834,11 @@ describe("a Direct API session", () => {
       await directSession({ exp: Math.floor(Date.now() / 1000) + 30 }),
     );
     const response = await proxy(getTo("/reports", cookies));
-    const kept = await readSession(
-      { getAll: () => sessionCookiesOf(response) },
-      resolveConfig(),
-    );
 
+    expect(response.status).toBe(200);
     expect(response.headers.get("location")).toBeNull();
-    expect(kept).toMatchObject({ via: "direct", rt: "drt_live" });
+    // Nothing is written: the browser keeps the cookies it holds.
+    expect(setCookies(response)).toEqual([]);
   });
 
   it("signs out through the Direct API's logout, clears the cookie and lands on this site", async () => {
@@ -820,7 +858,7 @@ describe("a Direct API session", () => {
     ).toBe(false);
     expect(
       setCookies(response)
-        .filter((cookie) => cookie.name.startsWith("canopy_session."))
+        .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
   });
@@ -905,7 +943,7 @@ describe("configuration", () => {
     await expect(
       canopyProxy()(post("/auth/direct/v1/identity/auth/login")),
     ).rejects.toThrow(/Set CANOPY_ENVIRONMENT_ID/);
-    expect(() => signInFormProps()).toThrow(
+    await expect(signInFormProps()).rejects.toThrow(
       /Set CANOPY_ENVIRONMENT_ID to it when CANOPY_ISSUER is a custom auth domain/,
     );
     expect(canopy.requests).toHaveLength(0);
@@ -916,7 +954,7 @@ describe("configuration", () => {
     vi.stubEnv("CANOPY_ENVIRONMENT_ID", ENVIRONMENT_ID.toUpperCase());
 
     expect(environmentId(resolveConfig())).toBe(ENVIRONMENT_ID);
-    expect(signInFormProps().canopyOrigin).toBe(CUSTOM_DOMAIN_ISSUER);
+    expect((await signInFormProps()).canopyOrigin).toBe(CUSTOM_DOMAIN_ISSUER);
 
     const response = await canopyProxy()(
       post("/auth/direct/v1/identity/auth/login", {
@@ -931,19 +969,19 @@ describe("configuration", () => {
     ]);
   });
 
-  it("refuses a CANOPY_ENVIRONMENT_ID that is not an Environment's id", () => {
+  it("refuses a CANOPY_ENVIRONMENT_ID that is not an Environment's id", async () => {
     vi.stubEnv("CANOPY_ENVIRONMENT_ID", "production");
 
     expect(() => resolveConfig()).toThrow(
       /CANOPY_ENVIRONMENT_ID must be the Environment's id, a UUID/,
     );
-    expect(() => signInFormProps()).toThrow(CanopyConfigError);
+    await expect(signInFormProps()).rejects.toThrow(CanopyConfigError);
   });
 
   it("refuses a CANOPY_ENVIRONMENT_ID that names another Environment than the issuer", async () => {
     vi.stubEnv("CANOPY_ENVIRONMENT_ID", "00000000-0000-4000-8000-000000000000");
 
-    expect(() => signInFormProps()).toThrow(
+    await expect(signInFormProps()).rejects.toThrow(
       /CANOPY_ENVIRONMENT_ID .* and CANOPY_ISSUER .* name different Environments/,
     );
     await expect(
@@ -965,13 +1003,14 @@ describe("configuration", () => {
     }
   });
 
-  it("gives the form the publishable key, Canopy's origin and the route, and nothing else", () => {
-    const props = signInFormProps();
+  it("gives the form the publishable key, Canopy's origin and the route, and nobody signed in without a session", async () => {
+    const props = await signInFormProps();
 
     expect(props).toEqual({
       publishableKey: PUBLISHABLE_KEY,
       canopyOrigin: BASE,
       directPath: "/auth/direct",
+      identity: null,
     });
     expect(JSON.stringify(props)).not.toContain(API_KEY);
     expect(JSON.stringify(props)).not.toContain(SECRET);

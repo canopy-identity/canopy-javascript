@@ -1,5 +1,25 @@
 import { type AccessTokenClaims, accessClaimsOf } from "./access-token.js";
-import { refusalOf, withoutTrailingSlashes } from "./api.js";
+import {
+  type AccountFactor,
+  type AccountProfile,
+  type AccountSecurity,
+  type AccountSessionsPage,
+  AccountCalls,
+  type EmailVerificationLinkState,
+  type AcceptedInvitation,
+  type FactorEnrolled,
+  type InvitationInfo,
+  type LinkedAccount,
+  type PasswordResetLinkState,
+  type RecoveryCodes,
+  type SelfAnswer,
+  type SelfRequest,
+  type StepUpHeld,
+  StepUpProof,
+  type TotpEnrollmentStart,
+  type TrustedDevice,
+} from "./account.js";
+import { pathSegment, refusalOf, withoutTrailingSlashes } from "./api.js";
 import type { PendingStorage } from "./client.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import {
@@ -14,7 +34,12 @@ import {
   type PermissionState,
 } from "./permissions.js";
 import { randomString } from "./pkce.js";
-import { CROSS_SITE_COOKIE, crossSiteRefusal } from "./site.js";
+import { SESSION_CHANGED, SESSION_OVER_CODES } from "./session-over.js";
+import {
+  CROSS_SITE_COOKIE,
+  crossSiteRefusal,
+  isSecureAddress,
+} from "./site.js";
 import {
   type CreationOptionsJSON,
   createAttestation,
@@ -47,9 +72,18 @@ export interface CanopyDirectClientOptions {
    * and keeps both tokens. A signed-in answer then carries no token, this
    * object knows only who signed in, and it never refreshes; anything that
    * would need the access token throws `CanopyAuthError` with the code
-   * `server_held_session`.
+   * `server_held_session`. That server keeps the step-up proof too: this
+   * object knows only when it expires.
    */
   session?: "browser" | "server";
+  /**
+   * Who is signed in on the page's server as the page is drawn, with
+   * `session: "server"` only: the identity that server's session names, so
+   * the client starts signed in as them rather than learning it only from a
+   * sign-in made in the page. It is no credential, and nothing is sent for
+   * it. A browser-held session is restored from the API's cookie instead.
+   */
+  identity?: DirectIdentity | null;
   /** Refresh the access token this many seconds before it expires. Default 60. */
   refreshLeewaySeconds?: number;
   /** Called once when the session ends on its own: its lifetime ran out, or it was revoked. */
@@ -142,8 +176,19 @@ export type SignInStep =
 export type DirectSignInResult =
   /** A social or SSO return redeemed (or a session restored), and what came next. */
   | (SignInStep & { returnTo: string | undefined })
-  /** The provider or Canopy refused the social or SSO sign-in. */
-  | { status: "error"; error: CanopyAuthError; returnTo: string | undefined }
+  /**
+   * A social account `linkSocialAccount` started is now linked: its return's
+   * `link_code` was claimed for the person signed in. `provider` is its slug.
+   */
+  | { status: "linked"; provider: string; returnTo: string | undefined }
+  /** The provider or Canopy refused the social or SSO sign-in, or the link. */
+  | {
+      status: "error";
+      error: CanopyAuthError;
+      returnTo: string | undefined;
+      /** For a refused link: the slug of the provider `linkSocialAccount` named. */
+      provider?: string;
+    }
   /** Nobody is signed in. */
   | { status: "signed-out" };
 
@@ -199,7 +244,13 @@ export interface DirectAuthConfig {
   default_language: string;
 }
 
-/** The sign-in form's words in one language, from `GET config/text`. */
+/**
+ * An embedded form, by the name the API reads its words under: `sign-in`
+ * (signing in and up) or `account` (the signed-in person's own account).
+ */
+export type EmbeddedFormName = "sign-in" | "account";
+
+/** An embedded form's words in one language, from `GET config/text`. */
 export interface DirectAuthText {
   language: string;
   direction: "ltr" | "rtl";
@@ -211,6 +262,15 @@ export interface DirectAuthText {
 export interface DirectAuthCss {
   root_class: string;
   css: string | null;
+}
+
+/** For a call that sends an email. */
+export interface EmailOptions {
+  /**
+   * The language the form asking is shown in, as a language tag (`fr`,
+   * `pt-BR`). The email is written in it when the Environment offers it.
+   */
+  language?: string;
 }
 
 /** Whether an email's domain routes to SSO, from `POST sso/resolve`. */
@@ -260,10 +320,14 @@ interface Session {
 
 interface Pending {
   returnTo?: string;
+  /** The organization a social or SSO sign-in starts the session in. */
+  organization?: string;
+  /** The redirect links a social account rather than signing in: its provider's slug. */
+  link?: string;
 }
 
 interface Call {
-  method?: "GET" | "POST";
+  method?: SelfRequest["method"];
   query?: Record<string, string | undefined>;
   body?: Record<string, unknown>;
   /** The call sets or reads the refresh cookie, so it is sent with credentials. */
@@ -272,10 +336,10 @@ interface Call {
   public?: boolean;
   token?: string;
   etag?: string;
+  headers?: Record<string, string>;
 }
 
-interface Answer {
-  data: unknown;
+interface Answer extends SelfAnswer {
   etag: string | null;
   notModified: boolean;
 }
@@ -287,7 +351,8 @@ interface Held<T> {
 
 const AUTH_PATH = "/v1/identity/auth";
 const EMAIL_NOT_VERIFIED = "auth.email_not_verified";
-const RETURN_PARAMS = ["sso_token", "error", "state"];
+const RETURN_PARAMS = ["sso_token", "link_code", "error", "state"];
+const STEP_UP_HEADER = "x-mfa-step-up-token";
 
 /** The code of the refusal for a call that needs a token the page's server keeps. */
 export const SERVER_HELD_SESSION = "server_held_session";
@@ -325,6 +390,17 @@ export class CanopyDirectClient {
   readonly #listeners = new Set<() => void>();
   readonly #permissions: PermissionChecks;
   readonly #organizations: OrganizationList;
+  readonly #account: AccountCalls;
+  /** The step-up proof: in this object's memory only, never in storage. */
+  readonly #stepUp = new StepUpProof();
+
+  /**
+   * The page's server may still hold a step-up proof this object dropped:
+   * set while the request clearing it has not succeeded, so a call the
+   * proof would ride on clears it first.
+   */
+  #stepUpUncleared = false;
+  #clearingStepUp: Promise<void> | undefined;
   readonly #texts = new Map<string, Held<DirectAuthText>>();
 
   #css: Held<DirectAuthCss> | undefined;
@@ -333,6 +409,8 @@ export class CanopyDirectClient {
   #session: Session | undefined;
   /** Moves on whenever the session ends, so an answer that was on its way when it did is dropped. */
   #generation = 0;
+  /** Moves on whenever a sign-in or an organization switch opens a new session. */
+  #opened = 0;
   #refreshing: Promise<void> | undefined;
   #starting: Promise<DirectSignInResult> | undefined;
   #snapshot: DirectSessionSnapshot = Object.freeze({
@@ -378,6 +456,31 @@ export class CanopyDirectClient {
       claims: () => this.#session?.accessClaims ?? null,
     });
     this.#organizations = new OrganizationList(api);
+    this.#account = new AccountCalls({
+      self: (route, request) => this.#self(route, request),
+      open: (route, body) => this.#call(route, { body }),
+      webAuthn: () => this.#webAuthn(),
+      stepUp: this.#stepUp,
+      serverHeld: this.#serverHeld,
+      session: () => this.#sessionMark(),
+      staleStepUp: () => {
+        if (this.#serverHeld) {
+          this.#dropServerStepUp();
+        }
+      },
+    });
+
+    if (options.identity) {
+      if (!this.#serverHeld) {
+        throw new TypeError(
+          'createCanopyDirectClient takes an identity only with session: "server"; a browser-held session is restored from the API\'s cookie.',
+        );
+      }
+
+      const { id, email, first_name, last_name } = options.identity;
+
+      this.#keepIdentity({ id, email, first_name, last_name });
+    }
   }
 
   /** The Environment's publishable key this client was created with. */
@@ -395,9 +498,15 @@ export class CanopyDirectClient {
     return this.#publicBaseUrl;
   }
 
+  /** Who keeps the session: this object (`"browser"`) or the page's own server (`"server"`). */
+  get session(): "browser" | "server" {
+    return this.#serverHeld ? "server" : "browser";
+  }
+
   /**
    * Run when the app loads. Redeems a social or SSO sign-in the browser has
-   * just come back from; otherwise restores the session with one refresh,
+   * just come back from, or restores the session and then claims a social
+   * account link's code for it; otherwise restores the session with one refresh,
    * which the API answers from its cookie. Settles to signed in or signed
    * out: no cookie, or a refused one, is an ordinary signed-out. A session
    * the page's server holds is never refreshed here: with no return to
@@ -421,10 +530,27 @@ export class CanopyDirectClient {
   async #start(options: { url?: string }): Promise<DirectSignInResult> {
     const url = options.url ?? location.href;
 
-    if (hasReturn(new URL(url))) {
-      return this.handleRedirect(url);
+    if (!hasReturn(new URL(url))) {
+      return this.#restore();
     }
 
+    const redeemed = await this.#redeem(url);
+
+    if (!redeemed.restore) {
+      return redeemed.result;
+    }
+
+    // A link's refusal signs nobody in, and neither does a return this
+    // browser did not start, which anyone can put in a link: the session is
+    // restored as on any page load, and the return's outcome is the answer.
+    // A link's code was claimed with the session, restored before it.
+    await this.#restore();
+
+    return redeemed.result;
+  }
+
+  /** Restore the session with one refresh, or settle on what is known. */
+  async #restore(): Promise<DirectSignInResult> {
     if (this.#serverHeld) {
       if (!this.#session) {
         this.#setSnapshot("signed-out", null);
@@ -482,15 +608,19 @@ export class CanopyDirectClient {
   }
 
   /**
-   * The sign-in form's words in `language` (the Environment's default
-   * without one). A copy already held is asked for with its tag, and kept
-   * when the API answers that it has not changed.
+   * An embedded form's words in `language` (the Environment's default
+   * without one): the sign-in form's, or with `form: "account"` the account
+   * form's. A copy already held is asked for with its tag, and kept when the
+   * API answers that it has not changed.
    */
-  async getText(language?: string): Promise<DirectAuthText> {
-    const key = language ?? "";
+  async getText(
+    language?: string,
+    options: { form?: EmbeddedFormName } = {},
+  ): Promise<DirectAuthText> {
+    const key = `${options.form ?? "sign-in"}\n${language ?? ""}`;
     const held = await this.#conditional(
       "config/text",
-      { publishable_key: this.#publishableKey, language },
+      { publishable_key: this.#publishableKey, language, form: options.form },
       this.#texts.get(key),
     );
 
@@ -557,6 +687,8 @@ export class CanopyDirectClient {
     lastName?: string;
     /** When the configuration requires a CAPTCHA for sign-up: the token `<canopy-captcha flow="signup">` produced. */
     captchaToken?: string;
+    /** The language the form is shown in: the new person keeps it, and the email is written in it. */
+    language?: string;
   }): Promise<SignInStep & { status: "verify-email" }> {
     await this.#call("register", {
       body: {
@@ -566,6 +698,7 @@ export class CanopyDirectClient {
         first_name: details.firstName,
         last_name: details.lastName,
         captcha_token: details.captchaToken,
+        language: details.language,
       },
     });
 
@@ -577,12 +710,15 @@ export class CanopyDirectClient {
     email: string;
     /** When the configuration requires a CAPTCHA: the token `<canopy-captcha>` produced. */
     captchaToken?: string;
+    /** The language the form is shown in, which the email is written in. */
+    language?: string;
   }): Promise<void> {
     await this.#call("login/email-otp/start", {
       body: {
         publishable_key: this.#publishableKey,
         email: request.email,
         captcha_token: request.captchaToken,
+        language: request.language,
       },
     });
   }
@@ -591,10 +727,16 @@ export class CanopyDirectClient {
   signInWithEmailCode(credentials: {
     email: string;
     code: string;
+    /** Sign straight into this organization (its id). */
+    organization?: string;
   }): Promise<SignInStep> {
     return this.#signIn(
       "login/email-otp/verify",
-      { email: credentials.email, code: credentials.code },
+      {
+        email: credentials.email,
+        code: credentials.code,
+        organization: credentials.organization,
+      },
       credentials.email,
     );
   }
@@ -602,18 +744,53 @@ export class CanopyDirectClient {
   /**
    * Sign in with a passkey: the browser offers the passkeys it holds for the
    * Environment, and the one the person picks signs Canopy's challenge.
+   *
+   * With `autofill`, the browser offers them from the email field (its
+   * `autocomplete` names `webauthn`) instead of in a prompt, and the call
+   * waits until one is picked or `signal` cancels it. Nothing is offered
+   * when Canopy refuses to start the request, or cannot be reached: the
+   * call then answers `null`, as nothing the person did failed. A refused
+   * sign-in with the passkey they picked still throws.
    */
+  signInWithPasskey(options: {
+    /** Sign straight into this organization (its id). */
+    organization?: string;
+    autofill: true;
+    signal?: AbortSignal;
+  }): Promise<SignInStep | null>;
+  signInWithPasskey(options?: {
+    /** Sign straight into this organization (its id). */
+    organization?: string;
+  }): Promise<SignInStep>;
   async signInWithPasskey(
-    options: { organization?: string } = {},
-  ): Promise<SignInStep> {
-    const { data } = await this.#call("login/passkey/options", {
-      body: { publishable_key: this.#publishableKey },
-    });
-    const { passkey_token, options: request } = data as {
+    options: {
+      organization?: string;
+      autofill?: boolean;
+      signal?: AbortSignal;
+    } = {},
+  ): Promise<SignInStep | null> {
+    let started: Answer;
+
+    try {
+      started = await this.#call("login/passkey/options", {
+        body: { publishable_key: this.#publishableKey },
+      });
+    } catch (caught) {
+      if (options.autofill) {
+        return null;
+      }
+
+      throw caught;
+    }
+
+    const { passkey_token, options: request } = started.data as {
       passkey_token: string;
       options: RequestOptionsJSON;
     };
-    const response = await getAssertion(this.#webAuthn(), request);
+    const response = await getAssertion(this.#webAuthn(), request, {
+      ...(options.autofill ? { conditional: true } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
 
     return this.#signIn(
       "login/passkey/verify",
@@ -653,9 +830,12 @@ export class CanopyDirectClient {
   }
 
   /** Email the person a code for a challenge that offers `email_otp`. */
-  async sendMfaEmailCode(challengeToken: string): Promise<void> {
+  async sendMfaEmailCode(
+    challengeToken: string,
+    options: EmailOptions = {},
+  ): Promise<void> {
     await this.#call("mfa/challenge/email-otp/send", {
-      body: { challenge_token: challengeToken },
+      body: { challenge_token: challengeToken, language: options.language },
     });
   }
 
@@ -755,24 +935,80 @@ export class CanopyDirectClient {
   }
 
   /** Send the verification email again. */
-  async resendVerificationEmail(email: string): Promise<void> {
+  async resendVerificationEmail(
+    email: string,
+    options: EmailOptions = {},
+  ): Promise<void> {
     await this.#call("resend-verification", {
-      body: { publishable_key: this.#publishableKey, email },
+      body: {
+        publishable_key: this.#publishableKey,
+        email,
+        language: options.language,
+      },
+    });
+  }
+
+  /**
+   * What the verification link with `token` would do if it were spent now,
+   * without spending it: `valid`, `verified`, `invalid`, `expired` or
+   * `replaced`. An `expired` or `replaced` link can ask for a new one with
+   * `resendVerificationLink`.
+   */
+  checkEmailVerificationLink(
+    token: string,
+  ): Promise<EmailVerificationLinkState> {
+    return this.#account.checkEmailVerificationLink(token);
+  }
+
+  /** Email a new verification link in place of the expired or replaced one with `token`. */
+  async resendVerificationLink(
+    token: string,
+    options: EmailOptions = {},
+  ): Promise<void> {
+    await this.#call("verify-email/resend-link", {
+      body: {
+        publishable_key: this.#publishableKey,
+        token,
+        language: options.language,
+      },
     });
   }
 
   /** Email a password reset link; finish with `resetPassword`. */
-  async requestPasswordReset(email: string): Promise<void> {
+  async requestPasswordReset(
+    email: string,
+    options: EmailOptions = {},
+  ): Promise<void> {
     await this.#call("forgot-password", {
-      body: { publishable_key: this.#publishableKey, email },
+      body: {
+        publishable_key: this.#publishableKey,
+        email,
+        language: options.language,
+      },
     });
   }
 
   /** Email a six-digit password reset code; finish with `resetPasswordWithCode`. */
-  async requestPasswordResetCode(email: string): Promise<void> {
+  async requestPasswordResetCode(
+    email: string,
+    options: EmailOptions = {},
+  ): Promise<void> {
     await this.#call("forgot-password-code", {
-      body: { publishable_key: this.#publishableKey, email },
+      body: {
+        publishable_key: this.#publishableKey,
+        email,
+        language: options.language,
+      },
     });
+  }
+
+  /**
+   * What the reset link with `token` would do if it were spent now, without
+   * spending it: `valid`, `invalid`, `expired`, `used` or `replaced`. Every
+   * state but `valid` means asking for a new reset email.
+   */
+  checkPasswordResetLink(token: string): Promise<PasswordResetLinkState> {
+    return this.#account.checkPasswordResetLink(token);
   }
 
   /** Set a new password with the token from the reset link. */
@@ -814,17 +1050,14 @@ export class CanopyDirectClient {
    * Send the browser to a social provider (a `slug` from the configuration's
    * `social_providers`). It comes back to `returnUrl`, which must be one of
    * the Environment's SSO return URLs; call `handleRedirect()` (or `start()`)
-   * there. `returnTo` comes back on that result.
+   * there. `returnTo` comes back on that result. `organization` (its id)
+   * starts the session in that organization when the return is redeemed.
    */
   signInWithSocial(
     provider: string,
-    options: { returnUrl: string; returnTo?: string },
+    options: { returnUrl: string; returnTo?: string; organization?: string },
   ): void {
-    this.#leave(
-      `social/${encodeURIComponent(provider)}/start`,
-      options.returnUrl,
-      options.returnTo,
-    );
+    this.#leave(`social/${pathSegment(provider, "provider")}/start`, options);
   }
 
   /**
@@ -836,23 +1069,32 @@ export class CanopyDirectClient {
     type: "saml" | "oidc";
     returnUrl: string;
     returnTo?: string;
+    organization?: string;
   }): void {
     this.#leave(
-      `sso/${options.type}/${encodeURIComponent(options.connectionId)}/start`,
-      options.returnUrl,
-      options.returnTo,
+      `sso/${pathSegment(options.type, "type")}/${pathSegment(options.connectionId, "connectionId")}/start`,
+      options,
     );
   }
 
   /**
-   * Finish the social or SSO sign-in the browser just came back from: check
-   * `state` against this browser's own request, then redeem the `sso_token`
-   * (or report the `error` the URL carries), and take them out of the URL.
-   * Redeeming can still ask for a second factor, like any sign-in.
+   * Finish the social or SSO sign-in, or the social account link, the
+   * browser just came back from: take the return out of the URL, check
+   * `state` against this browser's own request, then redeem the
+   * `sso_token`, or claim the link's `link_code` for the person signed in
+   * (restoring the session first when none is in memory), or report the
+   * `error` the URL carries. Redeeming can still ask for a second factor,
+   * like any sign-in.
    */
   async handleRedirect(
     url: string = location.href,
   ): Promise<DirectSignInResult> {
+    return (await this.#redeem(url)).result;
+  }
+
+  async #redeem(
+    url: string,
+  ): Promise<{ result: DirectSignInResult; restore: boolean }> {
     const current = new URL(url);
     const params = current.searchParams;
 
@@ -861,40 +1103,124 @@ export class CanopyDirectClient {
         this.#setSnapshot("signed-out", null);
       }
 
-      return { status: "signed-out" };
+      return { result: { status: "signed-out" }, restore: false };
     }
 
+    // Out of the address bar before anything is sent, so a reload finds no
+    // return to answer again.
     this.#replaceUrl(withoutReturn(current));
 
     const pending = this.#takePending(params.get("state") ?? "");
+    const linkCode = params.get("link_code");
 
-    if (!pending) {
-      return this.#failed(
-        new CanopyAuthError(
-          "state_mismatch",
-          "The return does not answer a sign-in this browser started.",
+    // A return answers only the kind of request it was started as: a
+    // sign-in's `state` never accepts a `link_code`, a link's never an
+    // `sso_token`. A code this browser did not start is sent nowhere.
+    if (
+      !pending ||
+      (linkCode !== null && pending.link === undefined) ||
+      (params.has("sso_token") && pending.link !== undefined)
+    ) {
+      return {
+        result: this.#failed(
+          new CanopyAuthError(
+            "state_mismatch",
+            "The return does not answer a sign-in or link this browser started.",
+          ),
+          undefined,
         ),
-        undefined,
-      );
+        restore: true,
+      };
     }
 
     const error = params.get("error");
 
     if (error) {
-      return this.#failed(new CanopyAuthError(error), pending.returnTo);
+      return {
+        result: this.#failed(
+          new CanopyAuthError(error),
+          pending.returnTo,
+          pending.link,
+        ),
+        restore: pending.link !== undefined,
+      };
+    }
+
+    if (pending.link !== undefined) {
+      return {
+        result: await this.#finishLink(
+          linkCode ?? "",
+          pending.link,
+          pending.returnTo,
+        ),
+        restore: false,
+      };
     }
 
     try {
       const step = await this.#signIn(
         "sso/authenticate",
-        { sso_token: params.get("sso_token") ?? "" },
+        {
+          sso_token: params.get("sso_token") ?? "",
+          organization: pending.organization,
+        },
         null,
       );
 
-      return { ...step, returnTo: pending.returnTo };
+      return {
+        result: { ...step, returnTo: pending.returnTo },
+        restore: false,
+      };
     } catch (caught) {
       if (caught instanceof CanopyAuthError) {
-        return this.#failed(caught, pending.returnTo);
+        return {
+          result: this.#failed(caught, pending.returnTo),
+          restore: false,
+        };
+      }
+
+      throw caught;
+    }
+  }
+
+  /**
+   * Claim a link's code for the person signed in here. The code is claimed
+   * with the session, so on a page load whose session is not restored yet
+   * it is restored first, with the one refresh `start()` would make; the
+   * page's own server is asked instead when it holds the session, and the
+   * token is attached there. With nobody signed in nothing is sent, and the
+   * answer is `login_required`. An answer that arrives after the session
+   * ended or became another person's is not reported as linked.
+   */
+  async #finishLink(
+    code: string,
+    provider: string,
+    returnTo: string | undefined,
+  ): Promise<DirectSignInResult> {
+    if (!this.#serverHeld && !this.#session) {
+      await this.#restore();
+    }
+
+    const mark = this.#sessionMark();
+
+    try {
+      const linked = await this.#account.completeSocialLink(code);
+
+      if (this.#sessionMark() !== mark) {
+        throw new CanopyAuthError(
+          SESSION_CHANGED,
+          "The session ended while the link was answered: it is not reported here.",
+        );
+      }
+
+      return {
+        status: "linked",
+        provider: linked.slug ?? provider,
+        returnTo,
+      };
+    } catch (caught) {
+      if (caught instanceof CanopyAuthError) {
+        return this.#failed(caught, returnTo, provider);
       }
 
       throw caught;
@@ -1062,16 +1388,396 @@ export class CanopyDirectClient {
   }
 
   /**
+   * Move the session into another of the person's organizations (an `id`
+   * from `listOrganizations()`). Answers like a sign-in step: signed in
+   * there, or a second factor the organization's policy asks for first.
+   * Permission answers and the organizations held for the old session are
+   * dropped, and so is the step-up proof.
+   */
+  async switchOrganization(organizationId: string): Promise<SignInStep> {
+    const identity = this.#session?.identity;
+
+    if (!identity) {
+      throw notSignedIn();
+    }
+
+    const generation = this.#generation;
+    const { data } = await this.#call("switch-organization", {
+      body: { org_id: organizationId },
+      cookie: true,
+    });
+
+    return this.#stepOf({ ...(data as LoginAnswer), identity }, generation);
+  }
+
+  /**
+   * The signed-in person's profile. Its `version` is what `updateProfile`
+   * sends back. The identity the client holds follows it, so a name or an
+   * address changed since sign-in shows wherever `getIdentity()` is read.
+   */
+  async getProfile(): Promise<AccountProfile> {
+    return this.#follow(await this.#account.getProfile());
+  }
+
+  /**
+   * Rename the signed-in person, at the `version` of the profile the form
+   * was filled from. Someone else saving since is refused with a `409`
+   * (`version_mismatch`): read the profile again.
+   */
+  async updateProfile(update: {
+    firstName: string;
+    lastName: string;
+    version: number;
+  }): Promise<AccountProfile> {
+    return this.#follow(await this.#account.updateProfile(update));
+  }
+
+  /**
+   * What the person's own account screen may offer: which second factors
+   * they can add, whether they can set or change a password or the email,
+   * the step-up proofs they can give, and the providers they can link.
+   */
+  getSecurity(): Promise<AccountSecurity> {
+    return this.#account.getSecurity();
+  }
+
+  /** Change the password. A person with a second factor gives a step-up first. */
+  changePassword(change: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<void> {
+    return this.#account.changePassword(change);
+  }
+
+  /** Give a person with no password one. Needs a step-up first. */
+  setPassword(newPassword: string): Promise<void> {
+    return this.#account.setPassword(newPassword);
+  }
+
+  /**
+   * Ask to change the email: a code goes to `newEmail`, and
+   * `confirmEmailChange` finishes. A person with a password sends it; one
+   * with a second factor gives a step-up first.
+   */
+  requestEmailChange(change: {
+    newEmail: string;
+    currentPassword?: string;
+    /** The language the form is shown in, which the email is written in. */
+    language?: string;
+  }): Promise<void> {
+    return this.#account.requestEmailChange(change);
+  }
+
+  /** Finish an email change with the code sent to the new address. Every other session ends. */
+  confirmEmailChange(code: string): Promise<void> {
+    return this.#account.confirmEmailChange(code);
+  }
+
+  /** One page of the person's sessions (`take` up to 100, default 20); `is_current` marks this one. */
+  listSessions(
+    options: { page?: number; take?: number } = {},
+  ): Promise<AccountSessionsPage> {
+    return this.#account.listSessions(options);
+  }
+
+  /** End one session, by its `id` from `listSessions`. */
+  revokeSession(sessionId: string): Promise<void> {
+    return this.#account.revokeSession(sessionId);
+  }
+
+  /** End every session but this one. */
+  revokeOtherSessions(): Promise<{ revoked_count: number }> {
+    return this.#account.revokeOtherSessions();
+  }
+
+  /**
+   * End every session, this one with them. The session ends here too, as a
+   * refused refresh ends it: memory is cleared and `onSessionEnd` is called
+   * with the code `session_revoked`.
+   */
+  async revokeAllSessions(): Promise<void> {
+    await this.#self("sessions/revoke-all", { method: "POST", body: {} });
+
+    const ended = new CanopyAuthError(
+      "session_revoked",
+      "Every session was ended, this one with them.",
+    );
+
+    this.#ended(ended);
+    this.#onSessionEnd?.(ended);
+  }
+
+  /** The person's enrolled factors, with whether the policy still accepts each. */
+  listMfaFactors(): Promise<AccountFactor[]> {
+    return this.#account.listMfaFactors();
+  }
+
+  /**
+   * Begin adding an authenticator app: show `otpauth_uri` as a QR code (or
+   * `manual_entry_key`), then finish with `verifyTotpEnrollment`. Needs a
+   * step-up first.
+   */
+  startTotpEnrollment(): Promise<TotpEnrollmentStart> {
+    return this.#account.startTotpEnrollment();
+  }
+
+  /** Finish adding an authenticator app with the code it shows. */
+  verifyTotpEnrollment(enrollment: {
+    enrollmentToken: string;
+    code: string;
+    /** The factor's name in the person's list. */
+    label: string;
+    /** The language the form is shown in, which the notice email is written in. */
+    language?: string;
+  }): Promise<FactorEnrolled> {
+    return this.#account.verifyTotpEnrollment(enrollment);
+  }
+
+  /** Add a security key or passkey as a second factor. Needs a step-up first. */
+  addSecurityKey(
+    options: { label: string } & EmailOptions,
+  ): Promise<FactorEnrolled> {
+    return this.#account.addWebAuthn("second_factor", options);
+  }
+
+  /** Add a passkey to sign in with. Needs a step-up first. */
+  addSignInPasskey(
+    options: { label: string } & EmailOptions,
+  ): Promise<FactorEnrolled> {
+    return this.#account.addWebAuthn("sign_in", options);
+  }
+
+  /** Remove an enrolled factor, by its `id`. Needs a step-up first. */
+  removeMfaFactor(factorId: string, options: EmailOptions = {}): Promise<void> {
+    return this.#account.removeMfaFactor(factorId, options);
+  }
+
+  /** Replace every recovery code with ten new ones, shown once. Needs a step-up first. */
+  regenerateRecoveryCodes(options: EmailOptions = {}): Promise<RecoveryCodes> {
+    return this.#account.regenerateRecoveryCodes(options);
+  }
+
+  /** The devices that skip the second factor. */
+  listTrustedDevices(): Promise<TrustedDevice[]> {
+    return this.#account.listTrustedDevices();
+  }
+
+  /** Stop trusting one device, by its `id`. */
+  revokeTrustedDevice(deviceId: string): Promise<void> {
+    return this.#account.revokeTrustedDevice(deviceId);
+  }
+
+  /** Stop trusting every device, this browser included. */
+  revokeAllTrustedDevices(): Promise<void> {
+    return this.#account.revokeAllTrustedDevices();
+  }
+
+  /**
+   * Step up with the authenticator app's code. The proof is held in memory
+   * until `expires_at` and sent on the calls that need it.
+   */
+  stepUpWithTotp(code: string): Promise<StepUpHeld> {
+    return this.#account.stepUp("totp", code);
+  }
+
+  /** Step up with one of the person's recovery codes, which it spends. */
+  stepUpWithRecoveryCode(code: string): Promise<StepUpHeld> {
+    return this.#account.stepUp("recovery_code", code);
+  }
+
+  /** Step up with the current password, for a person with no second factor. */
+  stepUpWithPassword(password: string): Promise<StepUpHeld> {
+    return this.#account.stepUp("password", password);
+  }
+
+  /** Email a step-up code, for a person with neither a second factor nor a password. */
+  sendStepUpEmailCode(options: EmailOptions = {}): Promise<void> {
+    return this.#account.sendStepUpEmailCode(options);
+  }
+
+  /** Step up with the code `sendStepUpEmailCode` sent. */
+  stepUpWithEmailCode(code: string): Promise<StepUpHeld> {
+    return this.#account.stepUp("email_code", code);
+  }
+
+  /** Step up with a passkey or security key the person holds. */
+  stepUpWithPasskey(): Promise<StepUpHeld> {
+    return this.#account.stepUpWithPasskey();
+  }
+
+  /**
+   * Whether a step-up proof is held and has not expired, by this object or,
+   * when the page's server holds the session, by that server. Sends
+   * nothing.
+   */
+  hasStepUp(): boolean {
+    return this.#stepUp.holds(this.#now());
+  }
+
+  /**
+   * Drop the step-up proof held, so the next call that needs one asks for
+   * it again. The proof stays valid at the API until it expires, but it is
+   * no longer sent. In the browser's own session this sends nothing. When
+   * the page's server holds the proof, a proof that stands is dropped there
+   * too, with one request, and a call that needs a proof waits for it.
+   */
+  clearStepUp(): void {
+    const held = this.#stepUp.holds(this.#now());
+
+    this.#stepUp.clear();
+
+    if (this.#serverHeld && held) {
+      this.#dropServerStepUp();
+    }
+  }
+
+  /**
+   * Ask the page's server to drop the step-up proof it may hold. Not
+   * thrown here: until the request succeeds, a call the proof would ride
+   * on clears it again first, and fails if it still cannot.
+   */
+  #dropServerStepUp(): void {
+    this.#stepUpUncleared = true;
+    this.#clearServerStepUp().catch(() => undefined);
+  }
+
+  /** Ask the page's server to drop the step-up proof it holds. Calls share one request. */
+  #clearServerStepUp(): Promise<void> {
+    this.#clearingStepUp ??= this.#call("mfa/step-up", {
+      method: "DELETE",
+      cookie: true,
+    })
+      .then(() => {
+        this.#stepUpUncleared = false;
+      })
+      .finally(() => {
+        this.#clearingStepUp = undefined;
+      });
+
+    return this.#clearingStepUp;
+  }
+
+  /** The social provider accounts the person signs in with. */
+  listLinkedAccounts(): Promise<LinkedAccount[]> {
+    return this.#account.listLinkedAccounts();
+  }
+
+  /**
+   * Link an account at a social provider (a `slug` from `getSecurity()`'s
+   * `linkable_social_providers`): the browser goes to the provider and comes
+   * back to `returnUrl`, which must be one of the Environment's Redirect
+   * URLs; `start()` there claims the return's `link_code` for the person
+   * signed in and answers `linked`, or `error`. A person with a
+   * password sends it; one without gives a step-up first.
+   */
+  async linkSocialAccount(
+    provider: string,
+    options: { returnUrl: string; returnTo?: string; currentPassword?: string },
+  ): Promise<void> {
+    const state = randomString();
+    const { data } = await this.#self(
+      `social-links/${pathSegment(provider, "provider")}/start`,
+      {
+        method: "POST",
+        body: {
+          return_url: options.returnUrl,
+          state,
+          current_password: options.currentPassword,
+        },
+        stepUp: true,
+      },
+    );
+    const pending: Pending = {
+      link: provider,
+      ...(options.returnTo === undefined ? {} : { returnTo: options.returnTo }),
+    };
+
+    const authorizationUrl = (data as { authorization_url: string })
+      .authorization_url;
+
+    this.#assertSafeToLeaveFor(authorizationUrl);
+    this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
+    this.#navigate(authorizationUrl);
+  }
+
+  /**
+   * Unlink a social account, by its `id`. A person with a password sends it;
+   * one without gives a step-up first. The last way in is never removed.
+   */
+  unlinkSocialAccount(
+    linkId: string,
+    options: { currentPassword?: string } = {},
+  ): Promise<void> {
+    return this.#account.unlinkSocialAccount(linkId, options);
+  }
+
+  /**
+   * The invitation with `token`, from its email's link: what it grants, and
+   * how it may be accepted. While someone is signed in here, their access
+   * token goes with it, so `signed_in_as_invitee` says whether they are the
+   * invited person.
+   */
+  async getInvitation(token: string): Promise<InvitationInfo> {
+    const bearer =
+      !this.#serverHeld && this.#session ? await this.getAccessToken() : null;
+    const { data } = await this.#call("invite-info", {
+      body: { token },
+      // The page's server adds the session it holds, by its own cookie.
+      cookie: this.#serverHeld,
+      ...(bearer ? { token: bearer } : {}),
+    });
+
+    return data as InvitationInfo;
+  }
+
+  /**
+   * Accept an invitation. By its `intent`: `activate` takes the names and a
+   * new password, `password_reset` a new password, `add_to_app` and `grant`
+   * the existing password, or nothing while the invited person is signed in
+   * here, whose session then proves it. Answers with what accepting did,
+   * which the success screen is worded from. A new password outside the
+   * policy's length is refused with `auth.password_length`; an existing
+   * one is checked whatever its length.
+   */
+  async acceptInvitation(acceptance: {
+    token: string;
+    firstName?: string;
+    lastName?: string;
+    password?: string;
+    /** The language the form is shown in: a new person keeps it, and the emails are written in it. */
+    language?: string;
+  }): Promise<AcceptedInvitation> {
+    const token =
+      !this.#serverHeld && this.#session ? await this.getAccessToken() : null;
+    const { data } = await this.#call("accept-invite", {
+      body: {
+        token: acceptance.token,
+        first_name: acceptance.firstName,
+        last_name: acceptance.lastName,
+        password: acceptance.password,
+        language: acceptance.language,
+      },
+      // The page's server adds the session it holds, by its own cookie.
+      cookie: this.#serverHeld,
+      ...(token ? { token } : {}),
+    });
+
+    return data as AcceptedInvitation;
+  }
+
+  /**
    * Sign out: forget the session in memory, then ask the API to end it and
-   * clear its cookie. Memory is cleared whatever the API answers. A refusal
+   * clear its cookie. Memory is cleared whatever the API answers. A
+   * sign-in, an organization switch or a step-up still on its way is not
+   * kept when it answers: it is refused with the code `session_changed`,
+   * and a session a late sign-in opened is signed out too. A refusal
    * means there was no session left to end, so it is not thrown; a call
    * that got no answer is, as the session may still stand there. A session
-   * the page's server holds is ended there, never here.
+   * the page's server holds is ended by that server: the same call goes to
+   * it, and it ends the session at Canopy and clears its own cookies.
    */
   async signOut(): Promise<void> {
-    this.#assertTokenHere();
-
-    const token = this.#session?.accessToken;
+    const token = this.#serverHeld ? null : this.#session?.accessToken;
 
     this.#ended(null);
 
@@ -1130,6 +1836,7 @@ export class CanopyDirectClient {
     email: string | null,
     withKey = true,
   ): Promise<SignInStep> {
+    const generation = this.#generation;
     let answer: LoginAnswer;
 
     try {
@@ -1152,10 +1859,25 @@ export class CanopyDirectClient {
       throw caught;
     }
 
-    return this.#stepOf(answer);
+    return this.#stepOf(answer, generation);
   }
 
-  #stepOf(answer: LoginAnswer): SignInStep {
+  /**
+   * What a sign-in's answer means, asked while the session was at
+   * `generation`. An answer that arrives after the session ended (a
+   * sign-out, every session revoked, a refused refresh) is not kept: the
+   * person is signed out, and stays so.
+   */
+  async #stepOf(answer: LoginAnswer, generation: number): Promise<SignInStep> {
+    if (generation !== this.#generation) {
+      await this.#endLate(answer);
+
+      throw new CanopyAuthError(
+        SESSION_CHANGED,
+        "The session ended while this sign-in was answered: its answer was not kept, and the session it opened was signed out.",
+      );
+    }
+
     if (answer.requires_mfa_challenge && answer.mfa_challenge) {
       return {
         status: "mfa-required",
@@ -1182,6 +1904,11 @@ export class CanopyDirectClient {
         identity: answer.identity,
       };
     }
+
+    // A new session: a step-up proof earned in the old one no longer stands,
+    // nor does one still on its way.
+    this.#opened += 1;
+    this.#stepUp.clear();
 
     if (this.#serverHeld) {
       // The page's server keeps the tokens: one that reached the page means
@@ -1218,7 +1945,57 @@ export class CanopyDirectClient {
     };
   }
 
+  /**
+   * End, as far as can be, the session a late sign-in answer opened. Its
+   * answer set the refresh cookie (or, where the page's server holds the
+   * session, that server's cookies) as it arrived, so the one `logout` sent
+   * now ends that session and no other: in the browser's own session with
+   * the answer's own access token as its bearer and the cookie it set, and
+   * through the page's server otherwise, which ends the session it now
+   * holds. A second-factor step opened no session, and sends nothing.
+   * Best effort: a sign-out that fails is not reported, as the late answer
+   * is refused either way.
+   */
+  async #endLate(answer: LoginAnswer): Promise<void> {
+    const opened =
+      !(answer.requires_mfa_challenge && answer.mfa_challenge) &&
+      !(answer.requires_mfa_enrollment && answer.mfa_enrollment);
+
+    if (!opened) {
+      return;
+    }
+
+    const token = this.#serverHeld ? undefined : answer.access_token;
+
+    await this.#call("logout", {
+      body: {},
+      cookie: true,
+      ...(token ? { token } : {}),
+    }).catch(() => undefined);
+  }
+
+  /**
+   * Which session this is, for an answer to be checked against when it
+   * arrives: the generation, the sign-in or switch that opened it, and the
+   * person; `null` with nobody signed in. A refresh of the same person's
+   * session leaves it as it is.
+   */
+  #sessionMark(): string | null {
+    const session = this.#session;
+
+    return session
+      ? `${this.#generation}:${this.#opened}:${session.identity.id}`
+      : null;
+  }
+
   #keep(answer: SessionAnswer): void {
+    // A refresh that names another person (another tab signed out and in
+    // again on the shared cookie) is another session: a proof earned in the
+    // one before does not stand in it.
+    if (this.#session?.identity.id !== answer.identity.id) {
+      this.#stepUp.clear();
+    }
+
     this.#session = {
       accessToken: answer.access_token,
       accessClaims: accessClaimsOf(answer.access_token),
@@ -1231,6 +2008,42 @@ export class CanopyDirectClient {
     this.#permissions.clear();
     this.#organizations.clear();
     this.#setSnapshot("signed-in", null);
+  }
+
+  /**
+   * Keep the held identity in step with a profile the API just answered
+   * with: the name after a rename, the address after an email change.
+   * Listeners are told only when something they can read changed.
+   */
+  #follow(profile: AccountProfile): AccountProfile {
+    const session = this.#session;
+
+    if (!session || session.identity.id !== profile.id) {
+      return profile;
+    }
+
+    const { identity } = session;
+
+    if (
+      identity.email === profile.email &&
+      identity.first_name === profile.first_name &&
+      identity.last_name === profile.last_name
+    ) {
+      return profile;
+    }
+
+    this.#session = {
+      ...session,
+      identity: {
+        ...identity,
+        email: profile.email,
+        first_name: profile.first_name,
+        last_name: profile.last_name,
+      },
+    };
+    this.#setSnapshot("signed-in", null);
+
+    return profile;
   }
 
   /** Signed in on the page's server: who it is, and no token. */
@@ -1263,6 +2076,9 @@ export class CanopyDirectClient {
     this.#generation += 1;
     this.#session = undefined;
     this.#starting = undefined;
+    this.#stepUp.clear();
+    // The page's server drops its proof with the session it held.
+    this.#stepUpUncleared = false;
     this.#permissions.clear();
     this.#organizations.clear();
     this.#setSnapshot("signed-out", error);
@@ -1271,10 +2087,17 @@ export class CanopyDirectClient {
   #failed(
     error: CanopyAuthError,
     returnTo: string | undefined,
+    // For a refused link: the provider it named.
+    provider?: string,
   ): DirectSignInResult {
     this.#setSnapshot(this.#session ? "signed-in" : "signed-out", error);
 
-    return { status: "error", error, returnTo };
+    return {
+      status: "error",
+      error,
+      returnTo,
+      ...(provider === undefined ? {} : { provider }),
+    };
   }
 
   #setSnapshot(
@@ -1299,22 +2122,126 @@ export class CanopyDirectClient {
   }
 
   /** Send the browser to a social or SSO start, holding `state` for its return. */
-  #leave(route: string, returnUrl: string, returnTo: string | undefined): void {
+  #leave(
+    route: string,
+    options: { returnUrl: string; returnTo?: string; organization?: string },
+  ): void {
     const state = randomString();
-    const pending: Pending = returnTo === undefined ? {} : { returnTo };
+    const pending: Pending = {
+      ...(options.returnTo === undefined ? {} : { returnTo: options.returnTo }),
+      ...(options.organization === undefined
+        ? {}
+        : { organization: options.organization }),
+    };
 
-    this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
-    this.#navigate(
-      this.#url(
-        route,
-        {
-          publishable_key: this.#publishableKey,
-          return_url: returnUrl,
-          state,
-        },
-        true,
-      ),
+    const url = this.#url(
+      route,
+      {
+        publishable_key: this.#publishableKey,
+        return_url: options.returnUrl,
+        state,
+      },
+      true,
     );
+
+    this.#assertSafeToLeaveFor(url);
+    this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
+    this.#navigate(url);
+  }
+
+  /**
+   * One call to the signed-in person's own routes. In the browser's own
+   * session it carries the access token; in the page's server's, it goes to
+   * that server with no token and its cookie, and the server adds the token.
+   * The step-up proof rides on the routes the API reads it on, while it
+   * stands: sent from here, or added by the page's server that holds it,
+   * once a proof this object dropped is dropped there too.
+   */
+  async #self(route: string, request: SelfRequest): Promise<Answer> {
+    const headers: Record<string, string> = {};
+    const proof = request.stepUp
+      ? this.#stepUp.current(this.#now())
+      : undefined;
+
+    if (proof) {
+      headers[STEP_UP_HEADER] = proof;
+    }
+
+    if (request.ifMatch !== undefined) {
+      headers["If-Match"] = request.ifMatch;
+    }
+
+    const call: Call = {
+      method: request.method,
+      headers,
+      ...(request.query ? { query: request.query } : {}),
+      ...(request.body ? { body: request.body } : {}),
+      ...(request.cookie ? { cookie: true } : {}),
+    };
+
+    if (this.#serverHeld) {
+      const session = this.#session;
+
+      // Nobody is signed in on the page's server, as it named the person
+      // when the page was drawn or a sign-in here since: nothing is sent,
+      // as nothing is in the browser's own session without a token.
+      if (!session) {
+        throw notSignedIn();
+      }
+
+      await this.#clearingStepUp?.catch(() => undefined);
+
+      if (
+        request.stepUp &&
+        this.#stepUpUncleared &&
+        !this.#stepUp.holds(this.#now())
+      ) {
+        await this.#clearServerStepUp();
+      }
+
+      return this.#endingIfOver(session, () =>
+        this.#call(route, { ...call, cookie: true }),
+      );
+    }
+
+    // The token is refreshed first when it is within the leeway of
+    // expiring; a refusal of the call itself is not retried.
+    const token = await this.getAccessToken();
+    const session = this.#session;
+
+    if (!token || !session) {
+      throw notSignedIn();
+    }
+
+    return this.#endingIfOver(session, () =>
+      this.#call(route, { ...call, token }),
+    );
+  }
+
+  /**
+   * Make an account call for `session`. When Canopy (or the page's server)
+   * refuses it because the session itself is over, the session ends here
+   * too, once, as a refused refresh ends it: memory cleared, the step-up
+   * proof dropped, `onSessionEnd` called, and nothing sent for it again.
+   */
+  async #endingIfOver(
+    session: Session,
+    send: () => Promise<Answer>,
+  ): Promise<Answer> {
+    try {
+      return await send();
+    } catch (caught) {
+      if (
+        caught instanceof CanopyAuthError &&
+        SESSION_OVER_CODES.has(caught.code) &&
+        this.#session === session
+      ) {
+        this.#ended(caught);
+        this.#onSessionEnd?.(caught);
+      }
+
+      throw caught;
+    }
   }
 
   /**
@@ -1358,7 +2285,7 @@ export class CanopyDirectClient {
     }
 
     const url = this.#url(route, call.query, call.public);
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...call.headers };
 
     if (call.body) {
       headers["Content-Type"] = "application/json";
@@ -1386,7 +2313,12 @@ export class CanopyDirectClient {
     }
 
     if (response.status === 304) {
-      return { data: undefined, etag: call.etag ?? null, notModified: true };
+      return {
+        data: undefined,
+        body: undefined,
+        etag: call.etag ?? null,
+        notModified: true,
+      };
     }
 
     const parsed = await jsonOf(response);
@@ -1405,6 +2337,7 @@ export class CanopyDirectClient {
 
     return {
       data: (parsed as { data?: unknown } | undefined)?.data,
+      body: parsed,
       etag: response.headers.get("etag"),
       notModified: false,
     };
@@ -1420,6 +2353,32 @@ export class CanopyDirectClient {
 
     if (this.#crossSite) {
       throw this.#crossSite;
+    }
+  }
+
+  /**
+   * Throws unless `url` is safe to send the browser to: `https:`, or
+   * `http:` on this machine (`localhost`, `127.0.0.1` or `[::1]`) for local
+   * development. A relative address is read against the page. Nothing is
+   * stored and the browser stays where it is when it is not.
+   */
+  #assertSafeToLeaveFor(url: string): void {
+    let resolved: string;
+
+    try {
+      resolved =
+        typeof location === "undefined"
+          ? new URL(url).href
+          : new URL(url, location.href).href;
+    } catch {
+      resolved = "";
+    }
+
+    if (!isSecureAddress(resolved)) {
+      throw new CanopyAuthError(
+        "insecure_redirect",
+        `The browser is sent only to an https address, or to http on localhost, 127.0.0.1 or [::1]; it stayed on this page rather than go to ${url.slice(0, 200)}.`,
+      );
     }
   }
 
@@ -1497,7 +2456,16 @@ function hasReturn(url: URL): boolean {
   const params = url.searchParams;
 
   return (
-    params.has("state") && (params.has("sso_token") || params.has("error"))
+    params.has("state") &&
+    (params.has("sso_token") || params.has("link_code") || params.has("error"))
+  );
+}
+
+/** The refusal for an account call made while nobody is signed in; nothing is sent. */
+function notSignedIn(): CanopyAuthError {
+  return new CanopyAuthError(
+    "login_required",
+    "Nobody is signed in: sign in before calling an account method.",
   );
 }
 
