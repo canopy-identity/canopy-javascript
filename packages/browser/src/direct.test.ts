@@ -955,6 +955,39 @@ describe("social and SSO", () => {
     expect(h.calls).toHaveLength(0);
   });
 
+  it("sends the language a start names, and none when it names none", () => {
+    const h = harness();
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/return",
+      language: "fr",
+    });
+    h.client.signInWithSso({
+      connectionId: "conn-1",
+      type: "oidc",
+      returnUrl: "https://app.acme.test/return",
+      language: "fr-CA",
+    });
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/return",
+    });
+    h.client.signInWithSso({
+      connectionId: "conn-1",
+      type: "saml",
+      returnUrl: "https://app.acme.test/return",
+      language: "",
+    });
+
+    const [social, sso, plain, empty] = h.navigations.map(
+      (navigation) => new URL(navigation),
+    );
+
+    expect(social?.searchParams.get("language")).toBe("fr");
+    expect(sso?.searchParams.get("language")).toBe("fr-CA");
+    expect(plain?.searchParams.has("language")).toBe(false);
+    expect(empty?.searchParams.has("language")).toBe(false);
+  });
+
   it("redeems the sso_token on return and takes it out of the URL", async () => {
     const h = harness({ "sso/authenticate": () => h.session() });
 
@@ -1527,6 +1560,29 @@ describe("a session the page's server holds", () => {
     ).toBe(true);
     expect(h.client.publicBaseUrl).toBe(CANOPY);
     expect(h.client.baseUrl).toBe(PROXY);
+  });
+
+  it("sends the language straight to Canopy on a social or SSO start, past the page's server", () => {
+    const h = serverHeld();
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/sign-in",
+      language: "fr",
+    });
+    h.client.signInWithSso({
+      connectionId: "conn-1",
+      type: "saml",
+      returnUrl: "https://app.acme.test/sign-in",
+      language: "fr",
+    });
+
+    const starts = h.navigations.map((navigation) => new URL(navigation));
+
+    expect(starts.map((start) => start.origin)).toEqual([CANOPY, CANOPY]);
+    expect(starts.map((start) => start.searchParams.get("language"))).toEqual([
+      "fr",
+      "fr",
+    ]);
   });
 
   it("sends the browser to Canopy for social and SSO, and redeems the return through the page's server", async () => {
