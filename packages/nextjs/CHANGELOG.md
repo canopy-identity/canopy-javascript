@@ -1,5 +1,53 @@
 # @canopy-io/nextjs
 
+## 0.3.0
+
+### Minor Changes
+
+- e9172c9: `<AccountForm>`, on its own import path, `@canopy-io/nextjs/account-form`, and `accountFormProps()` beside `signInFormProps()`: the embedded account form for the person the session cookie names, through the proxy's direct route, with no token in the browser.
+  
+  **Breaking:** `signInFormProps()` is now async (`{...await signInFormProps()}`) and its result type, `SignInFormConfig` (now the same type as `EmbeddedFormConfig` and `AccountFormConfig`), adds `identity`: who the session cookie names (`{ id, email, first_name, last_name }`, or `null`), read from the cookie with no request and never a token. `<SignInForm>` hands it to its client, so an invitation knows who is signed in and offers **Sign out**.
+  
+  The direct route forwards the account form's calls and the sign-in form's invitation and link checks (`invite-info`, `accept-invite`, `verify-email/check`, `verify-email/resend-link`, `reset-password/check`):
+  
+  - Each call by its method (`GET`, `POST`, `PATCH`, `DELETE`) and path; a path with an id is matched by pattern and the id must be one. Anything else is `404`. A social account link is finished with `POST social-links/complete`, which carries the link's single-use `link_code` and the session's token.
+  - The same checks on every method: `Sec-Fetch-Site`, when sent, must be `same-origin` and `Origin` must be the app's. A `GET`, which a browser sends without `Origin` on its own site, passes without one only on `Sec-Fetch-Site: same-origin`. A body must be one JSON object of at most 64 KB; a `DELETE` may have none.
+  - The session's access token goes as `Authorization: Bearer` on the person's own calls (`401` `login_required` without a session) and on `invite-info` and `accept-invite` when there is one. A call refreshes the session first when its token is within a minute of expiring, through the same shared refresh a page request uses. `If-Match` goes on with a profile save, and the sessions page's `page` and `take`.
+  - The step-up proof is taken out of the step-up answers and kept in the `canopy_step_up` cookie (encrypted, HttpOnly, `SameSite=Strict`, `Secure` over HTTPS, sent only on the direct route, for the proof's remaining life and at most five minutes), sent as `x-mfa-step-up-token` on exactly the routes the API reads it on, and only for the identity that earned it. The page receives `expires_at`. `DELETE …/mfa/step-up` drops it.
+  - `POST …/logout` ends the session at Canopy and clears the session and step-up cookies, with no redirect. Ending every session clears them the same way, revoking every trusted device (or an answer that clears Canopy's own remembered-device cookie) clears the remembered device, and a new sign-in or a refused refresh drops the step-up proof.
+  - The account calls serve a session the embedded sign-in form opened. A Hosted Login session is refused with `403` `hosted_session` and nothing is sent to Canopy, and `accountFormProps()` throws `CanopyConfigError` for one: a key added through the form is bound to the app's domain, which the hosted pages' challenge cannot use, so that person's account belongs on Canopy's hosted security page. `signInFormProps()` still names a Hosted Login session's person (from its ID token, when it carries an address), and `invite-info` and `accept-invite` still send its token.
+  - When Canopy refuses an account call because the session is over (`auth.invalid_token`, `auth.missing_token`, `auth.no_account_context`, `auth.account_deactivated`), the session and step-up cookies are cleared with that answer.
+  - A refusal now carries its `data` (the invitation's end date, for one) when it holds no credential. An answer that carries a token or a step-up proof anywhere is refused with `500`.
+- bf8e975: Security fixes from a review of the proxy and its cookies.
+  
+  **Breaking:** every cookie this package sets is renamed and resealed. Over HTTPS the names carry the `__Host-` prefix (`__Host-canopy_session.0`, `__Host-canopy_tx`, `__Host-canopy_device`, `__Host-canopy_step_up`), each `Secure`, on `/` and with no `Domain`, so a sibling subdomain can neither plant nor shadow one. Over HTTP (local development) the names stay unprefixed. Each value is now sealed for its own cookie and opens in no other. Cookies under the old names, or sealed the old way, are not read: everyone signed in through the package signs in again once after the upgrade, and a remembered device asks for its second factor once more.
+  
+  - **A refresh ends a session only when Canopy refuses the refresh token.** On the Direct API that is a `401` or `403` with `auth.invalid_refresh_token`, `auth.refresh_token_revoked`, `auth.refresh_token_expired`, `auth.user_not_active`, `auth.account_deactivated`, `auth.organization_membership_required` or `organization.staff_entry_refused`, or a successful refresh that delivers no new refresh token to this server; on Hosted Login, `400` `invalid_grant`. A `429`, a server error, a timeout or an answer that is not Canopy's no longer signs the person out: the cookies are kept, the request goes on with the access token while it is valid, and once it has expired a protected page and the form's account calls are answered `429` with `Retry-After`, or `502`. `CanopySessionError` gains `refusesSession`, `status` and `retryAfter`.
+  - **The browser's address is counted from the right of `X-Forwarded-For`.** The new `trustedProxyHops` option (a positive whole number, default `1`) says how many of your own proxies add to the header; the address forwarded to Canopy is the entry that many places from the right end, never the first, which the caller writes. With fewer entries, or no header, no address is forwarded and Canopy counts the call by the server's own address. `clientAddress` still replaces the reading. The README lists the hop count for common hosts.
+  - **Another site cannot sign a person out.** `GET /auth/sign-out` with a `Sec-Fetch-Site` other than `same-origin` or `none` (another site's link, a sibling subdomain's included) lands on the home page still signed in. A link on the app's own pages, a typed address or a bookmark signs out as before.
+  - **The session's chunks are read only while they run without a gap**, at most eight of them, and ending a session clears all eight names.
+  - **An unknown credential never reaches the page.** On the direct route's answers, any field whose name ends in `token` (in any case, at any depth) other than a ceremony's handle (`challenge_token`, `enrollment_token`, `passkey_token`, `transit_token`), and any value shaped like a JWT, is refused with `500`.
+  - **The step-up proof's cookie is on `/`**, as the `__Host-` prefix requires, instead of only the direct route's path; it stays `SameSite=Strict`, HttpOnly and at most five minutes long.
+  - **Who the session names follows the profile.** When the account form reads or saves the profile (`GET me`, `PATCH me`) and Canopy answers with the session's own identity, the name and address the cookie holds, and so `signInFormProps()` and `accountFormProps()`, follow that answer.
+- a747547: `<SignInForm>` takes `organization` (an organization's id to sign straight into; the proxy's direct route passes it on with each sign-in), `returnUrl` (where a social or SSO sign-in comes back to) and `onScreenChange`, as the embedded form takes them.
+- 8a1f492: **Breaking:** `<SignInForm>` moves from `@canopy-io/nextjs/client` to its own import path, `@canopy-io/nextjs/sign-in-form`. `<CanopySessionProvider>` and `useCanopySession()` stay on `@canopy-io/nextjs/client`, which now holds nothing of the form, so a client component that reads only the session no longer bundles it. `signInFormProps()` and the `SignInFormConfig` and `SignInFormProps` types stay on `@canopy-io/nextjs`.
+
+### Patch Changes
+
+- Updated dependencies [ef254d1]
+- Updated dependencies [e9172c9]
+- Updated dependencies [e9172c9]
+- Updated dependencies [bf8e975]
+- Updated dependencies [8d8ca31]
+- Updated dependencies [a747547]
+- Updated dependencies [a747547]
+- Updated dependencies [8a1f492]
+- Updated dependencies [8a1f492]
+- Updated dependencies [8d8ca31]
+  - @canopy-io/browser@0.7.0
+  - @canopy-io/react@0.3.0
+  - @canopy-io/node@0.28.1
+
 ## 0.2.1
 
 ### Patch Changes
