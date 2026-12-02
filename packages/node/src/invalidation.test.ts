@@ -160,6 +160,7 @@ describe("invalidationFor", () => {
     "organization.created",
     "organization.deleted",
     "organization.deleted_all",
+    "organization.staff_entry.changed",
     "scim.group.mapped",
     "scim.group.unmapped",
     "scim.group.updated",

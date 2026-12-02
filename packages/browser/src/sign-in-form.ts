@@ -2230,6 +2230,7 @@ class SignInForm {
                       connectionId: route.connection_id,
                       type: route.type,
                       returnUrl: this.#returnUrl(),
+                      language: this.#language(),
                       ...this.#organization(),
                     });
 
@@ -2350,6 +2351,7 @@ class SignInForm {
             this.#leaving = true;
             this.#client.signInWithSocial(provider.slug, {
               returnUrl: this.#returnUrl(),
+              language: this.#language(),
               ...this.#organization(),
             });
 

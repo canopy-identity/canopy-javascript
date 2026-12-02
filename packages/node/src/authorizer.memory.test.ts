@@ -100,6 +100,7 @@ describe("LocalAuthorizer memory", () => {
                   has_previous_page: false,
                   has_next_page: false,
                 },
+                refused_organizations: [],
               }
             : edgePage(NODES, Number(options.query?.["page"])),
         ),

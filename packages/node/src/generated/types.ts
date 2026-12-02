@@ -137,7 +137,7 @@ export interface paths {
         put?: never;
         /**
          * Explain a node-scoped authorization decision
-         * @description Returns a full authorization trace explaining why an identity is or isn't granted a `permission` at a `node_id`. In addition to the verdict (copied verbatim from the evaluate engine), the response includes the resolved `lineage` from the node up its ancestors, each node's role assignments, and which assignments actually grant the permission — useful for debugging inherited access. Returns `404` when the identity or node cannot be found; scoped API keys must carry the evaluate scope (`403`). The trace names who holds which roles, so an admin's token also needs `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 200 requests/minute.
+         * @description Returns a full authorization trace explaining why an identity is or isn't granted a `permission` at a `node_id`. In addition to the verdict (copied verbatim from the evaluate engine), the response includes the resolved `lineage` from the node up its ancestors, each node's role assignments, and which assignments actually grant the permission — useful for debugging inherited access. An assignment that does not count is listed with its `not_in_effect_reason`, `staff_entry_refused` for one at the Environment root read inside an organization that refuses staff. Returns `404` when the identity or node cannot be found; scoped API keys must carry the evaluate scope (`403`). The trace names who holds which roles, so an admin's token also needs `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 200 requests/minute.
          */
         post: operations["ApiPermissionsController_explain"];
         delete?: never;
@@ -547,7 +547,7 @@ export interface paths {
         };
         /**
          * Get where an identity holds each permission
-         * @description Returns, for the current Environment, one page of `(permission, node_id)` rows: every permission the identity holds, paired with each hierarchy node its grants were made at — the nodes themselves, **not** expanded through their descendants. Rows are ordered by permission, then node; a caller building the whole map walks every page. A grant already means "this node and everything beneath it", so a caller answers a node-scoped question by walking up from the node in question and looking for one of these roots, using a copy of the parent edges fetched once from `GET /api/v1/nodes/parents` and shared across identities. Answers both scopes without a further call: the permission appearing at all is the Application-wide answer, and the walk is the node-scoped one. By default, assignments outside their effective window are excluded. With `include=windows`, every assignment is a row carrying `effective_from` and `effective_to` (null for an unbounded side), in effect or not, so a caller applies the window itself: it can say why a check fails (the grant has ended, or has not begun) and drop a grant at its boundary without reading again. Returns `404` when the identity has no membership in this Environment.
+         * @description Returns, for the current Environment, one page of `(permission, node_id)` rows: every permission the identity holds, paired with each hierarchy node its grants were made at — the nodes themselves, **not** expanded through their descendants. Rows are ordered by permission, then node; a caller building the whole map walks every page. A grant already means "this node and everything beneath it", so a caller answers a node-scoped question by walking up from the node in question and looking for one of these roots, using a copy of the parent edges fetched once from `GET /api/v1/nodes/parents` and shared across identities. Answers both scopes without a further call: the permission appearing at all is the Application-wide answer, and the walk is the node-scoped one. By default, assignments outside their effective window are excluded. With `include=windows`, every assignment is a row carrying `effective_from` and `effective_to` (null for an unbounded side), in effect or not, so a caller applies the window itself: it can say why a check fails (the grant has ended, or has not begun) and drop a grant at its boundary without reading again. Beside the rows, on every page, `model_version` names the model they describe and a caller that does not know it refuses the answer: version 2 adds `denies`, the deny roots binding the identity (a grant root at or beneath one for the same permission grants nothing), and version 3, sent only for an identity holding a role at the Environment root while an organization of the Environment refuses staff, adds `refused_organizations`: inside each one, a grant root at the Environment root grants nothing, and only grant roots at the organization or beneath it count. Returns `404` when the identity has no membership in this Environment.
          */
         get: operations["ApiIdentitiesController_getIdentityGrants"];
         put?: never;
@@ -1093,7 +1093,7 @@ export interface paths {
         head?: never;
         /**
          * Change a grant in the organization
-         * @description Changes the role or the window of an assignment at the organization node or beneath it. A new role meets the grant ceiling; dates alone do not. The last administrator's role at the organization node cannot be changed away (`409 organization.last_admin`). Requires the same as creating one.
+         * @description Changes the role or the window of an assignment at the organization node or beneath it. A new role meets the grant ceiling, and so do dates that give the assignment more time (a later end or none, an earlier start or none, an ended assignment opened again); dates that only shorten it do not. The last administrator's role at the organization node cannot be changed away, nor given dates that take it out of effect now (`409 organization.last_admin`); an end after now leaves them an administrator until then. Requires the same as creating one.
          */
         patch: operations["ApiOrganizationAccessController_updateAssignment"];
         trace?: never;
@@ -1321,7 +1321,7 @@ export interface paths {
         head?: never;
         /**
          * Update an organization's authentication policy
-         * @description Sets the organization's own authentication policy. A field set to `null` inherits the Environment again. The policy can only tighten the Environment's settings: `mfa_required` can be true where the Environment leaves MFA optional, `mfa_factor_allowlist` must be a subset of the Environment's, `mfa_after_sso` can be `require` where the Environment exempts, and `require_sso` refuses password and code logins for members. Turning `require_sso` on needs an active SSO connection bound to the organization and a verified domain, since members are sent to single sign-on and found by their email's domain; without both it returns `409` (`organization.sso_requirement_not_ready`). `staff_entry` is the organization's own decision: `refused` turns away the Environment's staff (a role at the Environment root), records each attempt, and ends the sessions staff have inside at their next refresh. Returns `400` (`organization.policy_loosens`) when a value would loosen the Environment, `409` when `If-Match` does not match the policy version. Requires the `hierarchy.manage` permission at the organization and emits `organization.policy.updated`.
+         * @description Sets the organization's own authentication policy. A field set to `null` inherits the Environment again. The policy can only tighten the Environment's settings: `mfa_required` can be true where the Environment leaves MFA optional, `mfa_factor_allowlist` must be a subset of the Environment's, `mfa_after_sso` can be `require` where the Environment exempts, and `require_sso` refuses password and code logins for members. Turning `require_sso` on needs an active SSO connection bound to the organization and a verified domain, since members are sent to single sign-on and found by their email's domain; without both it returns `409` (`organization.sso_requirement_not_ready`). `staff_entry` is the organization's own decision: `refused` turns away the Environment's staff (a role at the Environment root), records each attempt, ends the sessions staff have inside at their next refresh, and refuses every permission check inside the organization that only a role at the Environment root would allow (`STAFF_ENTRY_REFUSED`), for every identity, members included; a change of it also emits `organization.staff_entry.changed`. Returns `400` (`organization.policy_loosens`) when a value would loosen the Environment, `409` when `If-Match` does not match the policy version. Requires the `hierarchy.manage` permission at the organization and emits `organization.policy.updated`.
          */
         patch: operations["ApiOrganizationsController_updatePolicy"];
         trace?: never;
@@ -4251,7 +4251,7 @@ export interface paths {
         };
         /**
          * Get where a machine client holds each permission
-         * @description Returns one page of where the machine client holds each permission: `(permission, node_id)` pairs at the nodes its active roles were granted at, not expanded through descendants, with `model_version` beside the page so an SDK can cache and evaluate locally. `id` is the client's `client_id`, the `sub` of its tokens. A deactivated client answers an empty page. `include=windows` returns every assignment with its window instead of only those in effect now.
+         * @description Returns one page of where the machine client holds each permission: `(permission, node_id)` pairs at the nodes its active roles were granted at, not expanded through descendants, with `model_version` beside the page so an SDK can cache and evaluate locally. `id` is the client's `client_id`, the `sub` of its tokens. A deactivated client answers an empty page. `include=windows` returns every assignment with its window instead of only those in effect now. `refused_organizations` is always empty: an organization refusing staff refuses people, not the developer's machine clients.
          */
         get: operations["ApiOAuthClientsController_getGrants"];
         put?: never;
@@ -4698,7 +4698,7 @@ export interface components {
             effective_node_id?: string | null;
             /** @description Ids of the roles whose assignments produced a node-scoped allow. Always empty for `scope_evaluated: "app_wide"`, whose answer is not tied to a node, and for a deny. */
             granting_roles: string[];
-            /** @description Why the check was refused: `NO_ROLE_ASSIGNMENT`, `PERMISSION_NOT_GRANTED`, `NODE_SCOPE_VIOLATION`, `ROLE_EXPIRED`, `IDENTITY_INACTIVE`, `IDENTITY_NOT_ENV_MEMBER`, `ORGANIZATION_MEMBERSHIP_INACTIVE` (assignments sit on the lineage inside an organization the identity's membership in is deactivated, so none count), `DENIED` (a deny at the node or above it refuses the permission, whatever grants allow), `ACTING_CLIENT_INACTIVE` (`acting_client_id` names no active machine client of this Environment) or `ACTING_CLIENT_NOT_GRANTED` (the identity holds the permission there but the acting client does not). Null on an allow. */
+            /** @description Why the check was refused: `NO_ROLE_ASSIGNMENT`, `PERMISSION_NOT_GRANTED`, `NODE_SCOPE_VIOLATION`, `ROLE_EXPIRED`, `IDENTITY_INACTIVE`, `IDENTITY_NOT_ENV_MEMBER`, `ORGANIZATION_MEMBERSHIP_INACTIVE` (assignments sit on the lineage inside an organization the identity's membership in is deactivated, so none count), `DENIED` (a deny at the node or above it refuses the permission, whatever grants allow), `STAFF_ENTRY_REFUSED` (the node is inside an organization that refuses staff, and only a role at the Environment root would have allowed the check; `effective_node_id` names the organization), `ACTING_CLIENT_INACTIVE` (`acting_client_id` names no active machine client of this Environment) or `ACTING_CLIENT_NOT_GRANTED` (the identity holds the permission there but the acting client does not). Null on an allow. */
             denial_reason?: string | null;
             /** @description The deny that refused, when `denial_reason` is `DENIED`; null otherwise. */
             deny_id?: string | null;
@@ -4741,13 +4741,13 @@ export interface components {
             assignment_id: string;
             role_id: string;
             role_name: string;
-            /** @description Whether the assignment counts right now: within its effective_from/effective_to window, its role active, and, inside an organization, the holder's membership there active. An assignment that fails any of these is listed but grants nothing. */
+            /** @description Whether the assignment counts right now: within its effective_from/effective_to window, its role active, inside an organization the holder's membership there active, and, at the Environment root, the organization on the lineage admitting staff. An assignment that fails any of these is listed but grants nothing. */
             active: boolean;
             /**
-             * @description Why the assignment grants nothing now, or null when it is `active`: the role is disabled, the membership of its organization has ended, its window has not opened, or it has closed
+             * @description Why the assignment grants nothing now, or null when it is `active`: the role is disabled, the membership of its organization has ended, it sits at the Environment root and the organization on the lineage refuses staff, its window has not opened, or it has closed
              * @enum {string|null}
              */
-            not_in_effect_reason: "role_inactive" | "membership_inactive" | "scheduled" | "expired" | null;
+            not_in_effect_reason: "role_inactive" | "membership_inactive" | "staff_entry_refused" | "scheduled" | "expired" | null;
             effective_from?: string | null;
             effective_to?: string | null;
             /** @description Whether the assigned role carries the explained permission. */
@@ -5093,7 +5093,7 @@ export interface components {
             env_wide: boolean;
             /** @description The nodes the permission is granted at, in effect now, that no other such node already covers. Each reaches everything beneath it. */
             roots: string[];
-            /** @description Nodes beneath the roots where a deny refuses the permission: each one, and everything beneath it, is not accessible. A list filtered by `roots` leaves these subtrees out. Empty when no deny applies. */
+            /** @description Nodes beneath the roots that are not accessible, each with everything beneath it: where a deny refuses the permission, and, for a grant at the Environment root, each organization that refuses staff and that no grant of the identity's own at the organization reaches. A list filtered by `roots` leaves these subtrees out. Empty when neither applies. */
             excluded_roots: string[];
             /** @description Every node beneath the roots, the roots included and the excluded subtrees left out, for an `IN (...)` filter. Null when `env_wide`, or when there are more than `max_nodes` (then `complete` is false and the caller filters by `roots` instead). */
             nodes: string[] | null;
@@ -5132,6 +5132,13 @@ export interface components {
              * @description The deny that refuses.
              */
             deny_id: string;
+        };
+        RefusedOrganizationResponseDto: {
+            /**
+             * Format: uuid
+             * @description The organization's node. A grant root at the Environment root grants nothing there or anywhere beneath it; a grant root at it or beneath it still does.
+             */
+            node_id: string;
         };
         IdentityInviteResponseDto: {
             id: string;
@@ -5494,10 +5501,10 @@ export interface components {
             /** @description Whether the assignment grants its role's permissions now, by the rules `evaluate` applies */
             in_effect: boolean;
             /**
-             * @description Why the assignment grants nothing, when it does not: the role is disabled, the membership of its organization has ended, its window has not opened, or it has closed
+             * @description Why the assignment grants nothing, when it does not: the role is disabled, the membership of its organization has ended, it sits at the Environment root and the node is inside an organization that refuses staff, its window has not opened, or it has closed
              * @enum {string|null}
              */
-            not_in_effect_reason: "role_inactive" | "membership_inactive" | "scheduled" | "expired" | null;
+            not_in_effect_reason: "role_inactive" | "membership_inactive" | "staff_entry_refused" | "scheduled" | "expired" | null;
             /** Format: date-time */
             created_at: string;
             /** @description Optimistic-lock version; send it back as `If-Match` */
@@ -5759,7 +5766,7 @@ export interface components {
             /** @description Whether `require_sso` can be turned on: the organization has an active SSO connection bound to it and a verified domain. */
             require_sso_ready: boolean;
             /**
-             * @description Whether the Environment's staff (identities holding a role at the Environment root) may enter this organization. `allowed` until the organization refuses them.
+             * @description Whether the Environment's staff (identities holding a role at the Environment root) may enter this organization and act in it with that role. `allowed` until the organization refuses them.
              * @enum {string}
              */
             staff_entry: "allowed" | "refused";
@@ -5793,7 +5800,7 @@ export interface components {
             /** @description Members must sign in through SSO. Password and email-code logins are refused for the organization's members and for any email whose domain routes to a connection bound to this organization. Turning it on is refused with `organization.sso_requirement_not_ready` until the organization has an active SSO connection bound to it and a verified domain. */
             require_sso?: boolean;
             /**
-             * @description Whether the Environment's staff (identities holding a role at the Environment root) may enter this organization. `refused` refuses each entry, records it in the organization's activity, and ends the sessions staff already have inside at their next refresh.
+             * @description Whether the Environment's staff (identities holding a role at the Environment root) may enter this organization and act in it. `refused` refuses each entry, records it in the organization's activity, ends the sessions staff already have inside at their next refresh, and refuses every permission check inside the organization that only a role at the Environment root would allow (`STAFF_ENTRY_REFUSED`), for every identity, members included. A change of it emits `organization.staff_entry.changed`.
              * @enum {string}
              */
             staff_entry?: "allowed" | "refused";
@@ -10672,6 +10679,29 @@ export interface components {
                 };
             };
         };
+        /** @description A delivery of the `organization.staff_entry.changed` webhook event. */
+        WebhookOrganizationStaffEntryChangedEvent: {
+            /** @enum {string} */
+            event: "organization.staff_entry.changed";
+            data: components["schemas"]["ChangeEventDataDto"] & {
+                /** @enum {string} */
+                resource_type: "organization";
+                metadata: {
+                    /** @description Your own identifier for the organization, when you set one. */
+                    external_id: string | null;
+                    /**
+                     * @description Whether the Environment's staff (a role at the Environment root) may now enter the organization and act in it.
+                     * @enum {string}
+                     */
+                    staff_entry: "allowed" | "refused";
+                    /**
+                     * @description What the organization answered staff before the change.
+                     * @enum {string}
+                     */
+                    previous_staff_entry: "allowed" | "refused";
+                };
+            };
+        };
         /** @description A delivery of the `organization.sso_connection.bound` webhook event. */
         WebhookOrganizationSsoConnectionBoundEvent: {
             /** @enum {string} */
@@ -11955,7 +11985,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one (`identity.password_hash_invalid`), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one or names more work than a sign-in may spend (`identity.password_hash_invalid`: bcrypt cost 4 to 14; argon2id memory at most 65536 KiB, at most 10 passes and 8 lanes; pbkdf2_sha256 at most 10,000,000 iterations per 32 bytes of digest; scrypt memory (128 × N × r bytes) at most 64 MiB and N × r × p at most 2^22), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -11966,7 +11996,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one (`identity.password_hash_invalid`), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one or names more work than a sign-in may spend (`identity.password_hash_invalid`: bcrypt cost 4 to 14; argon2id memory at most 65536 KiB, at most 10 passes and 8 lanes; pbkdf2_sha256 at most 10,000,000 iterations per 32 bytes of digest; scrypt memory (128 × N × r bytes) at most 64 MiB and N × r × p at most 2^22), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "POST"
@@ -14491,6 +14521,8 @@ export interface operations {
                         pagination: components["schemas"]["PageMetaDto"];
                         /** @description Every deny root binding the subject, on every page: the permission and the node a deny refuses it at. Empty under model version 1. A grant root at or beneath a deny root for the same permission grants nothing. */
                         denies: components["schemas"]["DenyRootResponseDto"][];
+                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
+                        refused_organizations: components["schemas"]["RefusedOrganizationResponseDto"][];
                     };
                 };
             };
@@ -18445,7 +18477,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or it is the last administrator's role at the organization node (`organization.last_admin`) */
+            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or it is the last administrator's role at the organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -18456,7 +18488,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or it is the last administrator's role at the organization node (`organization.last_admin`)",
+                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or it is the last administrator's role at the organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/assignments/{assignmentId}",
                      *         "method": "PATCH"
@@ -30995,7 +31027,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node (`organization.last_admin`) */
+            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -31006,7 +31038,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node (`organization.last_admin`)",
+                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/{id}",
                      *         "method": "PATCH"
@@ -31259,7 +31291,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node (`organization.last_admin`) */
+            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -31270,7 +31302,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node (`organization.last_admin`)",
+                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/bulk-change-role",
                      *         "method": "POST"
@@ -45209,6 +45241,8 @@ export interface operations {
                         pagination: components["schemas"]["PageMetaDto"];
                         /** @description Every deny root binding the subject, on every page: the permission and the node a deny refuses it at. Empty under model version 1. A grant root at or beneath a deny root for the same permission grants nothing. */
                         denies: components["schemas"]["DenyRootResponseDto"][];
+                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
+                        refused_organizations: components["schemas"]["RefusedOrganizationResponseDto"][];
                     };
                 };
             };
