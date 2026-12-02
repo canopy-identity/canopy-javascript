@@ -12,8 +12,13 @@ import { Reflector } from "@nestjs/core";
 
 import {
   authorizationErrorStatus,
+  type FailureStatus,
+  isCanopyError,
+  type LocalAuthorizationQuery,
   type LocalAuthorizer,
   type LocalDecision,
+  type LocalDecisionEvent,
+  type LocalDenialReason,
   type RequestBody,
 } from "@canopy-io/node";
 
@@ -28,11 +33,21 @@ import {
 /** Read off the generated operation, so it follows the API rather than restating it. */
 type EvaluateQuery = RequestBody<"ApiPermissionsController_evaluate">;
 
+/** The permission and where it is asked, once the request has said where. */
+type Question = Pick<EvaluateQuery, "permission" | "scope" | "node_id">;
+
+/** A question the request cannot complete, and why. */
+interface Unanswerable {
+  refused: Extract<LocalDenialReason, "node_missing" | "org_missing">;
+  message: string;
+}
+
 /**
  * The verdict and, on a denial, the reason the grant roots and the tree can
- * give; not the API's full explain payload. A decision reached in-process
- * cannot report `granting_roles` or an effective node — that reasoning lives
- * on the server — and typing the narrow thing keeps that honest.
+ * give, with the deny or the organization refusing staff that decided it;
+ * not the API's full explain payload. A decision reached in-process cannot
+ * report `granting_roles` or the node that granted — that reasoning lives on
+ * the server — and typing the narrow thing keeps that honest.
  */
 type Verdict = LocalDecision;
 
@@ -91,6 +106,13 @@ function resolveStream(response: unknown): ClosableResponse | undefined {
  * unknown. That is the property worth protecting when reading this code: an
  * `allow` must be something Canopy actually said.
  *
+ * Every refusal reaches `onDecision` and `onDenied` once. The authorizer
+ * reports its own verdicts; the refusals the guard reaches before or instead
+ * of a verdict (no identity, no node, no organization, a subject Canopy does
+ * not know) it reports itself, the same way. A check that could not be
+ * decided (Canopy unreachable, a misconfiguration) is not a refusal and
+ * reaches neither.
+ *
  * A route with no requirement is allowed through untouched, so the guard can be
  * applied globally and opted into per route. Registered that way it runs before
  * controller- and route-scoped guards, so whatever authenticates the request has
@@ -117,20 +139,39 @@ export class CanopyGuard implements CanActivate {
       return true;
     }
 
+    const started = Date.now();
     const http = context.switchToHttp();
     const request: unknown = http.getRequest();
     const identityId = resolveSafely(this.options.resolveIdentity, request);
 
     if (!identityId) {
-      throw new ForbiddenException(
+      throw this.refuse(
+        {
+          identity_id: "",
+          permission: requirement.permission,
+          scope: requirement.scope === "app_wide" ? "app_wide" : "node",
+        },
+        "identity_missing",
+        started,
         "No identity on the request. Canopy cannot evaluate a permission without one.",
       );
     }
 
+    const subject = this.subjectOf(request, identityId);
+    const question = this.buildQuery(requirement, request);
+
+    if ("refused" in question) {
+      throw this.refuse(
+        { ...subject, permission: requirement.permission, scope: "node" },
+        question.refused,
+        started,
+        question.message,
+      );
+    }
+
     const decision = await this.evaluate(
-      requirement,
-      identityId,
-      request,
+      { ...subject, ...question },
+      started,
       watchDisconnect(http),
     );
 
@@ -144,21 +185,20 @@ export class CanopyGuard implements CanActivate {
   }
 
   /**
-   * Asks Canopy the question the decorator recorded.
-   *
-   * Every failure is converted into a thrown exception rather than a `false`
-   * decision, so a caller cannot mistake "we could not tell" for "denied by
-   * policy" — and neither outcome lets the request proceed.
+   * Who is asking: the identity, whose kind of grants answer, and the machine
+   * client acting for it on a delegated token.
    */
-  private async evaluate(
-    requirement: PermissionRequirement,
-    identityId: string,
+  private subjectOf(
     request: unknown,
-    cancellation: Cancellation | undefined,
-  ): Promise<Verdict> {
+    identityId: string,
+  ): Pick<
+    LocalAuthorizationQuery,
+    "identity_id" | "principal_type" | "acting_client_id"
+  > {
     const actingClientId = this.actingClientOf(request);
-    const query = {
-      ...this.buildQuery(requirement, identityId, request),
+
+    return {
+      identity_id: identityId,
       ...(this.isServiceToken(request)
         ? { principal_type: "service" as const }
         : {}),
@@ -166,7 +206,60 @@ export class CanopyGuard implements CanActivate {
         ? {}
         : { acting_client_id: actingClientId }),
     };
+  }
 
+  /**
+   * A refusal the guard reaches itself, reported to the hooks the way the
+   * authorizer reports its own, and returned to be thrown.
+   */
+  private refuse(
+    query: LocalAuthorizationQuery,
+    reason: LocalDenialReason,
+    started: number,
+    message: string,
+  ): ForbiddenException {
+    this.announce({
+      query,
+      decision: {
+        allowed: false,
+        reason,
+        deny_id: null,
+        organization_id: null,
+      },
+      durationMs: Math.max(0, Date.now() - started),
+    });
+
+    return new ForbiddenException(message);
+  }
+
+  /** Fire both hooks for a refusal, without waiting on them. */
+  private announce(event: LocalDecisionEvent): void {
+    for (const hook of [this.options.onDecision, this.options.onDenied]) {
+      if (!hook) {
+        continue;
+      }
+
+      try {
+        hook(event);
+      } catch {
+        // A hook is observation. Its failure must not change the refusal or
+        // become an error the caller sees.
+      }
+    }
+  }
+
+  /**
+   * Asks Canopy the question the decorator recorded.
+   *
+   * Every failure is converted into a thrown exception rather than a `false`
+   * decision, so a caller cannot mistake "we could not tell" for "denied by
+   * policy" — and neither outcome lets the request proceed.
+   */
+  private async evaluate(
+    query: LocalAuthorizationQuery,
+    started: number,
+    cancellation: Cancellation | undefined,
+  ): Promise<Verdict> {
     try {
       // Answered in-process. The authorizer holds the identity's grant roots
       // and a shared copy of the hierarchy, so the common case reaches no
@@ -188,11 +281,24 @@ export class CanopyGuard implements CanActivate {
       // Deliberately not re-thrown as-is: a failure here must not reach the
       // client as though Canopy had answered.
       this.logger.error(
-        `Could not evaluate ${requirement.permission} for ${identityId}`,
+        `Could not evaluate ${query.permission} for ${query.identity_id}`,
         error instanceof Error ? error.stack : String(error),
       );
 
-      throw this.toHttpException(error);
+      const failure = authorizationErrorStatus(error);
+
+      // Canopy answered that it does not know the subject: a refusal, which
+      // the authorizer never reached a verdict on, so it is reported here.
+      if (failure.status === 403) {
+        throw this.refuse(
+          query,
+          this.unknownSubject(query, error),
+          started,
+          failure.message,
+        );
+      }
+
+      throw this.toHttpException(failure);
     } finally {
       cancellation?.dispose();
     }
@@ -208,13 +314,7 @@ export class CanopyGuard implements CanActivate {
    * mapping is `authorizationErrorStatus` in `@canopy-io/node`, so an
    * integration outside NestJS answers the same way.
    */
-  private toHttpException(error: unknown): Error {
-    const { status, message } = authorizationErrorStatus(error);
-
-    if (status === 403) {
-      return new ForbiddenException(message);
-    }
-
+  private toHttpException({ status, message }: FailureStatus): Error {
     if (status === 503) {
       return new ServiceUnavailableException(message);
     }
@@ -222,14 +322,32 @@ export class CanopyGuard implements CanActivate {
     return new InternalServerErrorException(message);
   }
 
+  /**
+   * Which subject Canopy does not know: the acting client when its grants
+   * were the read refused, which is the client's refusal, otherwise the
+   * identity.
+   */
+  private unknownSubject(
+    query: LocalAuthorizationQuery,
+    error: unknown,
+  ): LocalDenialReason {
+    const client = query.acting_client_id;
+
+    return client &&
+      isCanopyError(error) &&
+      error.request.path.startsWith(
+        `/api/v1/oauth-clients/${encodeURIComponent(client)}/`,
+      )
+      ? "acting_client_not_granted"
+      : "identity_unknown";
+  }
+
   private buildQuery(
     requirement: PermissionRequirement,
-    identityId: string,
     request: unknown,
-  ): EvaluateQuery {
+  ): Question | Unanswerable {
     if (requirement.scope === "app_wide") {
       return {
-        identity_id: identityId,
         permission: requirement.permission,
         scope: "app_wide",
       };
@@ -245,15 +363,15 @@ export class CanopyGuard implements CanActivate {
         // Staff reach every organization but act in one only after entering
         // it, which the organization records and may refuse. The route's own
         // organization is never a stand-in for that entry.
-        throw new ForbiddenException(
-          this.isStaffToken(request)
+        return {
+          refused: "org_missing",
+          message: this.isStaffToken(request)
             ? `No organization on the request. ${requirement.permission} is checked inside the caller's active organization; this staff session has not entered one, and enters with switch-organization.`
             : `No organization on the request. ${requirement.permission} is checked inside the caller's active organization, and this caller is not acting in one.`,
-        );
+        };
       }
 
       return {
-        identity_id: identityId,
         permission: requirement.permission,
         scope: "node",
         node_id: orgId,
@@ -265,13 +383,13 @@ export class CanopyGuard implements CanActivate {
       : undefined;
 
     if (!nodeId) {
-      throw new ForbiddenException(
-        `No node on the request. ${requirement.permission} is checked at a node; configure resolveNode, or declare the route as app_wide if that is genuinely the question.`,
-      );
+      return {
+        refused: "node_missing",
+        message: `No node on the request. ${requirement.permission} is checked at a node; configure resolveNode, or declare the route as app_wide if that is genuinely the question.`,
+      };
     }
 
     return {
-      identity_id: identityId,
       permission: requirement.permission,
       scope: "node",
       node_id: nodeId,

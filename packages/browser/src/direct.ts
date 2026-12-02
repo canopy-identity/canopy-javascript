@@ -1052,17 +1052,25 @@ export class CanopyDirectClient {
    * the Environment's SSO return URLs; call `handleRedirect()` (or `start()`)
    * there. `returnTo` comes back on that result. `organization` (its id)
    * starts the session in that organization when the return is redeemed.
+   * `language` is the language the form is shown in: a person this
+   * sign-in creates keeps it.
    */
   signInWithSocial(
     provider: string,
-    options: { returnUrl: string; returnTo?: string; organization?: string },
+    options: {
+      returnUrl: string;
+      returnTo?: string;
+      organization?: string;
+      language?: string;
+    },
   ): void {
     this.#leave(`social/${pathSegment(provider, "provider")}/start`, options);
   }
 
   /**
    * Send the browser to an organization's identity provider, by the
-   * connection `resolveSso` returned. Comes back like `signInWithSocial`.
+   * connection `resolveSso` returned. Comes back like `signInWithSocial`,
+   * and takes its `language` too.
    */
   signInWithSso(options: {
     connectionId: string;
@@ -1070,6 +1078,7 @@ export class CanopyDirectClient {
     returnUrl: string;
     returnTo?: string;
     organization?: string;
+    language?: string;
   }): void {
     this.#leave(
       `sso/${pathSegment(options.type, "type")}/${pathSegment(options.connectionId, "connectionId")}/start`,
@@ -2124,7 +2133,12 @@ export class CanopyDirectClient {
   /** Send the browser to a social or SSO start, holding `state` for its return. */
   #leave(
     route: string,
-    options: { returnUrl: string; returnTo?: string; organization?: string },
+    options: {
+      returnUrl: string;
+      returnTo?: string;
+      organization?: string;
+      language?: string;
+    },
   ): void {
     const state = randomString();
     const pending: Pending = {
@@ -2140,6 +2154,8 @@ export class CanopyDirectClient {
         publishable_key: this.#publishableKey,
         return_url: options.returnUrl,
         state,
+        // An empty language would be refused at the start, so none is sent.
+        language: options.language || undefined,
       },
       true,
     );

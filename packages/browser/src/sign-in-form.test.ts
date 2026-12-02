@@ -1380,7 +1380,7 @@ describe("methods", () => {
     expect(root().querySelector('input[name="password"]')).not.toBeNull();
   });
 
-  it("leaves for a social provider with the return URL, and takes nothing else", async () => {
+  it("leaves for a social provider with the return URL and its own language, and takes nothing else", async () => {
     const client = fakeClient({
       social_providers: [
         { slug: "google", kind: "google", display_name: "Google" },
@@ -1393,6 +1393,7 @@ describe("methods", () => {
 
     expect(client.signInWithSocial).toHaveBeenCalledWith("google", {
       returnUrl: "http://localhost:3000/back",
+      language: "en",
     });
   });
 
@@ -1450,6 +1451,7 @@ describe("methods", () => {
       connectionId: "conn-1",
       type: "saml",
       returnUrl: "http://localhost:3000/",
+      language: "en",
     });
   });
 
@@ -2620,6 +2622,7 @@ describe("organization", () => {
 
     expect(client.signInWithSocial).toHaveBeenCalledWith("google", {
       returnUrl: "http://x/back",
+      language: "en",
       organization: "org-1",
     });
   });
@@ -2660,6 +2663,7 @@ describe("organization", () => {
       connectionId: "conn-1",
       type: "saml",
       returnUrl: "http://localhost:3000/",
+      language: "en",
       organization: "org-1",
     });
   });
@@ -2684,6 +2688,44 @@ describe("the form's language on emails", () => {
     expect(client.sendMfaEmailCode).toHaveBeenCalledWith("challenge-1", {
       language: "ar",
     });
+  });
+});
+
+describe("the form's language on a social or SSO sign-in", () => {
+  it("sends it with a social provider's start, so a person it creates keeps it", async () => {
+    const client = fakeClient({
+      social_providers: [
+        { slug: "google", kind: "google", display_name: "Google" },
+      ],
+    });
+
+    await mount(client, { language: "ar" });
+    press("Continue with Google");
+    await settle();
+
+    expect(client.signInWithSocial).toHaveBeenCalledWith(
+      "google",
+      expect.objectContaining({ language: "ar" }),
+    );
+  });
+
+  it("sends it with an SSO start, so a person it creates keeps it", async () => {
+    const client = fakeClient();
+
+    client.resolveSso.mockResolvedValue({
+      sso_available: true,
+      connection_id: "conn-1",
+      type: "oidc",
+    });
+    await mount(client, { language: "ar" });
+    follow("T(authHosted.login.signInWithSso)");
+    fill("email", "ada@corp.test");
+    press("T(authHosted.login.continueWithSso)");
+    await settle();
+
+    expect(client.signInWithSso).toHaveBeenCalledWith(
+      expect.objectContaining({ connectionId: "conn-1", language: "ar" }),
+    );
   });
 });
 

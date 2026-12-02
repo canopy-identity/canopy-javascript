@@ -53,10 +53,15 @@ function onePage<T>(items: T[]) {
   };
 }
 
+/** A grants page: the rows, with no organization refusing the subject as staff. */
+function grantPage<T>(items: T[]) {
+  return { ...onePage(items), refused_organizations: [] };
+}
+
 /** Set per test: which grant roots the identity holds. */
 let respond: () => Promise<Response> = () =>
   Promise.resolve(
-    json(onePage([{ permission: "orders.refund", node_id: "nod_1" }])),
+    json(grantPage([{ permission: "orders.refund", node_id: "nod_1" }])),
   );
 
 const fakeFetch = ((url: unknown) => {
@@ -134,7 +139,7 @@ describe("the guard on a real Fastify app", () => {
   });
 
   it("denies when the identity holds the permission nowhere", async () => {
-    respond = () => Promise.resolve(json(onePage([])));
+    respond = () => Promise.resolve(json(grantPage([])));
 
     // A different identity from the allowed case: grant roots are cached per
     // identity for the life of the app, so reusing one would be answered from

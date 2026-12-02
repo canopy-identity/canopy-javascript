@@ -6,6 +6,8 @@ import { NestFactory } from "@nestjs/core";
 import type { INestApplication } from "@nestjs/common";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import type { LocalDecisionEvent } from "@canopy-io/node";
+
 import { CanopyGuard } from "./canopy.guard.js";
 import { CanopyModule } from "./canopy.module.js";
 import { RequirePermission } from "./require-permission.decorator.js";
@@ -45,6 +47,11 @@ function onePage<T>(items: T[]) {
   };
 }
 
+/** A grants page: the rows, with no organization refusing the subject as staff. */
+function grantPage<T>(items: T[]) {
+  return { ...onePage(items), refused_organizations: [] };
+}
+
 /**
  * What Canopy answers, keyed by the read the authorizer actually makes.
  *
@@ -55,13 +62,16 @@ function onePage<T>(items: T[]) {
  */
 let grants: () => FetchResult = () => ({
   status: 200,
-  body: onePage([{ permission: "orders.refund", node_id: "nod_1" }]),
+  body: grantPage([{ permission: "orders.refund", node_id: "nod_1" }]),
 });
 
 const TREE = onePage([
   { id: "nod_root", parent_node_id: null },
   { id: "nod_1", parent_node_id: "nod_root" },
 ]);
+
+/** Every refusal the authorizer reported to `onDenied`, newest last. */
+const denied: LocalDecisionEvent[] = [];
 
 const fakeFetch = ((input: string | URL | Request) => {
   const url =
@@ -86,7 +96,7 @@ const fakeFetch = ((input: string | URL | Request) => {
 /** Grant roots holding both permissions the controller guards. */
 const HOLDS_BOTH: FetchResult = {
   status: 200,
-  body: onePage([
+  body: grantPage([
     { permission: "orders.refund", node_id: "nod_1" },
     { permission: "reports.view", node_id: "nod_root" },
   ]),
@@ -128,6 +138,9 @@ class TestController {
       fetch: fakeFetch,
       resolveIdentity: (request) => request.headers["x-identity"],
       resolveNode: (request) => request.params["orgId"],
+      onDenied: (event) => {
+        denied.push(event);
+      },
     }),
   ],
   controllers: [TestController],
@@ -181,11 +194,41 @@ describe("a real request through the guard", () => {
   });
 
   it("returns 403 when Canopy denies", async () => {
-    grants = () => ({ status: 200, body: onePage([]) });
+    grants = () => ({ status: 200, body: grantPage([]) });
 
     const response = await call("/orgs/nod_1/refund", "idn_2");
 
     expect(response.status).toBe(403);
+  });
+
+  it("returns 403 inside an organization that refuses staff, and tells the hook which", async () => {
+    grants = () => ({
+      status: 200,
+      body: {
+        ...grantPage([
+          { permission: "orders.refund", node_id: "nod_root" },
+          { permission: "reports.view", node_id: "nod_root" },
+        ]),
+        model_version: 3,
+        denies: [],
+        refused_organizations: [{ node_id: "nod_1" }],
+      },
+    });
+
+    const refused = await call("/orgs/nod_1/refund", "idn_staff");
+
+    expect(refused.status).toBe(403);
+    expect(denied.at(-1)?.decision).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "nod_1",
+    });
+
+    // The refusal is about nodes inside the organization, not app_wide.
+    const appWide = await call("/reports", "idn_staff");
+
+    expect(appWide.status).toBe(200);
   });
 
   it("returns 403 when the request carries no identity", async () => {

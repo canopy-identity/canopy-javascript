@@ -1,5 +1,5 @@
 {
-  "model_version": 2,
+  "model_version": 3,
   "vectors": [
     {
       "name": "inheritance",
@@ -197,6 +197,7 @@
           "node": "team-alpha",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "west",
           "granting_roles": [
             "viewer"
@@ -210,6 +211,7 @@
           "node": "west",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "west",
           "granting_roles": [
             "viewer"
@@ -223,6 +225,7 @@
           "node": "east",
           "allowed": false,
           "reason": "NO_ROLE_ASSIGNMENT",
+          "deny": null,
           "effective_node": "east",
           "granting_roles": [],
           "sdk_reason": "outside_grants"
@@ -234,6 +237,7 @@
           "node": "root",
           "allowed": false,
           "reason": "NO_ROLE_ASSIGNMENT",
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [],
           "sdk_reason": "outside_grants"
@@ -245,6 +249,7 @@
           "node": "cardiology",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": "west",
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -255,6 +260,7 @@
           "scope": "app_wide",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": null
@@ -265,6 +271,7 @@
           "scope": "app_wide",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -276,6 +283,7 @@
           "node": "team-alpha",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "cardiology",
           "granting_roles": [
             "editor"
@@ -289,6 +297,7 @@
           "node": "team-alpha",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [
             "viewer"
@@ -302,6 +311,7 @@
           "node": "west",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [],
           "sdk_reason": "outside_grants"
@@ -313,6 +323,7 @@
           "node": "east",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [
             "viewer"
@@ -520,6 +531,7 @@
           "node": "office",
           "allowed": false,
           "reason": "ROLE_EXPIRED",
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [],
           "sdk_reason": "expired"
@@ -531,6 +543,7 @@
           "node": "office",
           "allowed": false,
           "reason": "NO_ROLE_ASSIGNMENT",
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [],
           "sdk_reason": "not_yet_effective"
@@ -541,6 +554,7 @@
           "scope": "app_wide",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "not_yet_effective"
@@ -552,6 +566,7 @@
           "node": "office",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [
             "viewer"
@@ -565,6 +580,7 @@
           "node": "office",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [
             "viewer"
@@ -578,6 +594,7 @@
           "node": "root",
           "allowed": false,
           "reason": "ROLE_EXPIRED",
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [],
           "sdk_reason": "expired"
@@ -691,6 +708,7 @@
           "node": "office",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -701,6 +719,7 @@
           "scope": "app_wide",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -712,6 +731,7 @@
           "node": "office",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [
             "editor"
@@ -798,6 +818,7 @@
           "node": "office",
           "allowed": false,
           "reason": "IDENTITY_INACTIVE",
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -809,6 +830,7 @@
           "node": "office",
           "allowed": false,
           "reason": "IDENTITY_NOT_ENV_MEMBER",
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [],
           "sdk_reason": "identity_unknown"
@@ -900,6 +922,7 @@
           "node": "root",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -910,6 +933,7 @@
           "scope": "app_wide",
           "allowed": false,
           "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "permission_not_held"
@@ -921,6 +945,7 @@
           "node": "root",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [
             "lookalike"
@@ -1083,6 +1108,7 @@
           "node": "office",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "office",
           "granting_roles": [
             "viewer"
@@ -1096,6 +1122,7 @@
           "node": "office",
           "allowed": false,
           "reason": "ORGANIZATION_MEMBERSHIP_INACTIVE",
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "outside_grants"
@@ -1107,6 +1134,7 @@
           "node": "globex",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "globex",
           "granting_roles": [
             "viewer"
@@ -1119,6 +1147,7 @@
           "scope": "app_wide",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": null
@@ -1265,6 +1294,7 @@
           "node": "globex",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "globex",
           "granting_roles": [
             "importer"
@@ -1277,6 +1307,7 @@
           "scope": "app_wide",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": null
@@ -1289,6 +1320,7 @@
           "scope": "node",
           "node": "office",
           "allowed": true,
+          "deny": null,
           "sdk_reason": null
         },
         {
@@ -1297,6 +1329,7 @@
           "scope": "node",
           "node": "globex",
           "allowed": false,
+          "deny": null,
           "sdk_reason": "outside_grants"
         },
         {
@@ -1304,6 +1337,7 @@
           "permission": "orders.import",
           "scope": "app_wide",
           "allowed": true,
+          "deny": null,
           "sdk_reason": null
         },
         {
@@ -1312,6 +1346,7 @@
           "scope": "node",
           "node": "globex",
           "allowed": true,
+          "deny": null,
           "sdk_reason": null
         }
       ]
@@ -1505,14 +1540,16 @@
           "held": true,
           "roots": [
             "team"
-          ]
+          ],
+          "excluded_roots": []
         },
         {
           "identity": "dana",
           "permission": "reports.view",
           "subtree_root": "globex",
           "held": false,
-          "roots": []
+          "roots": [],
+          "excluded_roots": []
         },
         {
           "identity": "sam",
@@ -1521,7 +1558,8 @@
           "held": true,
           "roots": [
             "acme"
-          ]
+          ],
+          "excluded_roots": []
         },
         {
           "identity": "sam",
@@ -1530,7 +1568,8 @@
           "held": true,
           "roots": [
             "globex"
-          ]
+          ],
+          "excluded_roots": []
         },
         {
           "identity": "lee",
@@ -1539,14 +1578,16 @@
           "held": true,
           "roots": [
             "west"
-          ]
+          ],
+          "excluded_roots": []
         },
         {
           "identity": "lee",
           "permission": "reports.view",
           "subtree_root": "globex",
           "held": false,
-          "roots": []
+          "roots": [],
+          "excluded_roots": []
         }
       ],
       "checks": [
@@ -1557,6 +1598,7 @@
           "node": "acme",
           "allowed": false,
           "reason": "NO_ROLE_ASSIGNMENT",
+          "deny": null,
           "effective_node": "acme",
           "granting_roles": [],
           "sdk_reason": "outside_grants"
@@ -1568,6 +1610,7 @@
           "node": "team",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "team",
           "granting_roles": [
             "viewer"
@@ -1581,6 +1624,7 @@
           "node": "team",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "root",
           "granting_roles": [
             "viewer"
@@ -1594,6 +1638,7 @@
           "node": "east",
           "allowed": false,
           "reason": "ROLE_EXPIRED",
+          "deny": null,
           "effective_node": "east",
           "granting_roles": [],
           "sdk_reason": "expired"
@@ -1605,6 +1650,7 @@
           "node": "team",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "west",
           "granting_roles": [
             "viewer"
@@ -1615,7 +1661,7 @@
     },
     {
       "name": "denies",
-      "description": "A deny refuses its permissions to its target at its node and everything beneath it, before any grant is read, and no grant beneath it can undo it. Every office except Office A: the viewer role is denied documents.view at Office A, so its holders keep it at Office B and lose it at Office A and its team, unless they hold the compliance exception role anywhere. A grant made beneath the deny allows nothing there. A deny on one identity binds whatever roles it holds, and a deny on a machine client binds the client. Asked anywhere, a permission is held while one grant stands clear of every deny.",
+      "description": "A deny refuses its permissions to its target at its node and everything beneath it, before any grant is read, and no grant beneath it can undo it. Every office except Office A: the viewer role is denied documents.view at Office A, so its holders keep it at Office B and lose it at Office A and its team, unless they hold the compliance exception role anywhere. A grant made beneath the deny allows nothing there. A deny on one identity binds whatever roles it holds, and a deny on a machine client binds the client. Asked anywhere, a permission is held while one grant stands clear of every deny. A deny binds a holder with no grant at all, refusing a node check while an app-wide check reports the permission not held. A machine client is checked the other way round: its grants on the lineage first, and only a client granted there is refused by a deny, so a client granted nothing, or holding only an ended grant, is answered as not granted. A delegated check asks the identity first and keeps its refusal; otherwise the acting client refuses, by its deny when one decided.",
       "tree": [
         {
           "id": "root",
@@ -1678,11 +1724,20 @@
         },
         {
           "id": "erin"
+        },
+        {
+          "id": "frank"
         }
       ],
       "machine_clients": [
         {
           "id": "sync"
+        },
+        {
+          "id": "audit"
+        },
+        {
+          "id": "archive"
         }
       ],
       "denies": [
@@ -1708,6 +1763,30 @@
         {
           "id": "sync-read-only",
           "machine_client": "sync",
+          "permissions": [
+            "documents.edit"
+          ],
+          "node": "region"
+        },
+        {
+          "id": "frank-no-edit",
+          "identity": "frank",
+          "permissions": [
+            "documents.edit"
+          ],
+          "node": "region"
+        },
+        {
+          "id": "audit-no-view",
+          "machine_client": "audit",
+          "permissions": [
+            "documents.view"
+          ],
+          "node": "region"
+        },
+        {
+          "id": "archive-read-only",
+          "machine_client": "archive",
           "permissions": [
             "documents.edit"
           ],
@@ -1754,6 +1833,12 @@
           "machine_client": "sync",
           "role": "editor",
           "node": "region"
+        },
+        {
+          "machine_client": "archive",
+          "role": "editor",
+          "node": "region",
+          "to_days": -1
         }
       ],
       "grants": {
@@ -1812,7 +1897,10 @@
             "permission": "documents.view",
             "node": "region"
           }
-        ]
+        ],
+        "frank": [],
+        "audit": [],
+        "archive": []
       },
       "deny_roots": {
         "alice": [
@@ -1848,6 +1936,27 @@
             "permission": "documents.edit",
             "node": "region",
             "deny": "sync-read-only"
+          }
+        ],
+        "frank": [
+          {
+            "permission": "documents.edit",
+            "node": "region",
+            "deny": "frank-no-edit"
+          }
+        ],
+        "audit": [
+          {
+            "permission": "documents.view",
+            "node": "region",
+            "deny": "audit-no-view"
+          }
+        ],
+        "archive": [
+          {
+            "permission": "documents.edit",
+            "node": "region",
+            "deny": "archive-read-only"
           }
         ]
       },
@@ -1906,6 +2015,20 @@
           {
             "permission": "documents.view",
             "node": "region"
+          }
+        ],
+        "frank": [],
+        "audit": [],
+        "archive": [
+          {
+            "permission": "documents.edit",
+            "node": "region",
+            "to_days": -1
+          },
+          {
+            "permission": "documents.view",
+            "node": "region",
+            "to_days": -1
           }
         ]
       },
@@ -2011,6 +2134,9 @@
           "held": true,
           "roots": [
             "region"
+          ],
+          "excluded_roots": [
+            "office-a"
           ]
         },
         {
@@ -2018,7 +2144,8 @@
           "permission": "documents.view",
           "subtree_root": "office-a",
           "held": false,
-          "roots": []
+          "roots": [],
+          "excluded_roots": []
         },
         {
           "identity": "carol",
@@ -2027,7 +2154,8 @@
           "held": true,
           "roots": [
             "team-a"
-          ]
+          ],
+          "excluded_roots": []
         }
       ],
       "checks": [
@@ -2038,6 +2166,7 @@
           "node": "office-a",
           "allowed": false,
           "reason": "DENIED",
+          "deny": "office-a-hold",
           "effective_node": "office-a",
           "granting_roles": [],
           "sdk_reason": "denied"
@@ -2049,6 +2178,7 @@
           "node": "team-a",
           "allowed": false,
           "reason": "DENIED",
+          "deny": "office-a-hold",
           "effective_node": "office-a",
           "granting_roles": [],
           "sdk_reason": "denied"
@@ -2060,6 +2190,7 @@
           "node": "office-b",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "region",
           "granting_roles": [
             "viewer"
@@ -2073,6 +2204,7 @@
           "node": "team-a",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "region",
           "granting_roles": [
             "viewer"
@@ -2086,6 +2218,7 @@
           "node": "team-a",
           "allowed": false,
           "reason": "DENIED",
+          "deny": "office-a-hold",
           "effective_node": "office-a",
           "granting_roles": [],
           "sdk_reason": "denied"
@@ -2097,6 +2230,7 @@
           "node": "team-a",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": "team-a",
           "granting_roles": [
             "editor"
@@ -2110,6 +2244,7 @@
           "node": "office-b",
           "allowed": false,
           "reason": "DENIED",
+          "deny": "dave-read-only",
           "effective_node": "root",
           "granting_roles": [],
           "sdk_reason": "denied"
@@ -2120,6 +2255,7 @@
           "scope": "app_wide",
           "allowed": false,
           "reason": "DENIED",
+          "deny": "dave-read-only",
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "denied"
@@ -2130,6 +2266,7 @@
           "scope": "app_wide",
           "allowed": true,
           "reason": null,
+          "deny": null,
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": null
@@ -2140,6 +2277,7 @@
           "scope": "app_wide",
           "allowed": false,
           "reason": "DENIED",
+          "deny": "office-a-hold",
           "effective_node": null,
           "granting_roles": [],
           "sdk_reason": "denied"
@@ -2151,9 +2289,45 @@
           "node": "office-b",
           "allowed": false,
           "reason": "NO_ROLE_ASSIGNMENT",
+          "deny": null,
           "effective_node": "office-b",
           "granting_roles": [],
           "sdk_reason": "outside_grants"
+        },
+        {
+          "identity": "dave",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "office-a",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "dave-read-only",
+          "effective_node": "root",
+          "granting_roles": [],
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "frank",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "frank-no-edit",
+          "effective_node": "region",
+          "granting_roles": [],
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "frank",
+          "permission": "documents.edit",
+          "scope": "app_wide",
+          "allowed": false,
+          "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
+          "effective_node": null,
+          "granting_roles": [],
+          "sdk_reason": "permission_not_held"
         }
       ],
       "machine_client_checks": [
@@ -2163,6 +2337,7 @@
           "scope": "node",
           "node": "office-b",
           "allowed": false,
+          "deny": "sync-read-only",
           "sdk_reason": "denied"
         },
         {
@@ -2171,6 +2346,7 @@
           "scope": "node",
           "node": "office-b",
           "allowed": true,
+          "deny": null,
           "sdk_reason": null
         },
         {
@@ -2178,7 +2354,978 @@
           "permission": "documents.edit",
           "scope": "app_wide",
           "allowed": false,
+          "deny": "sync-read-only",
           "sdk_reason": "denied"
+        },
+        {
+          "machine_client": "sync",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "root",
+          "allowed": false,
+          "deny": null,
+          "sdk_reason": "outside_grants"
+        },
+        {
+          "machine_client": "audit",
+          "permission": "documents.view",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": false,
+          "deny": null,
+          "sdk_reason": "permission_not_held"
+        },
+        {
+          "machine_client": "audit",
+          "permission": "documents.view",
+          "scope": "app_wide",
+          "allowed": false,
+          "deny": null,
+          "sdk_reason": "permission_not_held"
+        },
+        {
+          "machine_client": "archive",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": false,
+          "deny": null,
+          "sdk_reason": "expired"
+        }
+      ],
+      "delegated_checks": [
+        {
+          "identity": "alice",
+          "acting_client": "sync",
+          "permission": "documents.view",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "acting_client_allowed": true,
+          "sdk_reason": null
+        },
+        {
+          "identity": "alice",
+          "acting_client": "audit",
+          "permission": "documents.view",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": false,
+          "reason": "ACTING_CLIENT_NOT_GRANTED",
+          "deny": null,
+          "acting_client_allowed": false,
+          "sdk_reason": "acting_client_not_granted"
+        },
+        {
+          "identity": "alice",
+          "acting_client": "audit",
+          "permission": "documents.view",
+          "scope": "app_wide",
+          "allowed": false,
+          "reason": "ACTING_CLIENT_NOT_GRANTED",
+          "deny": null,
+          "acting_client_allowed": false,
+          "sdk_reason": "acting_client_not_granted"
+        },
+        {
+          "identity": "carol",
+          "acting_client": "sync",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "team-a",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "sync-read-only",
+          "acting_client_allowed": false,
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "carol",
+          "acting_client": "sync",
+          "permission": "documents.edit",
+          "scope": "app_wide",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "sync-read-only",
+          "acting_client_allowed": false,
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "alice",
+          "acting_client": "sync",
+          "permission": "documents.view",
+          "scope": "node",
+          "node": "office-a",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "office-a-hold",
+          "acting_client_allowed": true,
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "frank",
+          "acting_client": "sync",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "frank-no-edit",
+          "acting_client_allowed": false,
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "frank",
+          "acting_client": "sync",
+          "permission": "documents.edit",
+          "scope": "app_wide",
+          "allowed": false,
+          "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
+          "acting_client_allowed": false,
+          "sdk_reason": "permission_not_held"
+        },
+        {
+          "identity": "dave",
+          "acting_client": "sync",
+          "permission": "documents.edit",
+          "scope": "node",
+          "node": "office-b",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "dave-read-only",
+          "acting_client_allowed": false,
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "dave",
+          "acting_client": "sync",
+          "permission": "documents.edit",
+          "scope": "app_wide",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "dave-read-only",
+          "acting_client_allowed": false,
+          "sdk_reason": "denied"
+        }
+      ]
+    },
+    {
+      "name": "staff-entry",
+      "description": "An organization that refuses staff refuses every permission check inside it that rests on a role at the Environment root, for every identity, members included: inside it only assignments at the organization or beneath it grant anything. Acme refuses staff and Globex admits them. A role at the root still allows at the root, in Globex and anywhere asked app-wide. A deny still answers first, and where the root role would not have allowed the check the reason is the one it gives (not held, expired). The grants read names the refusing organizations for every identity holding a role at the root, and the accessible set cuts each out from under a grant at the root unless a grant of the identity's own reaches it. Machine clients are not refused, and a delegated check is refused through the person's half.",
+      "tree": [
+        {
+          "id": "root",
+          "parent": null
+        },
+        {
+          "id": "acme",
+          "parent": "root",
+          "organization": true,
+          "staff_entry": "refused"
+        },
+        {
+          "id": "acme-east",
+          "parent": "acme"
+        },
+        {
+          "id": "globex",
+          "parent": "root",
+          "organization": true
+        },
+        {
+          "id": "globex-west",
+          "parent": "globex"
+        }
+      ],
+      "permissions": [
+        "reports.view",
+        "invoice.approve",
+        "billing.refund"
+      ],
+      "roles": [
+        {
+          "id": "support",
+          "permissions": [
+            "reports.view",
+            "invoice.approve"
+          ]
+        },
+        {
+          "id": "viewer",
+          "permissions": [
+            "reports.view"
+          ]
+        },
+        {
+          "id": "approver",
+          "permissions": [
+            "invoice.approve"
+          ]
+        },
+        {
+          "id": "refunds",
+          "permissions": [
+            "billing.refund"
+          ]
+        }
+      ],
+      "identities": [
+        {
+          "id": "sam"
+        },
+        {
+          "id": "mia",
+          "memberships": [
+            {
+              "organization": "acme"
+            }
+          ]
+        },
+        {
+          "id": "jo",
+          "memberships": [
+            {
+              "organization": "acme"
+            }
+          ]
+        },
+        {
+          "id": "kim",
+          "memberships": [
+            {
+              "organization": "globex"
+            }
+          ]
+        },
+        {
+          "id": "lee"
+        },
+        {
+          "id": "pat"
+        },
+        {
+          "id": "ray",
+          "memberships": [
+            {
+              "organization": "acme"
+            }
+          ]
+        }
+      ],
+      "machine_clients": [
+        {
+          "id": "ops"
+        }
+      ],
+      "denies": [
+        {
+          "id": "lee-hold",
+          "identity": "lee",
+          "permissions": [
+            "reports.view"
+          ],
+          "node": "acme"
+        }
+      ],
+      "assignments": [
+        {
+          "identity": "sam",
+          "role": "support",
+          "node": "root"
+        },
+        {
+          "identity": "mia",
+          "role": "support",
+          "node": "root"
+        },
+        {
+          "identity": "mia",
+          "role": "viewer",
+          "node": "acme"
+        },
+        {
+          "identity": "jo",
+          "role": "viewer",
+          "node": "acme-east"
+        },
+        {
+          "identity": "kim",
+          "role": "approver",
+          "node": "globex"
+        },
+        {
+          "identity": "lee",
+          "role": "support",
+          "node": "root"
+        },
+        {
+          "identity": "pat",
+          "role": "support",
+          "node": "root",
+          "to_days": -1
+        },
+        {
+          "machine_client": "ops",
+          "role": "support",
+          "node": "root"
+        },
+        {
+          "identity": "ray",
+          "role": "support",
+          "node": "root"
+        },
+        {
+          "identity": "ray",
+          "role": "viewer",
+          "node": "acme-east"
+        }
+      ],
+      "grants": {
+        "sam": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          }
+        ],
+        "mia": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          },
+          {
+            "permission": "reports.view",
+            "node": "acme"
+          }
+        ],
+        "jo": [
+          {
+            "permission": "reports.view",
+            "node": "acme-east"
+          }
+        ],
+        "kim": [
+          {
+            "permission": "invoice.approve",
+            "node": "globex"
+          }
+        ],
+        "lee": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          }
+        ],
+        "pat": [],
+        "ops": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          }
+        ],
+        "ray": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          },
+          {
+            "permission": "reports.view",
+            "node": "acme-east"
+          }
+        ]
+      },
+      "deny_roots": {
+        "lee": [
+          {
+            "permission": "reports.view",
+            "node": "acme",
+            "deny": "lee-hold"
+          }
+        ]
+      },
+      "staff_refusals": {
+        "sam": [
+          "acme"
+        ],
+        "mia": [
+          "acme"
+        ],
+        "lee": [
+          "acme"
+        ],
+        "pat": [
+          "acme"
+        ],
+        "ray": [
+          "acme"
+        ]
+      },
+      "grant_windows": {
+        "sam": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          }
+        ],
+        "mia": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          },
+          {
+            "permission": "reports.view",
+            "node": "acme"
+          }
+        ],
+        "jo": [
+          {
+            "permission": "reports.view",
+            "node": "acme-east"
+          }
+        ],
+        "kim": [
+          {
+            "permission": "invoice.approve",
+            "node": "globex"
+          }
+        ],
+        "lee": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          }
+        ],
+        "pat": [
+          {
+            "permission": "reports.view",
+            "node": "root",
+            "to_days": -1
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root",
+            "to_days": -1
+          }
+        ],
+        "ops": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          }
+        ],
+        "ray": [
+          {
+            "permission": "reports.view",
+            "node": "root"
+          },
+          {
+            "permission": "invoice.approve",
+            "node": "root"
+          },
+          {
+            "permission": "reports.view",
+            "node": "acme-east"
+          }
+        ]
+      },
+      "accessible": [
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "env_wide": false,
+          "roots": [
+            "root"
+          ],
+          "excluded_roots": [
+            "acme"
+          ],
+          "nodes": [
+            "root",
+            "globex",
+            "globex-west"
+          ]
+        },
+        {
+          "identity": "sam",
+          "permission": "invoice.approve",
+          "env_wide": false,
+          "roots": [
+            "root"
+          ],
+          "excluded_roots": [
+            "acme"
+          ],
+          "nodes": [
+            "root",
+            "globex",
+            "globex-west"
+          ]
+        },
+        {
+          "identity": "mia",
+          "permission": "reports.view",
+          "env_wide": true,
+          "roots": [
+            "root",
+            "acme"
+          ],
+          "nodes": null
+        },
+        {
+          "identity": "mia",
+          "permission": "invoice.approve",
+          "env_wide": false,
+          "roots": [
+            "root"
+          ],
+          "excluded_roots": [
+            "acme"
+          ],
+          "nodes": [
+            "root",
+            "globex",
+            "globex-west"
+          ]
+        },
+        {
+          "identity": "lee",
+          "permission": "reports.view",
+          "env_wide": false,
+          "roots": [
+            "root"
+          ],
+          "excluded_roots": [
+            "acme"
+          ],
+          "nodes": [
+            "root",
+            "globex",
+            "globex-west"
+          ]
+        },
+        {
+          "identity": "jo",
+          "permission": "reports.view",
+          "env_wide": false,
+          "roots": [
+            "acme-east"
+          ],
+          "nodes": [
+            "acme-east"
+          ]
+        },
+        {
+          "identity": "kim",
+          "permission": "invoice.approve",
+          "env_wide": false,
+          "roots": [
+            "globex"
+          ],
+          "nodes": [
+            "globex",
+            "globex-west"
+          ]
+        },
+        {
+          "identity": "pat",
+          "permission": "reports.view",
+          "env_wide": false,
+          "roots": [],
+          "nodes": []
+        },
+        {
+          "identity": "ray",
+          "permission": "reports.view",
+          "env_wide": false,
+          "roots": [
+            "root",
+            "acme-east"
+          ],
+          "excluded_roots": [
+            "acme"
+          ],
+          "nodes": [
+            "root",
+            "globex",
+            "globex-west",
+            "acme-east"
+          ]
+        }
+      ],
+      "permissions_at": [
+        {
+          "identity": "sam",
+          "node": "acme-east",
+          "permissions": []
+        },
+        {
+          "identity": "sam",
+          "node": "globex-west",
+          "permissions": [
+            "invoice.approve",
+            "reports.view"
+          ]
+        },
+        {
+          "identity": "mia",
+          "node": "acme-east",
+          "permissions": [
+            "reports.view"
+          ]
+        },
+        {
+          "identity": "lee",
+          "node": "acme-east",
+          "permissions": []
+        },
+        {
+          "identity": "lee",
+          "node": "globex-west",
+          "permissions": [
+            "invoice.approve",
+            "reports.view"
+          ]
+        },
+        {
+          "identity": "jo",
+          "node": "acme-east",
+          "permissions": [
+            "reports.view"
+          ]
+        }
+      ],
+      "holds_anywhere_under": [
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "subtree_root": "acme",
+          "held": false,
+          "roots": [],
+          "excluded_roots": []
+        },
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "subtree_root": "root",
+          "held": true,
+          "roots": [
+            "root"
+          ],
+          "excluded_roots": [
+            "acme"
+          ]
+        },
+        {
+          "identity": "mia",
+          "permission": "reports.view",
+          "subtree_root": "acme",
+          "held": true,
+          "roots": [
+            "acme"
+          ],
+          "excluded_roots": []
+        },
+        {
+          "identity": "mia",
+          "permission": "invoice.approve",
+          "subtree_root": "acme",
+          "held": false,
+          "roots": [],
+          "excluded_roots": []
+        },
+        {
+          "identity": "jo",
+          "permission": "reports.view",
+          "subtree_root": "acme",
+          "held": true,
+          "roots": [
+            "acme-east"
+          ],
+          "excluded_roots": []
+        },
+        {
+          "identity": "ray",
+          "permission": "reports.view",
+          "subtree_root": "root",
+          "held": true,
+          "roots": [
+            "root",
+            "acme-east"
+          ],
+          "excluded_roots": [
+            "acme"
+          ]
+        }
+      ],
+      "checks": [
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "STAFF_ENTRY_REFUSED",
+          "deny": null,
+          "effective_node": "acme",
+          "granting_roles": [],
+          "sdk_reason": "staff_entry_refused"
+        },
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme",
+          "allowed": false,
+          "reason": "STAFF_ENTRY_REFUSED",
+          "deny": null,
+          "effective_node": "acme",
+          "granting_roles": [],
+          "sdk_reason": "staff_entry_refused"
+        },
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "globex-west",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "effective_node": "root",
+          "granting_roles": [
+            "support"
+          ],
+          "sdk_reason": null
+        },
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "root",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "effective_node": "root",
+          "granting_roles": [
+            "support"
+          ],
+          "sdk_reason": null
+        },
+        {
+          "identity": "sam",
+          "permission": "reports.view",
+          "scope": "app_wide",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "effective_node": null,
+          "granting_roles": [],
+          "sdk_reason": null
+        },
+        {
+          "identity": "sam",
+          "permission": "billing.refund",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "PERMISSION_NOT_GRANTED",
+          "deny": null,
+          "effective_node": "root",
+          "granting_roles": [],
+          "sdk_reason": "permission_not_held"
+        },
+        {
+          "identity": "mia",
+          "permission": "invoice.approve",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "STAFF_ENTRY_REFUSED",
+          "deny": null,
+          "effective_node": "acme",
+          "granting_roles": [],
+          "sdk_reason": "staff_entry_refused"
+        },
+        {
+          "identity": "mia",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "effective_node": "acme",
+          "granting_roles": [
+            "viewer"
+          ],
+          "sdk_reason": null
+        },
+        {
+          "identity": "jo",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "effective_node": "acme-east",
+          "granting_roles": [
+            "viewer"
+          ],
+          "sdk_reason": null
+        },
+        {
+          "identity": "kim",
+          "permission": "invoice.approve",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "NO_ROLE_ASSIGNMENT",
+          "deny": null,
+          "effective_node": "acme-east",
+          "granting_roles": [],
+          "sdk_reason": "outside_grants"
+        },
+        {
+          "identity": "lee",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "DENIED",
+          "deny": "lee-hold",
+          "effective_node": "acme",
+          "granting_roles": [],
+          "sdk_reason": "denied"
+        },
+        {
+          "identity": "lee",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "globex-west",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "effective_node": "root",
+          "granting_roles": [
+            "support"
+          ],
+          "sdk_reason": null
+        },
+        {
+          "identity": "lee",
+          "permission": "invoice.approve",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "STAFF_ENTRY_REFUSED",
+          "deny": null,
+          "effective_node": "acme",
+          "granting_roles": [],
+          "sdk_reason": "staff_entry_refused"
+        },
+        {
+          "identity": "pat",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "ROLE_EXPIRED",
+          "deny": null,
+          "effective_node": "root",
+          "granting_roles": [],
+          "sdk_reason": "expired"
+        }
+      ],
+      "machine_client_checks": [
+        {
+          "machine_client": "ops",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": true,
+          "deny": null,
+          "sdk_reason": null
+        },
+        {
+          "machine_client": "ops",
+          "permission": "invoice.approve",
+          "scope": "node",
+          "node": "acme",
+          "allowed": true,
+          "deny": null,
+          "sdk_reason": null
+        },
+        {
+          "machine_client": "ops",
+          "permission": "reports.view",
+          "scope": "app_wide",
+          "allowed": true,
+          "deny": null,
+          "sdk_reason": null
+        }
+      ],
+      "delegated_checks": [
+        {
+          "identity": "sam",
+          "acting_client": "ops",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": false,
+          "reason": "STAFF_ENTRY_REFUSED",
+          "deny": null,
+          "acting_client_allowed": true,
+          "sdk_reason": "staff_entry_refused"
+        },
+        {
+          "identity": "jo",
+          "acting_client": "ops",
+          "permission": "reports.view",
+          "scope": "node",
+          "node": "acme-east",
+          "allowed": true,
+          "reason": null,
+          "deny": null,
+          "acting_client_allowed": true,
+          "sdk_reason": null
         }
       ]
     }

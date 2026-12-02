@@ -2,7 +2,7 @@ import { getEventListeners } from "node:events";
 
 import { describe, expect, it, type Mock, vi } from "vitest";
 
-import { LocalAuthorizer } from "./authorizer.js";
+import { LocalAuthorizer, type LocalDecisionEvent } from "./authorizer.js";
 import { isCanopyAuthorizerError } from "./errors.js";
 import type { CanopyClient } from "./client.js";
 import { fakeClient } from "./testing/fake-client.js";
@@ -41,6 +41,17 @@ function paged<T>(items: T[], take = 100) {
 }
 
 /**
+ * Grant rows as the API pages them: each page also carries the organizations
+ * refusing the subject as staff, none here.
+ */
+function grantPages<T>(items: T[], take = 100) {
+  return paged(items, take).map((page) => ({
+    ...page,
+    refused_organizations: [],
+  }));
+}
+
+/**
  *   root
  *    ├── engineering        ← the grant
  *    │    └── frontend          inherits
@@ -67,6 +78,7 @@ const GRANTS = {
   model_version: 1,
   items: [{ permission: "reports.view", node_id: "engineering" }],
   pagination: meta(1, 1),
+  refused_organizations: [],
 };
 
 const EMPTY_TREE = { model_version: 1, items: [], pagination: meta(1, 0) };
@@ -82,7 +94,12 @@ interface Harness {
 }
 
 function makeAuthorizer(
-  overrides: { grants?: unknown; ttlMs?: number } = {},
+  overrides: {
+    grants?: unknown;
+    ttlMs?: number;
+    onDecision?: (event: LocalDecisionEvent) => void;
+    onDenied?: (event: LocalDecisionEvent) => void;
+  } = {},
 ): Harness {
   let clock = 1_000;
 
@@ -98,6 +115,8 @@ function makeAuthorizer(
 
   const authorizer = new LocalAuthorizer(client, {
     ...(overrides.ttlMs === undefined ? {} : { ttlMs: overrides.ttlMs }),
+    ...(overrides.onDecision ? { onDecision: overrides.onDecision } : {}),
+    ...(overrides.onDenied ? { onDenied: overrides.onDenied } : {}),
     now: () => clock,
   });
 
@@ -124,6 +143,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(await authorizer.evaluate(check("engineering"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -133,6 +154,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -142,6 +165,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(await authorizer.evaluate(check("sales"))).toEqual({
       allowed: false,
       reason: "outside_grants",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -151,6 +176,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(await authorizer.evaluate(check("root"))).toEqual({
       allowed: false,
       reason: "outside_grants",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -166,6 +193,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(decision).toEqual({
       allowed: false,
       reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
     });
     expect(requestConditional).not.toHaveBeenCalled();
   });
@@ -181,6 +210,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(decision).toEqual({
       allowed: false,
       reason: "node_missing",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -196,6 +227,8 @@ describe("LocalAuthorizer — deciding", () => {
     expect(decision).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
     expect(requestConditional).not.toHaveBeenCalled();
   });
@@ -293,6 +326,8 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
 
     expect(requestConditional).toHaveBeenLastCalledWith(
@@ -313,6 +348,8 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
 
     // Frontend leaves Engineering. The grant is untouched and still correct —
@@ -432,6 +469,8 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
     expect(await theirs).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
     expect(request).toHaveBeenCalledTimes(1);
   });
@@ -502,6 +541,7 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
       model_version: 1,
       items: [{ permission: "reports.view", node_id: "frontend" }],
       pagination: meta(1, 1),
+      refused_organizations: [],
     });
     const requestConditional = vi
       .fn()
@@ -519,6 +559,8 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -639,7 +681,7 @@ function pagedCanopy(options: {
     (_method: string, path: string, opts: { query: { page: number } }) => {
       if (path.endsWith("/grants")) {
         return Promise.resolve(
-          paged(options.grants, take)[opts.query.page - 1],
+          grantPages(options.grants, take)[opts.query.page - 1],
         );
       }
 
@@ -696,7 +738,7 @@ function versionedGrants(
     (_method: string, path: string, opts: { query: { page: number } }) =>
       Promise.resolve(
         path.endsWith("/grants")
-          ? paged(rows(), take)[opts.query.page - 1]
+          ? grantPages(rows(), take)[opts.query.page - 1]
           : paged(EDGES)[opts.query.page - 1],
       ),
   );
@@ -713,7 +755,7 @@ function versionedGrants(
 
       return Promise.resolve({
         modified: true,
-        data: paged(rows(), take)[0],
+        data: grantPages(rows(), take)[0],
         etag: etag(),
       });
     },
@@ -772,6 +814,8 @@ describe("LocalAuthorizer — revalidating the grants", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
     expect(sentValidators()).toEqual([undefined, 'W/"g1"']);
     expect(authorizer.snapshot()).toMatchObject({
@@ -806,6 +850,8 @@ describe("LocalAuthorizer — revalidating the grants", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: false,
       reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
     });
 
     advance(61_000);
@@ -846,6 +892,8 @@ describe("LocalAuthorizer — revalidating the grants", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: false,
       reason: "expired",
+      deny_id: null,
+      organization_id: null,
     });
     expect(sentValidators()).toHaveLength(3);
   });
@@ -877,7 +925,12 @@ describe("LocalAuthorizer — revalidating the grants", () => {
 
     expect(
       await authorizer.evaluate({ ...check("frontend"), permission: "perm.4" }),
-    ).toEqual({ allowed: false, reason: "permission_not_held" });
+    ).toEqual({
+      allowed: false,
+      reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
+    });
     expect(grantPagesRead()).toBe(3);
     expect(sentValidators()).toEqual([undefined, 'W/"g1"', 'W/"g1"']);
   });
@@ -904,10 +957,14 @@ describe("LocalAuthorizer — paged reads", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
     expect(await authorizer.evaluate(check("sales"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
     expect(await authorizer.evaluate(check("root"))).toMatchObject({
       allowed: false,
@@ -951,6 +1008,8 @@ describe("LocalAuthorizer — paged reads", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
 
     const treePages = request.mock.calls.filter(
@@ -995,6 +1054,8 @@ describe("LocalAuthorizer — paged reads", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
 
     // The revalidation is one conditional request for page 1, answered 304:
@@ -1080,6 +1141,8 @@ describe("LocalAuthorizer — paged reads", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
 
     // Three walks, each confirmed against the next version.
@@ -1195,6 +1258,8 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
     expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
     expect(request.mock.calls.map((call) => call[1])).toEqual(
       expect.arrayContaining([
@@ -1209,11 +1274,14 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
       model_version: 1,
       items: [{ permission: "reports.view", node_id: "sales" }],
       pagination: meta(1, 1),
+      refused_organizations: [],
     });
 
     expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
       allowed: false,
       reason: "acting_client_not_granted",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1223,6 +1291,8 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
     expect(await authorizer.evaluate(delegated("sales"))).toEqual({
       allowed: false,
       reason: "outside_grants",
+      deny_id: null,
+      organization_id: null,
     });
     expect(
       request.mock.calls.some((call) =>
@@ -1242,6 +1312,8 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
     expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
       allowed: false,
       reason: "denied",
+      deny_id: "deny-0",
+      organization_id: null,
     });
   });
 
@@ -1250,23 +1322,32 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
 
     expect(
       await authorizer.evaluate({ ...check("frontend"), acting_client_id: "" }),
-    ).toEqual({ allowed: false, reason: "acting_client_not_granted" });
+    ).toEqual({
+      allowed: false,
+      reason: "acting_client_not_granted",
+      deny_id: null,
+      organization_id: null,
+    });
   });
 });
 
-/** A version 2 grants page: the rows, with the subject's deny roots beside them. */
+/**
+ * A version 2 grants page: the rows, with the subject's deny roots beside
+ * them. A deny root without its own `deny_id` is named for its place.
+ */
 function withDenies(
   items: { permission: string; node_id: string }[],
-  denies: { permission: string; node_id: string }[],
+  denies: { permission: string; node_id: string; deny_id?: string }[],
   pagination = meta(1, items.length),
 ) {
   return {
     model_version: 2,
     items,
     pagination,
+    refused_organizations: [],
     denies: denies.map((deny, index) => ({
-      ...deny,
       deny_id: `deny-${index}`,
+      ...deny,
     })),
   };
 }
@@ -1283,6 +1364,8 @@ describe("LocalAuthorizer — denies", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: false,
       reason: "denied",
+      deny_id: "deny-0",
+      organization_id: null,
     });
     // A direct grant normally needs no tree; a deny on the permission does.
     expect(requestConditional).toHaveBeenCalled();
@@ -1299,10 +1382,14 @@ describe("LocalAuthorizer — denies", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: false,
       reason: "denied",
+      deny_id: "deny-0",
+      organization_id: null,
     });
     expect(await authorizer.evaluate(check("sales"))).toEqual({
       allowed: false,
       reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1317,6 +1404,8 @@ describe("LocalAuthorizer — denies", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1340,10 +1429,14 @@ describe("LocalAuthorizer — denies", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: false,
       reason: "denied",
+      deny_id: "deny-0",
+      organization_id: null,
     });
     expect(await authorizer.evaluate(check("engineering"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1369,10 +1462,14 @@ describe("LocalAuthorizer — denies", () => {
     expect(await above.authorizer.evaluate(appWide)).toEqual({
       allowed: false,
       reason: "denied",
+      deny_id: "deny-0",
+      organization_id: null,
     });
     expect(await beneath.authorizer.evaluate(appWide)).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1405,6 +1502,443 @@ describe("LocalAuthorizer — denies", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: true,
       reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+});
+
+describe("LocalAuthorizer, naming the deny that refuses", () => {
+  const appWide = {
+    identity_id: "id-1",
+    permission: "reports.view",
+    scope: "app_wide" as const,
+  };
+
+  it("names the deny at the node it refuses", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withDenies(
+        [{ permission: "reports.view", node_id: "root" }],
+        [
+          {
+            permission: "reports.view",
+            node_id: "engineering",
+            deny_id: "deny-engineering",
+          },
+        ],
+      ),
+    });
+
+    expect(await authorizer.evaluate(check("engineering"))).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "deny-engineering",
+      organization_id: null,
+    });
+  });
+
+  it("names a deny inherited from an ancestor", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withDenies(
+        [{ permission: "reports.view", node_id: "frontend" }],
+        [
+          {
+            permission: "reports.view",
+            node_id: "root",
+            deny_id: "deny-root",
+          },
+        ],
+      ),
+    });
+
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "deny-root",
+      organization_id: null,
+    });
+  });
+
+  it("names the deny nearest the root when several are on the lineage, as the API does", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withDenies(
+        [{ permission: "reports.view", node_id: "root" }],
+        [
+          {
+            permission: "reports.view",
+            node_id: "frontend",
+            deny_id: "a-at-frontend",
+          },
+          {
+            permission: "reports.view",
+            node_id: "engineering",
+            deny_id: "z-at-engineering",
+          },
+        ],
+      ),
+    });
+
+    expect((await authorizer.evaluate(check("frontend"))).deny_id).toBe(
+      "z-at-engineering",
+    );
+  });
+
+  it("names the lowest id of two denies on one node, whichever the feed sends first", async () => {
+    const denies = [
+      {
+        permission: "reports.view",
+        node_id: "engineering",
+        deny_id: "b0000000-0000-4000-8000-000000000000",
+      },
+      {
+        permission: "reports.view",
+        node_id: "engineering",
+        deny_id: "a0000000-0000-4000-8000-000000000000",
+      },
+    ];
+
+    for (const order of [denies, [...denies].reverse()]) {
+      const { authorizer } = makeAuthorizer({
+        grants: withDenies(
+          [{ permission: "reports.view", node_id: "root" }],
+          order,
+        ),
+      });
+
+      expect(await authorizer.evaluate(check("frontend"))).toEqual({
+        allowed: false,
+        reason: "denied",
+        deny_id: "a0000000-0000-4000-8000-000000000000",
+        organization_id: null,
+      });
+    }
+  });
+
+  it("names the deny root with the lowest node id on an app_wide refusal, as the API does", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withDenies(
+        [
+          { permission: "reports.view", node_id: "frontend" },
+          { permission: "reports.view", node_id: "sales" },
+        ],
+        [
+          { permission: "reports.view", node_id: "sales", deny_id: "a-sales" },
+          {
+            permission: "reports.view",
+            node_id: "engineering",
+            deny_id: "z-engineering",
+          },
+        ],
+      ),
+    });
+
+    expect(await authorizer.evaluate(appWide)).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "z-engineering",
+      organization_id: null,
+    });
+  });
+
+  it("names no deny on an allow or a refusal that is not a deny's", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withDenies(
+        [{ permission: "reports.view", node_id: "engineering" }],
+        [{ permission: "reports.view", node_id: "frontend" }],
+      ),
+    });
+
+    expect(await authorizer.evaluate(check("engineering"))).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(await authorizer.evaluate(check("sales"))).toEqual({
+      allowed: false,
+      reason: "outside_grants",
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(await authorizer.evaluate(appWide)).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(
+      await authorizer.evaluate({
+        identity_id: "id-1",
+        permission: "reports.view",
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: "node_missing",
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("hands the deny to both hooks, and none on an allow", async () => {
+    const onDecision = vi.fn<(event: LocalDecisionEvent) => void>();
+    const onDenied = vi.fn<(event: LocalDecisionEvent) => void>();
+    const { authorizer } = makeAuthorizer({
+      grants: withDenies(
+        [{ permission: "reports.view", node_id: "root" }],
+        [
+          {
+            permission: "reports.view",
+            node_id: "engineering",
+            deny_id: "deny-engineering",
+          },
+        ],
+      ),
+      onDecision,
+      onDenied,
+    });
+
+    await authorizer.evaluate(check("frontend"));
+    await authorizer.evaluate(check("sales"));
+
+    expect(onDenied).toHaveBeenCalledTimes(1);
+    expect(onDenied.mock.calls[0]?.[0].decision).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "deny-engineering",
+      organization_id: null,
+    });
+    expect(onDecision.mock.calls.map(([event]) => event.decision)).toEqual([
+      {
+        allowed: false,
+        reason: "denied",
+        deny_id: "deny-engineering",
+        organization_id: null,
+      },
+      { allowed: true, reason: null, deny_id: null, organization_id: null },
+    ]);
+  });
+});
+
+/**
+ * The API weighs a deny at a different point for each kind of principal. An
+ * identity's deny refuses before any grant is read (`AuthorizationService.
+ * evaluate`); a machine client's refuses only once a grant in effect on the
+ * lineage would allow (`evaluateOAuthClient`), so a client granted nothing
+ * there is not granted and names no deny. On a delegated token the identity
+ * is asked first, and its refusal is the answer.
+ */
+describe("LocalAuthorizer, in the API's order of checks", () => {
+  const view = (node_id: string) => ({ permission: "reports.view", node_id });
+  const denyAt = (node_id: string, deny_id: string) => ({
+    permission: "reports.view",
+    node_id,
+    deny_id,
+  });
+
+  /** One grants page for the identity, another for the client acting for it. */
+  function subjects(identity: unknown, client: unknown) {
+    const harness = makeAuthorizer();
+
+    harness.request.mockImplementation((...args: never[]) => {
+      const path = (args as unknown[])[1] as string;
+
+      return Promise.resolve(
+        path.startsWith("/api/v1/oauth-clients/") ? client : identity,
+      );
+    });
+
+    return harness;
+  }
+
+  const clientRead = (request: ReadMock) =>
+    request.mock.calls.some((call) =>
+      String(call[1]).startsWith("/api/v1/oauth-clients/"),
+    );
+
+  const delegated = (scope: "node" | "app_wide") => ({
+    identity_id: "id-1",
+    permission: "reports.view",
+    acting_client_id: "client-1",
+    ...(scope === "node"
+      ? { node_id: "frontend" }
+      : { scope: "app_wide" as const }),
+  });
+
+  describe.each(["node", "app_wide"] as const)("%s", (scope) => {
+    it("answers ACTING_CLIENT_NOT_GRANTED with no deny when the client is granted nothing and denied", async () => {
+      const { authorizer } = subjects(
+        GRANTS,
+        withDenies([], [denyAt("engineering", "client-deny")]),
+      );
+
+      expect(await authorizer.evaluate(delegated(scope))).toEqual({
+        allowed: false,
+        reason: "acting_client_not_granted",
+        deny_id: null,
+        organization_id: null,
+      });
+    });
+
+    it("answers DENIED with the client's deny when the client is granted and denied", async () => {
+      const { authorizer } = subjects(
+        GRANTS,
+        withDenies([view("root")], [denyAt("root", "client-deny")]),
+      );
+
+      expect(await authorizer.evaluate(delegated(scope))).toEqual({
+        allowed: false,
+        reason: "denied",
+        deny_id: "client-deny",
+        organization_id: null,
+      });
+    });
+
+    it("answers DENIED with the identity's deny, without asking the client, when the identity is granted and denied", async () => {
+      const { authorizer, request } = subjects(
+        withDenies([view("engineering")], [denyAt("root", "identity-deny")]),
+        GRANTS,
+      );
+
+      expect(await authorizer.evaluate(delegated(scope))).toEqual({
+        allowed: false,
+        reason: "denied",
+        deny_id: "identity-deny",
+        organization_id: null,
+      });
+      expect(clientRead(request)).toBe(false);
+    });
+
+    it("answers DENIED with the identity's deny when both are denied", async () => {
+      const { authorizer, request } = subjects(
+        withDenies([view("engineering")], [denyAt("root", "identity-deny")]),
+        withDenies([view("engineering")], [denyAt("root", "client-deny")]),
+      );
+
+      expect(await authorizer.evaluate(delegated(scope))).toEqual({
+        allowed: false,
+        reason: "denied",
+        deny_id: "identity-deny",
+        organization_id: null,
+      });
+      expect(clientRead(request)).toBe(false);
+    });
+  });
+
+  it("answers DENIED with the identity's deny on a node when the identity is granted nothing and denied", async () => {
+    const { authorizer, request } = subjects(
+      withDenies([], [denyAt("engineering", "identity-deny")]),
+      GRANTS,
+    );
+
+    expect(await authorizer.evaluate(delegated("node"))).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "identity-deny",
+      organization_id: null,
+    });
+    expect(clientRead(request)).toBe(false);
+  });
+
+  it("answers PERMISSION_NOT_GRANTED with no deny app_wide when the identity is granted nothing and denied", async () => {
+    const { authorizer } = subjects(
+      withDenies([], [denyAt("engineering", "identity-deny")]),
+      GRANTS,
+    );
+
+    expect(await authorizer.evaluate(delegated("app_wide"))).toEqual({
+      allowed: false,
+      reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("answers DENIED with the identity's deny on a node when the identity's only grant there has ended", async () => {
+    const { authorizer } = subjects(
+      {
+        ...withDenies([], [denyAt("engineering", "identity-deny")]),
+        items: [
+          { ...view("engineering"), effective_to: "1970-01-01T00:00:00Z" },
+        ],
+      },
+      GRANTS,
+    );
+
+    expect(await authorizer.evaluate(delegated("node"))).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "identity-deny",
+      organization_id: null,
+    });
+  });
+
+  describe("a machine client's own token", () => {
+    const service = (node_id: string) => ({
+      identity_id: "client-1",
+      principal_type: "service" as const,
+      permission: "reports.view",
+      node_id,
+    });
+
+    it("answers not granted with no deny when the client holds the permission nowhere and is denied", async () => {
+      const { authorizer } = makeAuthorizer({
+        grants: withDenies([], [denyAt("engineering", "client-deny")]),
+      });
+
+      expect(await authorizer.evaluate(service("frontend"))).toEqual({
+        allowed: false,
+        reason: "permission_not_held",
+        deny_id: null,
+        organization_id: null,
+      });
+    });
+
+    it("answers not granted with no deny when the client is granted only off the lineage and denied on it", async () => {
+      const { authorizer } = makeAuthorizer({
+        grants: withDenies(
+          [view("sales")],
+          [denyAt("engineering", "client-deny")],
+        ),
+      });
+
+      expect(await authorizer.evaluate(service("frontend"))).toEqual({
+        allowed: false,
+        reason: "outside_grants",
+        deny_id: null,
+        organization_id: null,
+      });
+    });
+
+    it("answers not granted with no deny when the client's grant on the lineage has ended and a deny covers it", async () => {
+      const { authorizer } = makeAuthorizer({
+        grants: {
+          ...withDenies([], [denyAt("engineering", "client-deny")]),
+          items: [{ ...view("root"), effective_to: "1970-01-01T00:00:00Z" }],
+        },
+      });
+
+      expect(await authorizer.evaluate(service("frontend"))).toEqual({
+        allowed: false,
+        reason: "expired",
+        deny_id: null,
+        organization_id: null,
+      });
+    });
+
+    it("answers DENIED with its deny when the client is granted on the lineage and denied", async () => {
+      const { authorizer } = makeAuthorizer({
+        grants: withDenies(
+          [view("frontend")],
+          [denyAt("engineering", "client-deny")],
+        ),
+      });
+
+      expect(await authorizer.evaluate(service("frontend"))).toEqual({
+        allowed: false,
+        reason: "denied",
+        deny_id: "client-deny",
+        organization_id: null,
+      });
     });
   });
 });
@@ -1425,7 +1959,12 @@ function delivery(
   };
 }
 
-const NO_GRANTS = { model_version: 1, items: [], pagination: meta(1, 0) };
+const NO_GRANTS = {
+  model_version: 1,
+  items: [],
+  pagination: meta(1, 0),
+  refused_organizations: [],
+};
 
 describe("LocalAuthorizer — applying changes", () => {
   /**
@@ -1457,6 +1996,8 @@ describe("LocalAuthorizer — applying changes", () => {
     expect(await authorizer.evaluate(check("frontend"))).toEqual({
       allowed: false,
       reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1683,5 +2224,400 @@ describe("LocalAuthorizer — replaying the change feed", () => {
     request.mockImplementation(changeFeed([]));
 
     expect((await authorizer.replayChanges()).cursor).toBeNull();
+  });
+});
+
+/**
+ * A version 3 grants page: the rows, with the organizations refusing the
+ * identity as staff beside them, and its deny roots (empty unless given).
+ */
+function withRefusals(
+  items: {
+    permission: string;
+    node_id: string;
+    effective_from?: string;
+    effective_to?: string;
+  }[],
+  refused: string[],
+  denies: { permission: string; node_id: string; deny_id: string }[] = [],
+) {
+  return {
+    model_version: 3,
+    items,
+    pagination: meta(1, items.length),
+    denies,
+    refused_organizations: refused.map((node_id) => ({ node_id })),
+  };
+}
+
+/**
+ * Engineering is an organization that refuses staff: inside it a grant at
+ * the Environment root grants nothing, and grants at Engineering or beneath
+ * it still do (`AuthorizationService.evaluate`, `STAFF_ENTRY_REFUSED`).
+ */
+describe("LocalAuthorizer — organizations that refuse staff", () => {
+  const at = (permission: string, node_id: string) => ({
+    permission,
+    node_id,
+  });
+  const ask = (permission: string, nodeId: string) => ({
+    identity_id: "id-1",
+    permission,
+    node_id: nodeId,
+  });
+  const staff = withRefusals([at("reports.view", "root")], ["engineering"]);
+
+  it("refuses a grant at the root inside the organization, naming it", async () => {
+    const { authorizer } = makeAuthorizer({ grants: staff });
+
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "engineering",
+    });
+    expect(await authorizer.evaluate(check("engineering"))).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "engineering",
+    });
+  });
+
+  it("allows the same grant outside the organization and at the root", async () => {
+    const { authorizer } = makeAuthorizer({ grants: staff });
+
+    expect(await authorizer.evaluate(check("sales"))).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+    expect((await authorizer.evaluate(check("root"))).allowed).toBe(true);
+  });
+
+  it("leaves an app_wide check as it was", async () => {
+    const { authorizer } = makeAuthorizer({ grants: staff });
+
+    expect(
+      await authorizer.evaluate({
+        identity_id: "id-1",
+        permission: "reports.view",
+        scope: "app_wide",
+      }),
+    ).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("refuses as staff only where the grant at the root would have allowed", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [at("reports.view", "root"), at("invoice.approve", "sales")],
+        ["engineering"],
+      ),
+    });
+
+    expect(
+      await authorizer.evaluate(ask("billing.refund", "frontend")),
+    ).toEqual({
+      allowed: false,
+      reason: "permission_not_held",
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(
+      await authorizer.evaluate(ask("invoice.approve", "frontend")),
+    ).toEqual({
+      allowed: false,
+      reason: "outside_grants",
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("answers expired, not refused, for an ended role at the root", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [
+          {
+            ...at("reports.view", "root"),
+            effective_to: "1970-01-01T00:00:00Z",
+          },
+        ],
+        ["engineering"],
+      ),
+    });
+
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: false,
+      reason: "expired",
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("allows a member through a role at the organization, for what that role grants", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [
+          at("reports.view", "root"),
+          at("invoice.approve", "root"),
+          at("reports.view", "engineering"),
+        ],
+        ["engineering"],
+      ),
+    });
+
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(
+      await authorizer.evaluate(ask("invoice.approve", "frontend")),
+    ).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "engineering",
+    });
+  });
+
+  it("answers denied when a deny stands beside the refusal", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [at("reports.view", "root")],
+        ["engineering"],
+        [{ ...at("reports.view", "engineering"), deny_id: "hold" }],
+      ),
+    });
+
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "hold",
+      organization_id: null,
+    });
+  });
+
+  it("allows again once a refreshed read names no organization", async () => {
+    const { authorizer, request } = makeAuthorizer({ grants: staff });
+
+    expect((await authorizer.evaluate(check("frontend"))).allowed).toBe(false);
+
+    request.mockResolvedValue({
+      ...staff,
+      model_version: 1,
+      refused_organizations: [],
+    });
+
+    const applied = authorizer.applyEvent(
+      delivery(
+        "organization.staff_entry.changed",
+        { staff_entry: "allowed", previous_staff_entry: "refused" },
+        { type: "organization", id: "engineering" },
+      ),
+    );
+
+    expect(applied.invalidated).toBe("all");
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it.each([1, 2])(
+    "answers a version %i read as before, with no refusal",
+    async (version) => {
+      const { authorizer } = makeAuthorizer({
+        grants: {
+          model_version: version,
+          items: [at("reports.view", "root")],
+          pagination: meta(1, 1),
+          refused_organizations: [],
+          ...(version === 2 ? { denies: [] } : {}),
+        },
+      });
+
+      expect(await authorizer.evaluate(check("frontend"))).toEqual({
+        allowed: true,
+        reason: null,
+        deny_id: null,
+        organization_id: null,
+      });
+      expect(await authorizer.grantRoots("id-1", "reports.view")).toEqual({
+        roots: ["root"],
+        excludedRoots: [],
+        envWide: true,
+      });
+    },
+  );
+
+  it("never refuses a machine client", async () => {
+    const { authorizer } = makeAuthorizer({ grants: staff });
+
+    expect(
+      await authorizer.evaluate({
+        ...check("frontend"),
+        principal_type: "service",
+      }),
+    ).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(
+      await authorizer.permissionsAt("id-1", "frontend", {
+        principalType: "service",
+      }),
+    ).toEqual(["reports.view"]);
+  });
+
+  it("refuses a delegated token through the person's half", async () => {
+    const { authorizer } = makeAuthorizer({ grants: staff });
+
+    expect(
+      await authorizer.evaluate({
+        ...check("frontend"),
+        acting_client_id: "client-1",
+      }),
+    ).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "engineering",
+    });
+  });
+
+  it("hands the refusing organization to the hooks", async () => {
+    const onDenied = vi.fn();
+    const { authorizer } = makeAuthorizer({ grants: staff, onDenied });
+
+    await authorizer.evaluate(check("frontend"));
+
+    expect(onDenied).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: {
+          allowed: false,
+          reason: "staff_entry_refused",
+          deny_id: null,
+          organization_id: "engineering",
+        },
+      }),
+    );
+  });
+
+  it("cuts the organization out from under a grant at the root", async () => {
+    const { authorizer } = makeAuthorizer({ grants: staff });
+
+    expect(await authorizer.grantRoots("id-1", "reports.view")).toEqual({
+      roots: ["root"],
+      excludedRoots: ["engineering"],
+      envWide: false,
+    });
+
+    const set = await authorizer.accessibleNodes("id-1", "reports.view");
+
+    expect([...(set.nodes ?? [])].sort()).toEqual(["root", "sales"]);
+    expect(set.envWide).toBe(false);
+  });
+
+  it("keeps a grant inside the organization as a root of its own", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [at("reports.view", "root"), at("reports.view", "frontend")],
+        ["engineering"],
+      ),
+    });
+
+    expect(await authorizer.grantRoots("id-1", "reports.view")).toEqual({
+      roots: ["root", "frontend"],
+      excludedRoots: ["engineering"],
+      envWide: false,
+    });
+
+    const set = await authorizer.accessibleNodes("id-1", "reports.view");
+
+    expect([...(set.nodes ?? [])].sort()).toEqual([
+      "frontend",
+      "root",
+      "sales",
+    ]);
+  });
+
+  it("cuts nothing out where a grant at the organization itself reaches it", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [at("reports.view", "root"), at("reports.view", "engineering")],
+        ["engineering"],
+      ),
+    });
+
+    expect(await authorizer.grantRoots("id-1", "reports.view")).toEqual({
+      roots: ["root", "engineering"],
+      excludedRoots: [],
+      envWide: true,
+    });
+  });
+
+  it("answers where the permission is held under a node, the root's grant stopping at the organization", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [
+          at("reports.view", "root"),
+          at("reports.view", "frontend"),
+          at("invoice.approve", "root"),
+        ],
+        ["engineering"],
+      ),
+    });
+
+    expect(
+      await authorizer.holdsAnywhereUnder(
+        "id-1",
+        "invoice.approve",
+        "engineering",
+      ),
+    ).toEqual({ held: false, roots: [], excludedRoots: [] });
+    expect(
+      await authorizer.holdsAnywhereUnder("id-1", "invoice.approve", "root"),
+    ).toEqual({ held: true, roots: ["root"], excludedRoots: ["engineering"] });
+    expect(
+      await authorizer.holdsAnywhereUnder(
+        "id-1",
+        "reports.view",
+        "engineering",
+      ),
+    ).toEqual({ held: true, roots: ["frontend"], excludedRoots: [] });
+    expect(
+      await authorizer.holdsAnywhereUnder("id-1", "reports.view", "root"),
+    ).toEqual({
+      held: true,
+      roots: ["root", "frontend"],
+      excludedRoots: ["engineering"],
+    });
+  });
+
+  it("lists only what grants inside the organization give there", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: withRefusals(
+        [at("reports.view", "root"), at("invoice.approve", "engineering")],
+        ["engineering"],
+      ),
+    });
+
+    expect(
+      Object.fromEntries(
+        await authorizer.permissionsAtMany("id-1", ["frontend", "sales"]),
+      ),
+    ).toEqual({ frontend: ["invoice.approve"], sales: ["reports.view"] });
   });
 });
