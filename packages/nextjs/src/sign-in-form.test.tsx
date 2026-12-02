@@ -13,6 +13,7 @@ const PROPS = {
   publishableKey: "pk_test_1",
   canopyOrigin: CANOPY,
   directPath: "/auth/direct",
+  identity: null,
 };
 const IDENTITY = {
   id: "identity_1",

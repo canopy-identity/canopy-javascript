@@ -5,14 +5,16 @@ import { defineConfig } from "tsup";
  * session helpers. The others are what a client component imports, each
  * marked `"use client"` for React Server Components: `client` is the session
  * provider and hook, which hold no token and send nothing, and `sign-in-form`
- * is the embedded form, on its own path so an app that never imports it
- * never bundles it. The form makes the only requests, to Canopy's public
- * reads and to the proxy's direct route. A new client entry is one line in
- * `clientEntry` (and its block in `package.json`'s `exports`).
+ * and `account-form` are the embedded forms, each on its own path so an app
+ * that never imports one never bundles it. The forms make the only
+ * requests, to Canopy's public reads and to the proxy's direct route. A new
+ * client entry is one line in `clientEntry` (and its block in
+ * `package.json`'s `exports`).
  */
 const clientEntry = {
   client: "src/client.tsx",
   "sign-in-form": "src/sign-in-form.tsx",
+  "account-form": "src/account-form.tsx",
 };
 
 const shared = {

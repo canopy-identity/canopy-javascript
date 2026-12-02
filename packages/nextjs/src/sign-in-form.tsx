@@ -8,20 +8,15 @@ import { SignInForm as EmbeddedSignInForm } from "@canopy-io/react/sign-in-form"
 import { useRouter } from "next/navigation";
 import { useMemo, type ReactNode } from "react";
 
+import type { EmbeddedFormConfig } from "./form-config";
 import { safeReturnTo } from "./return-to";
 
 /**
- * What `signInFormProps()` reads from the server's configuration for
- * `<SignInForm>`: the three values the browser may see, and nothing else.
+ * What `signInFormProps()` reads from the server's configuration and
+ * session for `<SignInForm>`: the values the browser may see, and nothing
+ * else.
  */
-export interface SignInFormConfig {
-  /** The Environment's `web` publishable key. Not a secret. */
-  publishableKey: string;
-  /** Canopy's origin, where the browser reads the form's configuration, words and CSS. */
-  canopyOrigin: string;
-  /** The proxy's direct route, where the form's sign-in calls go. */
-  directPath: string;
-}
+export type SignInFormConfig = EmbeddedFormConfig;
 
 export interface SignInFormProps extends SignInFormConfig {
   /** A path on this site to go to after a sign-in. Anything else is `/`. */
@@ -56,20 +51,23 @@ export interface SignInFormProps extends SignInFormConfig {
  * cookie, so no token reaches the browser, and server components render
  * signed in once the form has finished: it then goes to `returnTo` and
  * refreshes the route, unless `onSignedIn` is given. Pass it
- * `signInFormProps()` from a server component.
+ * `signInFormProps()` from a server component: the form then knows who is
+ * already signed in, which an invitation asks, and can sign them out.
  *
  * The form mounts once, after the page is in the browser; rendering again
- * with the same keys sends nothing.
+ * with the same keys and the same person sends nothing.
  */
 export function SignInForm({
   publishableKey,
   canopyOrigin,
   directPath,
+  identity,
   returnTo,
   onSignedIn,
   ...form
 }: SignInFormProps): ReactNode {
   const router = useRouter();
+  const person = identity?.id ?? null;
   const client = useMemo(() => {
     // The form posts the person's password here, so it is never another
     // site.
@@ -84,8 +82,11 @@ export function SignInForm({
       baseUrl: directPath,
       publicBaseUrl: canopyOrigin,
       session: "server",
+      identity,
     });
-  }, [publishableKey, directPath, canopyOrigin]);
+    // Keyed by who it is for, not the identity object: another person is
+    // another client, and the same person renamed is not.
+  }, [publishableKey, directPath, canopyOrigin, person]);
   const destination = safeReturnTo(returnTo);
 
   return (

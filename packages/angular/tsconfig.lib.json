@@ -9,6 +9,10 @@
   "angularCompilerOptions": {
     "compilationMode": "partial"
   },
-  "include": ["src/**/*.ts", "sign-in-form/src/**/*.ts"],
+  "include": [
+    "src/**/*.ts",
+    "sign-in-form/src/**/*.ts",
+    "account-form/src/**/*.ts"
+  ],
   "exclude": ["**/*.test.ts", "src/testing/**"]
 }

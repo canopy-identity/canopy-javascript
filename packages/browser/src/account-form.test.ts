@@ -1631,6 +1631,37 @@ describe("sessions and trusted devices", () => {
     expect(alertText()).toBe(M("notices.session_signed_out"));
   });
 
+  it("never offers to end the session this device is signed in with, as the hosted page does not", async () => {
+    const client = fakeClient({
+      sessions: [session(), session({ id: "s-2", is_current: false })],
+    });
+
+    await mount(client);
+
+    const rows = Array.from(root().querySelectorAll<HTMLElement>(".hp-row"));
+    const current = rows.find((row) =>
+      row
+        .querySelector(".hp-badge")
+        ?.textContent?.includes(M("sessions.this_device")),
+    );
+    const signOuts = Array.from(
+      root().querySelectorAll<HTMLElement>("button"),
+    ).filter(
+      (each) => each.textContent?.trim() === M("sessions.sign_out_link"),
+    );
+
+    expect(current).toBeDefined();
+    expect(current?.querySelector(".hp-menu")).toBeNull();
+    expect(current?.querySelector("button, a, summary")).toBeNull();
+    // The one row menu that signs a session out is the other session's.
+    expect(signOuts).toHaveLength(1);
+
+    await press(M("sessions.sign_out_link"));
+
+    expect(client.revokeSession).toHaveBeenCalledTimes(1);
+    expect(client.revokeSession).toHaveBeenCalledWith("s-2");
+  });
+
   it("stops trusting one device", async () => {
     const client = fakeClient({ devices: [DEVICE] });
 

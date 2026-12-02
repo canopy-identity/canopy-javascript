@@ -24,5 +24,10 @@
     "strictTemplates": true,
     "strictInjectionParameters": true
   },
-  "include": ["src/**/*", "sign-in-form/src/**/*", "*.config.ts"]
+  "include": [
+    "src/**/*",
+    "sign-in-form/src/**/*",
+    "account-form/src/**/*",
+    "*.config.ts"
+  ]
 }

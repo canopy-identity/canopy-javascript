@@ -3606,13 +3606,10 @@ class SignInForm {
       }
 
       if (invitee === false) {
-        // With the page's server holding the session, the form cannot end
-        // it: rather than a Sign out that can only fail, the line the hosted
-        // page shows a person who must sign out elsewhere and reopen.
-        const canSignOut = this.#client.session === "browser";
         const reopen = paragraph(tx("signOutThenReopen", { email }));
         // The API never names who is signed in; the client knows it when
-        // the session is its own, or was opened in this page.
+        // the session is its own, was opened in this page, or was handed
+        // to it by the page's server.
         const signedIn = this.#signedInEmail();
 
         return {
@@ -3634,24 +3631,24 @@ class SignInForm {
                       { signedIn, email },
                     ),
                   ),
-              canSignOut
-                ? form(
-                    [
-                      button(tx("signOut"), {
-                        variant: "secondary",
-                        icon: "signOut",
-                      }),
-                    ],
-                    (event) => {
-                      this.#act(this.#submitter(event), async () => {
-                        await this.#client.signOut();
-                        // Read again with nobody signed in, as reopening
-                        // the hosted page does.
-                        this.#go(await this.#readInvitation(state.token));
-                      });
-                    },
-                  )
-                : reopen,
+              // The client ends the session wherever it is held: here, or
+              // on the page's server, through its sign-out route.
+              form(
+                [
+                  button(tx("signOut"), {
+                    variant: "secondary",
+                    icon: "signOut",
+                  }),
+                ],
+                (event) => {
+                  this.#act(this.#submitter(event), async () => {
+                    await this.#client.signOut();
+                    // Read again with nobody signed in, as reopening the
+                    // hosted page does.
+                    this.#go(await this.#readInvitation(state.token));
+                  });
+                },
+              ),
               passwordAllowed
                 ? links(
                     this.#link(tx("usePassword"), () => {
@@ -3663,9 +3660,7 @@ class SignInForm {
                       this.#draw(true);
                     }),
                   )
-                : canSignOut
-                  ? reopen
-                  : null,
+                : reopen,
             ),
           ],
         };

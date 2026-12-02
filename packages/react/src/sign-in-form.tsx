@@ -12,6 +12,8 @@ import {
   type ReactNode,
 } from "react";
 
+import { appearanceKey } from "./appearance.js";
+
 type FormOptions = Omit<
   MountSignInOptions,
   "client" | "publishableKey" | "baseUrl"
@@ -179,16 +181,5 @@ export function SignInForm(props: SignInFormProps): ReactNode {
     <div ref={element} className={className} style={style} id={id}>
       {drawn ? null : fallback}
     </div>
-  );
-}
-
-/** The same tokens give the same key, whatever object holds them. */
-function appearanceKey(appearance: MountSignInOptions["appearance"]): string {
-  if (!appearance) {
-    return "";
-  }
-
-  return JSON.stringify(
-    Object.entries(appearance).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
   );
 }

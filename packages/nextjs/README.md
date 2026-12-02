@@ -116,11 +116,29 @@ export default async function SignInPage({
 }) {
   const { returnTo } = await searchParams;
 
-  return <SignInForm {...signInFormProps()} returnTo={returnTo ?? "/"} />;
+  return <SignInForm {...await signInFormProps()} returnTo={returnTo ?? "/"} />;
 }
 ```
 
-After a sign-in the form goes to `returnTo` and refreshes the route, so server components render signed in. `auth()` and everything below work the same after either kind of sign-in.
+After a sign-in the form goes to `returnTo` and refreshes the route, so server components render signed in. `auth()` and everything below work the same after either kind of sign-in. On an invitation for someone else, the form knows who is signed in (`signInFormProps()` names them) and offers **Sign out**, which ends the session through the proxy.
+
+## Embedded account form
+
+`<AccountForm>` draws Canopy's security pages for the signed-in person inside a page of your app, through the same proxy route: the proxy adds the session's access token to each call and keeps the step-up proof, so neither reaches the browser.
+
+```tsx
+// app/account/page.tsx, a server component
+import { accountFormProps } from "@canopy-io/nextjs";
+import { AccountForm } from "@canopy-io/nextjs/account-form";
+
+export default async function AccountPage() {
+  return <AccountForm {...await accountFormProps()} />;
+}
+```
+
+The form serves a session the embedded sign-in form opened. A security key or passkey added through it is bound to your app's domain, which the hosted pages' challenge cannot use, so for a person signed in through Hosted Login, link to Canopy's hosted security page instead: `accountFormProps()` throws `CanopyConfigError` for such a session, and the proxy refuses the account calls with `403` `hosted_session`.
+
+`accountFormProps()` names the person the session cookie holds, so the form opens for them with no request to find out; with nobody signed in it opens on "session ended" and sends nothing to the proxy. With no session, or once it ends (signing out everywhere included, which also clears the session cookie), the form says so and calls `onSessionEnded`; it does not navigate. If you offer linking social accounts, add the page to the Environment's **Redirect URLs**.
 
 ## API
 
@@ -128,7 +146,7 @@ After a sign-in the form goes to `returnTo` and refreshes the route, so server c
 
 - `canopyProxy(options)` answers `/auth/sign-in`, `/auth/callback`, `/auth/sign-out` and the form's `/auth/direct` (`routes` renames them). On every other request it opens the session cookie, refreshes the access token shortly before it expires, and sends a signed-out visitor from a `protect`ed path to sign in, coming back to the page they asked for. A string in `protect` covers that path and everything under it; a function decides for itself. `signInPage` sends them to your own page instead of Hosted Login.
 - `auth()`, in a server component, route handler or server action, returns `isSignedIn`, `userId`, `user` (for display), `claims` (the verified access token's), `organization` (`{ orgId, orgRoles, orgScope }`), `accessToken` for calling your own API, and `can(permission, { nodeId })`.
-- `signInFormProps()` returns what the form needs from the server: the publishable key, Canopy's origin and the proxy's route. Never the secret key or the cookie secret.
+- `signInFormProps()` and `accountFormProps()` (both async) return what each form needs from the server: the publishable key, Canopy's origin, the proxy's route, and `identity`, who the session cookie names (`{ id, email, first_name, last_name }`, or `null`), read from the cookie with no request. Never a token, the secret key or the cookie secret.
 - `clientSession(await auth())` is the part of the session a client component may hold.
 - `canopyProxy` and `auth()` take the settings in code instead of the environment (`issuer`, `environmentId`, `clientId`, `clientSecret`, `publishableKey`, `apiKey`, `appUrl`, `secret`), plus `scopes`, `routes`, `afterSignOutPath` and `sessionMaxAgeSec`.
 - Sign-out revokes the refresh token, clears the cookie, ends the session at Canopy and lands on `afterSignOutPath`.
@@ -136,6 +154,10 @@ After a sign-in the form goes to `returnTo` and refreshes the route, so server c
 **Sign-in form** (`@canopy-io/nextjs/sign-in-form`)
 
 - `<SignInForm>` takes `signInFormProps()` and `returnTo` (a path on this site; anything else goes to `/`), plus `onSignedIn`, `onScreenChange`, `language`, `initialScreen` (`"sign-in"` or `"sign-up"`), `organization` (an organization's id to sign straight into; the proxy passes it on with each sign-in), `appearance` (published `--hp-*` tokens), `returnUrl` (where a social or SSO sign-in comes back to, one of the Environment's redirect URLs), `fallback` and `className`. Rendering again sends nothing.
+
+**Account form** (`@canopy-io/nextjs/account-form`)
+
+- `<AccountForm>` takes `accountFormProps()`, plus `onSessionEnded`, `onScreenChange`, `language`, `initialScreen` (`"security"` or `"profile"`), `appearance`, `returnUrl` (where linking a social account comes back to), `fallback` and `className`. Rendering again for the same person sends nothing; another person mounts the form again.
 
 **Client** (`@canopy-io/nextjs/client`)
 
@@ -165,7 +187,11 @@ export default async function RootLayout({
 
 **The form's proxy route**
 
-- It forwards only the calls the form makes, only from a page whose `Origin` is `CANOPY_APP_URL`, with the configured publishable key and secret key. Of the browser's own, only its address, user agent and language go with them: no cookie and no `Authorization`. The tokens are sealed into the cookie and taken out of the answer.
+- It forwards only the calls the two forms make, each by its method and path (an id in the path must be one), and answers anything else `404`. It takes them only from this site's own pages: `Sec-Fetch-Site`, when the browser sends it, must be `same-origin`, and `Origin` must be `CANOPY_APP_URL`. A browser sends no `Origin` on a same-origin `GET`, so a `GET` passes without one only on the browser's `Sec-Fetch-Site: same-origin`. A body must be one JSON object of at most 64 KB. Every answer is `Cache-Control: no-store`.
+- It sends them with the configured publishable key and secret key, and the session's access token as `Authorization: Bearer` on the signed-in person's own calls and on reading or accepting an invitation. Of the browser's own, only its address, user agent and language go with them, and `If-Match` on a profile save: no cookie and no `Authorization` of its own. Tokens are sealed into the cookie and taken out of every answer; an answer carrying one it does not keep is refused with `500`.
+- A forwarded call refreshes the session first when its access token is within a minute of expiring, as a page request does: one refresh, shared by the calls that need it together. Without a session, the account calls are answered `401` `login_required`; with a Hosted Login session, `403` `hosted_session`, and nothing is sent to Canopy. When Canopy refuses an account call because the session is over (`auth.invalid_token`, `auth.missing_token`, `auth.no_account_context`, `auth.account_deactivated`), the session cookie and the step-up proof are cleared with that answer.
+- The step-up proof is taken out of the step-up answers and kept in its own encrypted cookie, `canopy_step_up`: HttpOnly, `SameSite=Strict`, `Secure` over HTTPS, sent only on the proxy route, and kept for the proof's remaining life (at most five minutes). It goes only on the calls the API reads it on, and only for the person who earned it. The page receives the proof's `expires_at`. `DELETE /auth/direct/v1/identity/auth/mfa/step-up` drops it.
+- `POST /auth/direct/v1/identity/auth/logout` ends the session at Canopy and clears its cookies without a redirect, for the forms' **Sign out**. Ending every session clears the session cookie and the step-up proof the same way, and revoking every trusted device clears the remembered device.
 - Canopy records and rate-limits each sign-in by the browser's address, which the proxy reads from the first entry of `X-Forwarded-For`. When your host does not set that header itself, pass `clientAddress: (request) => …` to `canopyProxy` with the address your host does provide.
 - Where the Environment requires CAPTCHA, the form shows `<canopy-captcha>`: load its script on the sign-in page from `<Canopy's origin>/auth/static/canopy-captcha.js`.
 - A remembered device (**Remember this device** on the second-factor challenge) is kept in its own encrypted cookie and offered on this browser's next sign-in.

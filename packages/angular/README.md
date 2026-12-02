@@ -137,6 +137,8 @@ export class SignInPage {
 }
 ```
 
+`<canopy-account-form [client]="direct" (sessionEnded)="gone()" />`, from `@canopy-io/angular/account-form`, draws the hosted security pages the same way for the person signed in with the client. With no session, or once it ends, it says so, emits `sessionEnded` and dispatches `canopy-account:session-ended`, which bubbles out of its element; it does not navigate. An app that imports only one of the forms bundles only that one.
+
 The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session before its own first read and to get the result of a social or SSO return (the form shares that run, and restores the session itself if the app has not), and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
 
 ## API
@@ -166,6 +168,7 @@ The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the g
 **Component**
 
 - `<canopy-sign-in-form>` (`CanopySignInFormComponent` from `@canopy-io/angular/sign-in-form`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen`, `organization`, `appearance` and `returnUrl`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(signedIn)` and `(screenChange)` run change detection with or without zone.js. Change detection with the same inputs sends nothing.
+- `<canopy-account-form>` (`CanopyAccountFormComponent` from `@canopy-io/angular/account-form`, standalone) takes `client`, or `publishableKey` and `baseUrl`, and `language`, `initialScreen` (`"security"` or `"profile"`), `appearance` and `returnUrl`, as [`mountAccount`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them. `(sessionEnded)` and `(screenChange)` run change detection with or without zone.js. A new `language` or `initialScreen` is shown where the form stands; a new client, key, base URL, `appearance` or `returnUrl` mounts it again. Change detection with the same inputs sends nothing.
 
 ## Permissions
 

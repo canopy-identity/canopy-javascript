@@ -8,7 +8,9 @@ export {
 export { clientSession } from "./client-session";
 export type { CanopyClientSession } from "./client";
 export type { SignInFormConfig, SignInFormProps } from "./sign-in-form";
-export { signInFormProps } from "./sign-in-form-props";
+export type { AccountFormConfig, AccountFormProps } from "./account-form";
+export type { EmbeddedFormConfig } from "./form-config";
+export { accountFormProps, signInFormProps } from "./form-props";
 export {
   CanopyConfigError,
   DEFAULT_ROUTES,

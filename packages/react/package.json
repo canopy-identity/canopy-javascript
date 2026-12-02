@@ -49,6 +49,16 @@
         "default": "./dist/sign-in-form.cjs"
       }
     },
+    "./account-form": {
+      "import": {
+        "types": "./dist/account-form.d.ts",
+        "default": "./dist/account-form.js"
+      },
+      "require": {
+        "types": "./dist/account-form.d.cts",
+        "default": "./dist/account-form.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [

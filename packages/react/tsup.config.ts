@@ -7,9 +7,11 @@ import { defineConfig } from "tsup";
  * the app's bundler, because Rollup's pass here would drop the directive.
  *
  * Each import path the package publishes is one line in `entry` (and its
- * block in `package.json`'s `exports`); the sign-in form has its own, so an
- * app that never imports it never bundles it. The entries share no module of
- * this package, so nothing is split out between them.
+ * block in `package.json`'s `exports`); each form has its own, so an app
+ * that never imports one never bundles it. The two form entries share one
+ * small pure function, which the ESM build splits into a chunk of its own
+ * (carrying the same directive); the CommonJS build does not split, so each
+ * holds its own copy.
  *
  * ES2022, as `@canopy-io/browser` is built: `#private` members stay as
  * written, so a minifier can drop what an app never uses.
@@ -18,6 +20,7 @@ export default defineConfig({
   entry: {
     index: "src/index.ts",
     "sign-in-form": "src/sign-in-form-entry.ts",
+    "account-form": "src/account-form-entry.ts",
   },
   format: ["esm", "cjs"],
   outExtension: ({ format }) => ({ js: format === "cjs" ? ".cjs" : ".js" }),

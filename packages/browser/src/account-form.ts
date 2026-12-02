@@ -74,6 +74,7 @@ import {
   Words,
 } from "./form-text.js";
 import { qrSvg } from "./qr.js";
+import { SESSION_OVER_CODES } from "./session-over.js";
 
 /**
  * The embedded account form: the hosted security pages, drawn inside the
@@ -317,9 +318,6 @@ const LINKED_ACCOUNT_REFUSALS: Record<string, string> = {
   "mfa.email_otp_rate_limited": "codeTooSoon",
 };
 
-/** The refusals that mean there is no session to act for. */
-const SESSION_ENDED = new Set(["login_required", "auth.invalid_token"]);
-
 /** The browser and the operating system a user-agent string names, as the hosted page reads them. */
 const BROWSERS: [RegExp, string][] = [
   [/\bEdg(e|A|iOS)?\//, "Edge"],
@@ -353,7 +351,7 @@ function codeOf(error: unknown): string | undefined {
 }
 
 function sessionEnded(error: unknown): boolean {
-  return SESSION_ENDED.has(codeOf(error) ?? "");
+  return SESSION_OVER_CODES.has(codeOf(error) ?? "");
 }
 
 /** Whether `url` is a social account link coming back. */

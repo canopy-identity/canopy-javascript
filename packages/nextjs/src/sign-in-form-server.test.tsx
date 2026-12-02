@@ -23,6 +23,7 @@ describe("SignInForm on the server", () => {
         publishableKey="pk_test_1"
         canopyOrigin="https://canopy.test"
         directPath="/auth/direct"
+        identity={null}
         className="panel"
         fallback={<span>loading</span>}
       />,

@@ -6,7 +6,11 @@ export default defineConfig({
       {
         test: {
           name: "browser",
-          include: ["src/**/*.test.ts", "sign-in-form/src/**/*.test.ts"],
+          include: [
+            "src/**/*.test.ts",
+            "sign-in-form/src/**/*.test.ts",
+            "account-form/src/**/*.test.ts",
+          ],
           exclude: ["src/server.test.ts", "src/linker.test.ts"],
           // TestBed compiles the directives just in time, into a DOM; the
           // browser client under them is a stand-in each test drives.

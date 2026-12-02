@@ -4,6 +4,7 @@
  * accounts and step-up proof. The shapes are the API's own, field for field,
  * as `GET config` and the organizations list are.
  */
+import { CanopyAuthError } from "./errors.js";
 import {
   createAttestation,
   type CreationOptionsJSON,
@@ -209,26 +210,33 @@ export interface StepUpHeld {
 }
 
 /**
- * The step-up proof, held in memory with its expiry and nowhere else. The
+ * The step-up proof, held in memory with its expiry and nowhere else. When
+ * the page's own server holds the session it keeps the proof too, and this
+ * holds only its expiry, so the client still knows whether one stands. The
  * expiry is read when a call is made, never on a timer.
  */
 export class StepUpProof {
-  #held: { token: string; expiresAt: number } | undefined;
+  #held: { token: string | null; expiresAt: number } | undefined;
 
-  /** Hold a proof the API issued. */
-  hold(token: string, expiresAt: string): void {
+  /** Hold a proof the API issued; `token` is `null` when the page's server keeps it. */
+  hold(token: string | null, expiresAt: string): void {
     this.#held = { token, expiresAt: Date.parse(expiresAt) };
   }
 
-  /** The proof while it stands at `now`; one past its expiry is dropped. */
-  current(now: number): string | undefined {
+  /** Whether a proof stands at `now`; one past its expiry is dropped. */
+  holds(now: number): boolean {
     if (this.#held && now < this.#held.expiresAt) {
-      return this.#held.token;
+      return true;
     }
 
     this.#held = undefined;
 
-    return undefined;
+    return false;
+  }
+
+  /** The proof to send while it stands at `now`, if this side holds it. */
+  current(now: number): string | undefined {
+    return this.holds(now) ? (this.#held?.token ?? undefined) : undefined;
   }
 
   clear(): void {
@@ -261,6 +269,8 @@ export interface AccountDeps {
   open: (route: string, body: Record<string, unknown>) => Promise<SelfAnswer>;
   webAuthn: () => WebAuthnCredentials;
   stepUp: StepUpProof;
+  /** The page's own server holds the session, and the step-up proof with it. */
+  serverHeld: boolean;
 }
 
 /**
@@ -558,11 +568,26 @@ export class AccountCalls {
     return (data as { state: PasswordResetLinkState }).state;
   }
 
-  /** Hold the proof a step-up answered with; an answer without one holds nothing. */
+  /**
+   * Hold the proof a step-up answered with; an answer without one holds
+   * nothing. When the page's server holds the session it keeps the proof
+   * and answers with its expiry alone, which is all this holds: a proof
+   * that reached the page means that server is passing on what it should
+   * keep.
+   */
   #held(data: unknown): StepUpHeld {
     const answer = data as { step_up_token?: string; expires_at: string };
 
-    if (answer.step_up_token) {
+    if (this.#deps.serverHeld) {
+      if (answer.step_up_token !== undefined) {
+        throw new CanopyAuthError(
+          "server_error",
+          "The step-up answer carried its proof, which the page's server should keep.",
+        );
+      }
+
+      this.#deps.stepUp.hold(null, answer.expires_at);
+    } else if (answer.step_up_token) {
       this.#deps.stepUp.hold(answer.step_up_token, answer.expires_at);
     }
 

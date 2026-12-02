@@ -34,6 +34,7 @@ import {
   type PermissionState,
 } from "./permissions.js";
 import { randomString } from "./pkce.js";
+import { SESSION_OVER_CODES } from "./session-over.js";
 import { CROSS_SITE_COOKIE, crossSiteRefusal } from "./site.js";
 import {
   type CreationOptionsJSON,
@@ -67,9 +68,18 @@ export interface CanopyDirectClientOptions {
    * and keeps both tokens. A signed-in answer then carries no token, this
    * object knows only who signed in, and it never refreshes; anything that
    * would need the access token throws `CanopyAuthError` with the code
-   * `server_held_session`.
+   * `server_held_session`. That server keeps the step-up proof too: this
+   * object knows only when it expires.
    */
   session?: "browser" | "server";
+  /**
+   * Who is signed in on the page's server as the page is drawn, with
+   * `session: "server"` only: the identity that server's session names, so
+   * the client starts signed in as them rather than learning it only from a
+   * sign-in made in the page. It is no credential, and nothing is sent for
+   * it. A browser-held session is restored from the API's cookie instead.
+   */
+  identity?: DirectIdentity | null;
   /** Refresh the access token this many seconds before it expires. Default 60. */
   refreshLeewaySeconds?: number;
   /** Called once when the session ends on its own: its lifetime ran out, or it was revoked. */
@@ -376,6 +386,14 @@ export class CanopyDirectClient {
   readonly #account: AccountCalls;
   /** The step-up proof: in this object's memory only, never in storage. */
   readonly #stepUp = new StepUpProof();
+
+  /**
+   * The page's server may still hold a step-up proof this object dropped:
+   * set while the request clearing it has not succeeded, so a call the
+   * proof would ride on clears it first.
+   */
+  #stepUpUncleared = false;
+  #clearingStepUp: Promise<void> | undefined;
   readonly #texts = new Map<string, Held<DirectAuthText>>();
 
   #css: Held<DirectAuthCss> | undefined;
@@ -434,7 +452,20 @@ export class CanopyDirectClient {
       open: (route, body) => this.#call(route, { body }),
       webAuthn: () => this.#webAuthn(),
       stepUp: this.#stepUp,
+      serverHeld: this.#serverHeld,
     });
+
+    if (options.identity) {
+      if (!this.#serverHeld) {
+        throw new TypeError(
+          'createCanopyDirectClient takes an identity only with session: "server"; a browser-held session is restored from the API\'s cookie.',
+        );
+      }
+
+      const { id, email, first_name, last_name } = options.identity;
+
+      this.#keepIdentity({ id, email, first_name, last_name });
+    }
   }
 
   /** The Environment's publishable key this client was created with. */
@@ -1501,18 +1532,49 @@ export class CanopyDirectClient {
     return this.#account.stepUpWithPasskey();
   }
 
-  /** Whether a step-up proof is held and has not expired. Sends nothing. */
+  /**
+   * Whether a step-up proof is held and has not expired, by this object or,
+   * when the page's server holds the session, by that server. Sends
+   * nothing.
+   */
   hasStepUp(): boolean {
-    return this.#stepUp.current(this.#now()) !== undefined;
+    return this.#stepUp.holds(this.#now());
   }
 
   /**
    * Drop the step-up proof held, so the next call that needs one asks for
-   * it again. Sends nothing; the proof stays valid at the API until it
-   * expires, but this client no longer sends it.
+   * it again. The proof stays valid at the API until it expires, but it is
+   * no longer sent. In the browser's own session this sends nothing. When
+   * the page's server holds the proof, a proof that stands is dropped there
+   * too, with one request, and a call that needs a proof waits for it.
    */
   clearStepUp(): void {
+    const held = this.#stepUp.holds(this.#now());
+
     this.#stepUp.clear();
+
+    if (this.#serverHeld && held) {
+      this.#stepUpUncleared = true;
+      // Not thrown here: a call the proof would ride on clears it again
+      // first, and fails if it still cannot.
+      this.#clearServerStepUp().catch(() => undefined);
+    }
+  }
+
+  /** Ask the page's server to drop the step-up proof it holds. Calls share one request. */
+  #clearServerStepUp(): Promise<void> {
+    this.#clearingStepUp ??= this.#call("mfa/step-up", {
+      method: "DELETE",
+      cookie: true,
+    })
+      .then(() => {
+        this.#stepUpUncleared = false;
+      })
+      .finally(() => {
+        this.#clearingStepUp = undefined;
+      });
+
+    return this.#clearingStepUp;
   }
 
   /** The social provider accounts the person signs in with. */
@@ -1623,12 +1685,11 @@ export class CanopyDirectClient {
    * clear its cookie. Memory is cleared whatever the API answers. A refusal
    * means there was no session left to end, so it is not thrown; a call
    * that got no answer is, as the session may still stand there. A session
-   * the page's server holds is ended there, never here.
+   * the page's server holds is ended by that server: the same call goes to
+   * it, and it ends the session at Canopy and clears its own cookies.
    */
   async signOut(): Promise<void> {
-    this.#assertTokenHere();
-
-    const token = this.#session?.accessToken;
+    const token = this.#serverHeld ? null : this.#session?.accessToken;
 
     this.#ended(null);
 
@@ -1860,6 +1921,8 @@ export class CanopyDirectClient {
     this.#session = undefined;
     this.#starting = undefined;
     this.#stepUp.clear();
+    // The page's server drops its proof with the session it held.
+    this.#stepUpUncleared = false;
     this.#permissions.clear();
     this.#organizations.clear();
     this.#setSnapshot("signed-out", error);
@@ -1934,7 +1997,8 @@ export class CanopyDirectClient {
    * session it carries the access token; in the page's server's, it goes to
    * that server with no token and its cookie, and the server adds the token.
    * The step-up proof rides on the routes the API reads it on, while it
-   * stands.
+   * stands: sent from here, or added by the page's server that holds it,
+   * once a proof this object dropped is dropped there too.
    */
   async #self(route: string, request: SelfRequest): Promise<Answer> {
     const headers: Record<string, string> = {};
@@ -1959,16 +2023,68 @@ export class CanopyDirectClient {
     };
 
     if (this.#serverHeld) {
-      return this.#call(route, { ...call, cookie: true });
+      const session = this.#session;
+
+      // Nobody is signed in on the page's server, as it named the person
+      // when the page was drawn or a sign-in here since: nothing is sent,
+      // as nothing is in the browser's own session without a token.
+      if (!session) {
+        throw notSignedIn();
+      }
+
+      await this.#clearingStepUp?.catch(() => undefined);
+
+      if (
+        request.stepUp &&
+        this.#stepUpUncleared &&
+        !this.#stepUp.holds(this.#now())
+      ) {
+        await this.#clearServerStepUp();
+      }
+
+      return this.#endingIfOver(session, () =>
+        this.#call(route, { ...call, cookie: true }),
+      );
     }
 
+    // The token is refreshed first when it is within the leeway of
+    // expiring; a refusal of the call itself is not retried.
     const token = await this.getAccessToken();
+    const session = this.#session;
 
-    if (!token) {
+    if (!token || !session) {
       throw notSignedIn();
     }
 
-    return this.#call(route, { ...call, token });
+    return this.#endingIfOver(session, () =>
+      this.#call(route, { ...call, token }),
+    );
+  }
+
+  /**
+   * Make an account call for `session`. When Canopy (or the page's server)
+   * refuses it because the session itself is over, the session ends here
+   * too, once, as a refused refresh ends it: memory cleared, the step-up
+   * proof dropped, `onSessionEnd` called, and nothing sent for it again.
+   */
+  async #endingIfOver(
+    session: Session,
+    send: () => Promise<Answer>,
+  ): Promise<Answer> {
+    try {
+      return await send();
+    } catch (caught) {
+      if (
+        caught instanceof CanopyAuthError &&
+        SESSION_OVER_CODES.has(caught.code) &&
+        this.#session === session
+      ) {
+        this.#ended(caught);
+        this.#onSessionEnd?.(caught);
+      }
+
+      throw caught;
+    }
   }
 
   /**

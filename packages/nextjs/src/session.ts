@@ -51,6 +51,18 @@ export interface StoredDevice {
   exp: number;
 }
 
+/**
+ * A step-up proof the Direct API issued, kept for the direct route's calls
+ * that need one, so the page never holds it.
+ */
+export interface StoredStepUp {
+  token: string;
+  /** When the proof stops being accepted, in seconds since the epoch. */
+  exp: number;
+  /** The identity whose session earned it: the access token's `sub`. */
+  sub: string;
+}
+
 /** What the sign-in round trip needs back at the callback. */
 export interface StoredTransaction {
   state: string;
@@ -69,15 +81,22 @@ export interface CookieWrite {
   name: string;
   value: string;
   maxAge: number;
+  /** The path it is sent on. Default `/`. */
+  path?: string;
+  /** `SameSite=Strict` rather than `Lax`. */
+  strict?: true;
 }
 
 export const SESSION_COOKIE = "canopy_session";
 export const TRANSACTION_COOKIE = "canopy_tx";
 export const DEVICE_COOKIE = "canopy_device";
+export const STEP_UP_COOKIE = "canopy_step_up";
 
 /** Under the 4096-byte cookie limit with room for the name and attributes. */
 const CHUNK_SIZE = 3800;
 const TRANSACTION_MAX_AGE_SEC = 10 * 60;
+/** The longest the Direct API accepts a step-up proof, and so the longest one is kept. */
+const STEP_UP_MAX_AGE_SEC = 5 * 60;
 
 export async function readSession(
   cookies: CookieReader,
@@ -228,14 +247,67 @@ export async function readDevice(
     : null;
 }
 
-/** HttpOnly, SameSite=Lax, and Secure whenever the app is served over HTTPS. */
-export function cookieOptions(config: CanopyNextConfig, maxAge: number) {
+/**
+ * The step-up proof's cookie, sent only to the direct route and only from
+ * this site's own pages, for the proof's remaining life and never more than
+ * five minutes.
+ */
+export async function stepUpWrite(
+  stepUp: StoredStepUp,
+  config: CanopyNextConfig,
+): Promise<CookieWrite> {
+  const now = Math.floor(Date.now() / 1000);
+  const exp = Math.min(stepUp.exp, now + STEP_UP_MAX_AGE_SEC);
+
+  return {
+    name: STEP_UP_COOKIE,
+    value: await seal({ ...stepUp, exp }, config.secret),
+    maxAge: Math.max(0, exp - now),
+    path: config.routes.direct,
+    strict: true,
+  };
+}
+
+/** Clears the step-up proof's cookie, on the path it was set on. */
+export function stepUpClear(config: CanopyNextConfig): CookieWrite {
+  return {
+    name: STEP_UP_COOKIE,
+    value: "",
+    maxAge: 0,
+    path: config.routes.direct,
+    strict: true,
+  };
+}
+
+/** The step-up proof this browser holds, while it stands, for the identity `sub`. */
+export async function readStepUp(
+  value: string | undefined,
+  sub: string,
+  config: CanopyNextConfig,
+): Promise<StoredStepUp | null> {
+  const stepUp = value ? await open<StoredStepUp>(value, config.secret) : null;
+
+  return stepUp &&
+    typeof stepUp.token === "string" &&
+    typeof stepUp.exp === "number" &&
+    stepUp.exp > Math.floor(Date.now() / 1000) &&
+    stepUp.sub === sub
+    ? stepUp
+    : null;
+}
+
+/**
+ * HttpOnly, SameSite=Lax (Strict where the write asks for it), Secure
+ * whenever the app is served over HTTPS, on `/` unless the write names its
+ * path.
+ */
+export function cookieOptions(config: CanopyNextConfig, write: CookieWrite) {
   return {
     httpOnly: true,
-    sameSite: "lax" as const,
+    sameSite: write.strict ? ("strict" as const) : ("lax" as const),
     secure: config.appUrl.startsWith("https:"),
-    path: "/",
-    maxAge,
+    path: write.path ?? "/",
+    maxAge: write.maxAge,
   };
 }
 
@@ -246,11 +318,7 @@ export function applyCookies(
   config: CanopyNextConfig,
 ): void {
   for (const write of writes) {
-    response.cookies.set(
-      write.name,
-      write.value,
-      cookieOptions(config, write.maxAge),
-    );
+    response.cookies.set(write.name, write.value, cookieOptions(config, write));
   }
 }
 

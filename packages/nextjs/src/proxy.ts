@@ -11,7 +11,7 @@ import {
 import {
   direct,
   endDirectSession,
-  refreshDirectSession,
+  freshSession,
   type ClientOrigin,
 } from "./direct";
 import {
@@ -22,7 +22,6 @@ import {
   discover,
   exchangeCode,
   randomToken,
-  refreshSession,
   revoke,
 } from "./oidc";
 import { safeReturnTo } from "./return-to";
@@ -31,10 +30,10 @@ import {
   readSession,
   readTransaction,
   sessionWrites,
+  stepUpClear,
   TRANSACTION_COOKIE,
   transactionWrite,
   type CookieWrite,
-  type StoredSession,
 } from "./session";
 
 export interface CanopyProxyOptions extends CanopyNextOptions {
@@ -59,13 +58,10 @@ export interface CanopyProxyOptions extends CanopyNextOptions {
   clientAddress?: (request: NextRequest) => string | undefined;
 }
 
-/** Refresh this long before the access token expires, so a page never meets an expired one. */
-const REFRESH_LEEWAY_SEC = 60;
-
 /**
  * The Next.js proxy (`proxy.ts`, or `middleware.ts` on Next.js 15.5 with
  * `runtime: "nodejs"`). It answers the sign-in, callback and sign-out routes
- * and the embedded form's direct route, refreshes the session shortly before
+ * and the embedded forms' direct route, refreshes the session shortly before
  * its access token expires, and turns a signed-out visitor away from a
  * protected path before anything renders.
  *
@@ -239,7 +235,14 @@ async function signOut(
 
     const response = NextResponse.redirect(landing);
 
-    apply(response, await sessionWrites(null, request.cookies, config), config);
+    apply(
+      response,
+      [
+        ...(await sessionWrites(null, request.cookies, config)),
+        stepUpClear(config),
+      ],
+      config,
+    );
 
     return response;
   }
@@ -271,7 +274,14 @@ async function signOut(
 
   const response = NextResponse.redirect(destination);
 
-  apply(response, await sessionWrites(null, request.cookies, config), config);
+  apply(
+    response,
+    [
+      ...(await sessionWrites(null, request.cookies, config)),
+      stepUpClear(config),
+    ],
+    config,
+  );
 
   return response;
 }
@@ -287,15 +297,11 @@ async function pass(
   client: ClientOrigin,
   signInPath: string | null,
 ): Promise<NextResponse> {
-  let session = await readSession(request.cookies, config);
-  let writes: CookieWrite[] = [];
-
-  if (session && session.exp - nowSec() <= REFRESH_LEEWAY_SEC) {
-    const refreshed = await tryRefresh(config, session, client);
-
-    session = refreshed;
-    writes = await sessionWrites(refreshed, request.cookies, config);
-  }
+  const { session, writes } = await freshSession(
+    request.cookies,
+    config,
+    client,
+  );
 
   if (!session && signInPath !== null) {
     const signInUrl = new URL(signInPath, config.appUrl);
@@ -331,39 +337,6 @@ async function pass(
   apply(response, writes, config);
 
   return response;
-}
-
-/**
- * The refreshed session, or null when Canopy no longer honours it: through
- * the Direct API for a session the embedded form opened, through the token
- * endpoint for a Hosted Login one.
- */
-async function tryRefresh(
-  config: CanopyNextConfig,
-  session: StoredSession,
-  client: ClientOrigin,
-): Promise<StoredSession | null> {
-  try {
-    return session.via === "direct"
-      ? await refreshDirectSession(config, session, client)
-      : await refreshSession(config, session);
-  } catch (caught) {
-    // A missing key is the app's to fix, not the person's session ending.
-    if (caught instanceof CanopyConfigError) {
-      throw caught;
-    }
-
-    if (
-      caught instanceof CanopySessionError &&
-      caught.code === "connection_failed"
-    ) {
-      // Canopy could not be reached: keep the session while its token is
-      // still valid, and try again on the next request.
-      return session.exp > nowSec() ? session : null;
-    }
-
-    return null;
-  }
 }
 
 /**
@@ -403,8 +376,4 @@ function isProtected(
 
     return base === "" || pathname === base || pathname.startsWith(`${base}/`);
   });
-}
-
-function nowSec(): number {
-  return Math.floor(Date.now() / 1000);
 }

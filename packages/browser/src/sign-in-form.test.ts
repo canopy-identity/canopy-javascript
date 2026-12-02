@@ -2741,30 +2741,87 @@ describe("a passkey from the email field refused", () => {
 });
 
 describe("an invitation for someone signed in as another person, the page's server holding the session", () => {
-  it("draws the line to sign out elsewhere and reopen, not a Sign out that cannot work", async () => {
+  it("draws Sign out, as in the browser's own session, and reads the invitation again once it has signed out", async () => {
     history.replaceState(null, "", "/accept-invite?token=inv-1");
 
     const client = fakeClient();
+    const grant = { intent: "grant" as const, organization_name: "Northwind" };
 
     client.session = "server";
     client.getIdentity.mockReturnValue({
       ...IDENTITY,
       email: "jordan@acme.test",
     });
-    client.getInvitation.mockResolvedValueOnce(
-      invitation({
-        intent: "grant",
-        organization_name: "Northwind",
-        signed_in_as_invitee: false,
-      }),
-    );
+    client.signOut.mockImplementationOnce(() => {
+      client.getIdentity.mockReturnValue(null);
+      client.changed();
+
+      return Promise.resolve();
+    });
+    client.getInvitation
+      .mockResolvedValueOnce(
+        invitation({ ...grant, signed_in_as_invitee: false }),
+      )
+      .mockResolvedValueOnce(invitation(grant));
     await mount(client);
 
-    expect(control(A("signOut"))).toBeUndefined();
-    expect(root().textContent).toContain(A("signOutThenReopen"));
+    expect(control(A("signOut"))?.tagName).toBe("BUTTON");
     expect(control(A("usePassword"))?.tagName).toBe("A");
-    expect(root().querySelectorAll("p.hp-p")).toHaveLength(1);
+    expect(root().textContent).not.toContain(A("signOutThenReopen"));
+
+    press(A("signOut"));
+    await settle();
+
+    expect(client.signOut).toHaveBeenCalledTimes(1);
+    expect(client.getInvitation).toHaveBeenCalledTimes(2);
+    expect(root().querySelector(".hp-who")).toBeNull();
+    expect(root().querySelector('input[name="password"]')).not.toBeNull();
   });
+});
+
+describe("an invitation that makes or resets an account, opened while someone else is signed in", () => {
+  // The hosted page reads the session only for `grant` and `add_to_app`
+  // (accept-invite-page.ts, `if (params.intent === "grant" ||
+  // params.intent === "add_to_app")`); `activate` and `password_reset` draw
+  // their set-up form whoever is signed in, and so does the form.
+  it.each([
+    ["activate", ["first_name", "last_name", "password", "confirm_password"]],
+    ["password_reset", ["password", "confirm_password"]],
+  ] as const)(
+    "draws the %s form, with no Sign out and no line about who is signed in",
+    async (intent, fields) => {
+      history.replaceState(null, "", "/accept-invite?token=inv-1");
+
+      for (const session of ["browser", "server"] as const) {
+        const client = fakeClient();
+
+        client.session = session;
+        client.getIdentity.mockReturnValue({
+          ...IDENTITY,
+          email: "jordan@acme.test",
+        });
+        client.getInvitation.mockResolvedValueOnce(
+          invitation({ intent, signed_in_as_invitee: false }),
+        );
+        await mount(client);
+
+        expect(
+          Array.from(root().querySelectorAll("form input")).map((input) =>
+            input.getAttribute("name"),
+          ),
+        ).toEqual(fields);
+        expect(control(A("signOut"))).toBeUndefined();
+        expect(root().querySelector(".hp-who")).toBeNull();
+        expect(root().textContent).not.toContain("jordan@acme.test");
+
+        for (const handle of handles) {
+          handle.unmount();
+        }
+
+        handles = [];
+      }
+    },
+  );
 });
 
 describe("invitations, as the API now answers them", () => {

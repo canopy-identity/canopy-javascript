@@ -22,6 +22,7 @@ import {
   CanopySignedOutDirective,
 } from "./directives";
 import { provideCanopy } from "./provide-canopy";
+import { CanopyAccountFormComponent } from "../account-form/src/account-form";
 import { CanopySignInFormComponent } from "../sign-in-form/src/sign-in-form";
 
 /**
@@ -36,10 +37,16 @@ import { CanopySignInFormComponent } from "../sign-in-form/src/sign-in-form";
     CanopySignedInDirective,
     CanopySignedOutDirective,
     CanopySignInFormComponent,
+    CanopyAccountFormComponent,
   ],
   template: `
     <canopy-sign-in-form
       id="sign-in"
+      publishableKey="pk_test_1"
+      baseUrl="https://auth.example.com"
+    />
+    <canopy-account-form
+      id="account"
       publishableKey="pk_test_1"
       baseUrl="https://auth.example.com"
     />
@@ -124,6 +131,18 @@ describe("CanopySignInFormComponent on the server", () => {
       /<canopy-sign-in-form[^>]*>(.*?)<\/canopy-sign-in-form>/s.exec(html);
 
     expect(element?.[0]).toContain('id="sign-in"');
+    expect(element?.[1]).toBe("");
+    expect(html).not.toContain("hp-root");
+  });
+});
+
+describe("CanopyAccountFormComponent on the server", () => {
+  it("renders its empty element and mounts nothing", async () => {
+    const html = await render();
+    const element =
+      /<canopy-account-form[^>]*>(.*?)<\/canopy-account-form>/s.exec(html);
+
+    expect(element?.[0]).toContain('id="account"');
     expect(element?.[1]).toBe("");
     expect(html).not.toContain("hp-root");
   });

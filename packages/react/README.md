@@ -108,6 +108,8 @@ function SignInPage() {
 }
 ```
 
+`<AccountForm>`, from `@canopy-io/react/account-form`, draws the hosted security pages the same way for the person signed in with the client: `<AccountForm client={direct} onSessionEnded={() => navigate("/sign-in")} />`. With no session, or once it ends, it says so, calls `onSessionEnded` and dispatches `canopy-account:session-ended`, which bubbles out of its element; it does not navigate. An app that imports only one of the forms bundles only that one.
+
 `<SignInForm>` does not need `<CanopyProvider>`. The hooks and components below read the Hosted Login client the provider holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session before its own first read and to get the result of a social or SSO return (the form shares that run, and restores the session itself if the app has not), and reads it from that client, whose `subscribe` and `getSnapshot` suit `useSyncExternalStore`.
 
 ## API
@@ -133,6 +135,7 @@ function SignInPage() {
 - `<RequireAuth fallback={...}>` renders its children for a signed-in person and sends anyone else to Canopy's sign-in, coming back to the same page.
 - `<Can permission nodeId fallback={...}>` renders its children when the person holds the permission, and the fallback otherwise.
 - `<SignInForm>` (from `@canopy-io/react/sign-in-form`) takes `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen`, `organization`, `appearance`, `returnUrl`, `onSignedIn` and `onScreenChange`, as [`mountSignIn`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them; and `className`, `style`, `id` and a `fallback` shown until the first screen is drawn. Rendering again with the same props sends nothing.
+- `<AccountForm>` (from `@canopy-io/react/account-form`) takes `client`, or `publishableKey` and `baseUrl`; `language`, `initialScreen` (`"security"` or `"profile"`), `appearance`, `returnUrl`, `onSessionEnded` and `onScreenChange`, as [`mountAccount`](https://github.com/canopy-identity/canopy-javascript/tree/main/packages/browser#api) takes them; and `className`, `style`, `id` and `fallback`. A new `language` or `initialScreen` is shown where the form stands; a new client, key, base URL, `appearance` or `returnUrl` mounts it again. Rendering again with the same props sends nothing.
 
 ## Permissions
 

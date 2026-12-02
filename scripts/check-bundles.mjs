@@ -42,7 +42,13 @@ const MARKERS = {
 };
 
 /** Imported by the apps but provided by the app itself, never measured. */
-const EXTERNAL = ["react", "react-dom", "react/jsx-runtime", "next/navigation"];
+const EXTERNAL = [
+  "react",
+  "react-dom",
+  "react/jsx-runtime",
+  "next/navigation",
+  "@angular/core",
+];
 
 /**
  * The apps. `holds` names what the app imports, which must be in its bundle
@@ -93,6 +99,24 @@ const APPS = [
     holds: ["sign-in form", "form parts"],
   },
   {
+    name: "react: account form",
+    source: `import { AccountForm } from "@canopy-io/react/account-form";
+      globalThis.app = AccountForm;`,
+    holds: ["account form", "form parts"],
+  },
+  {
+    name: "angular: sign-in form",
+    source: `import { CanopySignInFormComponent } from "@canopy-io/angular/sign-in-form";
+      globalThis.app = CanopySignInFormComponent;`,
+    holds: ["sign-in form", "form parts"],
+  },
+  {
+    name: "angular: account form",
+    source: `import { CanopyAccountFormComponent } from "@canopy-io/angular/account-form";
+      globalThis.app = CanopyAccountFormComponent;`,
+    holds: ["account form", "form parts"],
+  },
+  {
     name: "nextjs: client session",
     source: `import { CanopySessionProvider, useCanopySession } from "@canopy-io/nextjs/client";
       globalThis.app = [CanopySessionProvider, useCanopySession];`,
@@ -102,6 +126,12 @@ const APPS = [
     source: `import { SignInForm } from "@canopy-io/nextjs/sign-in-form";
       globalThis.app = SignInForm;`,
     holds: ["sign-in form", "form parts"],
+  },
+  {
+    name: "nextjs: account form",
+    source: `import { AccountForm } from "@canopy-io/nextjs/account-form";
+      globalThis.app = AccountForm;`,
+    holds: ["account form", "form parts"],
   },
 ];
 

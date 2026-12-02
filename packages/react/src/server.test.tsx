@@ -12,6 +12,7 @@ import {
   useOrganizationList,
   usePermission,
 } from "./index.js";
+import { AccountForm } from "./account-form-entry.js";
 import { SignInForm } from "./sign-in-form-entry.js";
 
 /**
@@ -108,6 +109,29 @@ describe("SignInForm on the server", () => {
 
     expect(html).toBe(
       '<div class="panel" id="sign-in"><span>form-fallback</span></div>',
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe("AccountForm on the server", () => {
+  it("renders its element with the fallback and sends no request", () => {
+    const fetchSpy = vi.fn();
+
+    vi.stubGlobal("fetch", fetchSpy);
+
+    const html = renderToString(
+      <AccountForm
+        publishableKey="pk_test_1"
+        baseUrl="https://auth.example.com"
+        id="account"
+        className="panel"
+        fallback={<span>form-fallback</span>}
+      />,
+    );
+
+    expect(html).toBe(
+      '<div class="panel" id="account"><span>form-fallback</span></div>',
     );
     expect(fetchSpy).not.toHaveBeenCalled();
   });

@@ -1362,7 +1362,6 @@ describe("a session the page's server holds", () => {
     );
     await heldByServer(h.client.listPermissions());
     await heldByServer(h.client.listOrganizations());
-    await heldByServer(h.client.signOut());
     expect(() => h.client.getClaims()).toThrow(CanopyAuthError);
     expect(() => h.client.getAccessTokenClaims()).toThrow(SERVER_HELD_SESSION);
     expect(() => h.client.getPermissionState("deals.update")).toThrow(
@@ -1370,6 +1369,91 @@ describe("a session the page's server holds", () => {
     );
     expect(() => h.client.getOrganizationsState()).toThrow(SERVER_HELD_SESSION);
     expect(h.calls).toHaveLength(before);
+  });
+
+  it("signs out through the page's server, with its cookie and no token, and forgets who was signed in", async () => {
+    const h = serverHeld({
+      [`${PROXY}/v1/identity/auth/logout`]: () =>
+        json({ data: { message: "Logged out" } }),
+    });
+
+    await h.client.signInWithPassword({
+      email: IDENTITY.email,
+      password: "correct horse",
+    });
+    await h.client.signOut();
+
+    const sent = h.calls.at(-1);
+
+    expect(sent?.url).toBe(`${PROXY}/v1/identity/auth/logout`);
+    expect(sent?.method).toBe("POST");
+    expect(sent?.credentials).toBe("include");
+    expect(sent?.headers.get("authorization")).toBeNull();
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "signed-out",
+      identity: null,
+    });
+
+    // A refusal means there was nothing left to end there.
+    const ended = serverHeld({
+      [`${PROXY}/v1/identity/auth/logout`]: () =>
+        refusal("login_required", 401),
+    });
+
+    await expect(ended.client.signOut()).resolves.toBeUndefined();
+  });
+
+  it("starts signed in as the identity the page's server hands it, sending nothing", async () => {
+    const fetch = vi.fn();
+    const client = createCanopyDirectClient({
+      publishableKey: KEY,
+      baseUrl: PROXY,
+      session: "server",
+      identity: { ...IDENTITY, password: "never" } as typeof IDENTITY,
+      fetch,
+    });
+
+    expect(client.getSnapshot()).toEqual({
+      status: "signed-in",
+      claims: null,
+      identity: IDENTITY,
+      error: null,
+    });
+    expect(client.getIdentity()).toEqual(IDENTITY);
+    expect(
+      await client.start({ url: "https://app.acme.test/account" }),
+    ).toEqual({
+      status: "signed-in",
+      identity: IDENTITY,
+      mfaEnrollmentPending: null,
+      recoveryCodes: null,
+      deviceRemembered: null,
+      returnTo: undefined,
+    });
+    expect(fetch).not.toHaveBeenCalled();
+
+    const nobody = createCanopyDirectClient({
+      publishableKey: KEY,
+      baseUrl: PROXY,
+      session: "server",
+      identity: null,
+      fetch,
+    });
+
+    expect(
+      (await nobody.start({ url: "https://app.acme.test/account" })).status,
+    ).toBe("signed-out");
+  });
+
+  it("takes an identity only when the page's server holds the session", () => {
+    expect(() =>
+      createCanopyDirectClient({
+        publishableKey: KEY,
+        baseUrl: BASE,
+        identity: IDENTITY,
+      }),
+    ).toThrow(TypeError);
   });
 
   it("refuses a sign-in answer that carries an access token", async () => {
@@ -2732,6 +2816,117 @@ describe("the account calls", () => {
   });
 });
 
+describe("an account call refused because the browser's own session is over", () => {
+  it.each([
+    ["auth.invalid_token", 401],
+    ["auth.account_deactivated", 401],
+    ["auth.missing_token", 401],
+    ["auth.no_account_context", 401],
+    ["login_required", 401],
+  ])(
+    "ends the session here, once, on %s, with no retry and nothing sent after",
+    async (code, status) => {
+      const ended = vi.fn();
+      const h = harness(
+        {
+          "mfa/step-up": () =>
+            json({
+              data: {
+                step_up_token: "proof-1",
+                expires_at: new Date(NOW + 300_000).toISOString(),
+              },
+            }),
+          me: () => refusal(code, status),
+        },
+        { onSessionEnd: ended },
+      );
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      await h.client.stepUpWithPassword("x");
+
+      const before = h.calls.length;
+
+      await expect(h.client.getProfile()).rejects.toMatchObject({ code });
+
+      // The one call, refused: no refresh and no second try.
+      expect(h.routesCalled().slice(before)).toEqual(["me"]);
+      expect(h.client.isSignedIn()).toBe(false);
+      expect(h.client.getSnapshot()).toMatchObject({
+        status: "signed-out",
+        claims: null,
+        identity: null,
+        error: { code },
+      });
+      expect(h.client.hasStepUp()).toBe(false);
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(ended).toHaveBeenCalledWith(expect.objectContaining({ code }));
+
+      await expect(h.client.getProfile()).rejects.toMatchObject({
+        code: "login_required",
+      });
+      await expect(h.client.listSessions()).rejects.toMatchObject({
+        code: "login_required",
+      });
+      expect(h.calls).toHaveLength(before + 1);
+      expect(ended).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("refreshes a token about to expire before the call, as it always has, and ends nothing when the call then answers", async () => {
+    const ended = vi.fn();
+    const h = harness(
+      { me: () => json({ data: { version: 1 } }) },
+      { onSessionEnd: ended },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    h.advance(900 - 30);
+
+    const before = h.calls.length;
+
+    await h.client.getProfile();
+
+    expect(h.routesCalled().slice(before)).toEqual(["refresh", "me"]);
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("ends nothing on a refusal about the call: a wrong password, a missing or spent step-up", async () => {
+    const ended = vi.fn();
+    const h = harness(
+      {
+        "change-password": () =>
+          refusal("auth.current_password_incorrect", 401),
+        "set-password": () => refusal("mfa.step_up_required", 401),
+        "mfa/totp/enroll/start": () => refusal("mfa.step_up_invalid", 401),
+        "mfa/factors": () => refusal("auth.wrong_principal_type", 403),
+      },
+      { onSessionEnd: ended },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await expect(
+      h.client.changePassword({ currentPassword: "no", newPassword: "y" }),
+    ).rejects.toMatchObject({ code: "auth.current_password_incorrect" });
+    await expect(h.client.setPassword("y")).rejects.toMatchObject({
+      code: "mfa.step_up_required",
+    });
+    await expect(h.client.startTotpEnrollment()).rejects.toMatchObject({
+      code: "mfa.step_up_invalid",
+    });
+    await expect(h.client.listMfaFactors()).rejects.toMatchObject({
+      code: "auth.wrong_principal_type",
+    });
+
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.client.getSnapshot().status).toBe("signed-in");
+    expect(ended).not.toHaveBeenCalled();
+  });
+});
+
 describe("the account calls in a session the page's server holds", () => {
   const PROXY = "https://app.acme.test/auth/direct";
 
@@ -2740,15 +2935,12 @@ describe("the account calls in a session the page's server holds", () => {
     const answers: Routes = {
       login: () =>
         json({ data: { requires_mfa_challenge: false, identity: IDENTITY } }),
+      // The page's server keeps the proof and answers with its expiry.
       "mfa/step-up": () =>
-        json({
-          data: {
-            step_up_token: "proof-1",
-            expires_at: new Date(NOW + 300_000).toISOString(),
-          },
-        }),
+        json({ data: { expires_at: new Date(now + 300_000).toISOString() } }),
       ...routes,
     };
+    let now = NOW;
     const fetch = vi.fn(
       async (input: string | URL | Request, init?: RequestInit) => {
         const url =
@@ -2787,11 +2979,17 @@ describe("the account calls in a session the page's server holds", () => {
       navigate: () => undefined,
       replaceUrl: () => undefined,
       fetch,
-      now: () => NOW,
+      now: () => now,
       ...(onSessionEnd ? { onSessionEnd } : {}),
     });
 
-    return { client, calls };
+    return {
+      client,
+      calls,
+      later: (ms: number) => {
+        now += ms;
+      },
+    };
   }
 
   it("sends them to the page's server, with its cookie and no token", async () => {
@@ -2838,7 +3036,197 @@ describe("the account calls in a session the page's server holds", () => {
     ).toBe(true);
     expect(sent.every((call) => call.credentials === "include")).toBe(true);
     expect(sent[1]?.headers.get("if-match")).toBe("1");
-    expect(sent[3]?.headers.get("x-mfa-step-up-token")).toBe("proof-1");
+    // The page's server adds the proof it holds; the page has none to send.
+    expect(
+      sent.every((call) => call.headers.get("x-mfa-step-up-token") === null),
+    ).toBe(true);
+  });
+
+  it("sends nothing with nobody signed in on the page's server", async () => {
+    const h = serverHeld({ me: () => json({ data: { version: 1 } }) });
+
+    await expect(h.client.getProfile()).rejects.toMatchObject({
+      code: "login_required",
+    });
+    await expect(h.client.listSessions()).rejects.toMatchObject({
+      code: "login_required",
+    });
+    await expect(h.client.revokeAllSessions()).rejects.toMatchObject({
+      code: "login_required",
+    });
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it.each([
+    ["auth.invalid_token", 401],
+    ["auth.account_deactivated", 401],
+    ["auth.missing_token", 401],
+    ["auth.no_account_context", 401],
+    ["login_required", 401],
+  ])(
+    "ends the session here, once, when a call is refused with %s",
+    async (code, status) => {
+      const ended = vi.fn();
+      const h = serverHeld({ me: () => refusal(code, status) }, ended);
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      await h.client.stepUpWithPassword("x");
+      await expect(h.client.getProfile()).rejects.toMatchObject({ code });
+
+      expect(h.client.getSnapshot()).toMatchObject({
+        status: "signed-out",
+        identity: null,
+        error: { code },
+      });
+      expect(h.client.hasStepUp()).toBe(false);
+      expect(ended).toHaveBeenCalledTimes(1);
+
+      const before = h.calls.length;
+
+      // Nothing more is sent for a session that is over.
+      await expect(h.client.getProfile()).rejects.toMatchObject({
+        code: "login_required",
+      });
+      expect(h.calls).toHaveLength(before);
+      expect(ended).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("ends nothing on a refusal that is about the call: a wrong password, a missing step-up", async () => {
+    const ended = vi.fn();
+    const h = serverHeld(
+      {
+        "change-password": () =>
+          refusal("auth.current_password_incorrect", 401),
+        "set-password": () => refusal("mfa.step_up_required", 401),
+        "mfa/factors": () => refusal("auth.wrong_principal_type", 403),
+      },
+      ended,
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await expect(
+      h.client.changePassword({ currentPassword: "no", newPassword: "y" }),
+    ).rejects.toMatchObject({ code: "auth.current_password_incorrect" });
+    await expect(h.client.setPassword("y")).rejects.toMatchObject({
+      code: "mfa.step_up_required",
+    });
+    await expect(h.client.listMfaFactors()).rejects.toMatchObject({
+      code: "auth.wrong_principal_type",
+    });
+
+    expect(h.client.getSnapshot().status).toBe("signed-in");
+    expect(ended).not.toHaveBeenCalled();
+  });
+
+  it("knows a proof stands from its expiry alone, until it expires", async () => {
+    const h = serverHeld({});
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+
+    expect(h.client.hasStepUp()).toBe(false);
+    expect(await h.client.stepUpWithPassword("x")).toEqual({
+      expires_at: new Date(NOW + 300_000).toISOString(),
+    });
+    expect(h.client.hasStepUp()).toBe(true);
+
+    h.later(300_000);
+
+    expect(h.client.hasStepUp()).toBe(false);
+  });
+
+  it("refuses a step-up answer that carries the proof, holding nothing", async () => {
+    const h = serverHeld({
+      "mfa/step-up": () =>
+        json({
+          data: {
+            step_up_token: "proof-1",
+            expires_at: new Date(NOW + 300_000).toISOString(),
+          },
+        }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await expect(h.client.stepUpWithPassword("x")).rejects.toMatchObject({
+      code: "server_error",
+    });
+    expect(h.client.hasStepUp()).toBe(false);
+  });
+
+  it("clears the proof on the page's server too, with one request, and only when one stands", async () => {
+    const h = serverHeld({
+      "mfa/step-up": () =>
+        json({ data: { expires_at: new Date(NOW + 300_000).toISOString() } }),
+      "change-password": () => json({ data: { message: "ok" } }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+
+    const before = h.calls.length;
+
+    // Nothing held: nothing sent.
+    h.client.clearStepUp();
+
+    expect(h.calls).toHaveLength(before);
+
+    await h.client.stepUpWithPassword("x");
+    h.client.clearStepUp();
+    h.client.clearStepUp();
+    await h.client.changePassword({ currentPassword: "x", newPassword: "y" });
+
+    const sent = h.calls.slice(before);
+
+    expect(h.client.hasStepUp()).toBe(false);
+    expect(sent.map((call) => `${call.method} ${call.route}`)).toEqual([
+      "POST mfa/step-up",
+      "DELETE mfa/step-up",
+      "POST change-password",
+    ]);
+    expect(sent[1]?.credentials).toBe("include");
+    expect(sent[1]?.body).toBeUndefined();
+  });
+
+  it("clears the proof again before a call it would ride on, when the first clear failed", async () => {
+    let failures = 1;
+    const h = serverHeld({
+      "mfa/step-up": (call) => {
+        if (call.method === "DELETE" && failures > 0) {
+          failures -= 1;
+
+          return Promise.reject(new TypeError("offline"));
+        }
+
+        return call.method === "DELETE"
+          ? new Response(null, { status: 204 })
+          : json({
+              data: { expires_at: new Date(NOW + 300_000).toISOString() },
+            });
+      },
+      me: () => json({ data: { version: 1 } }),
+      "change-password": () => json({ data: { message: "ok" } }),
+    });
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    await h.client.stepUpWithPassword("x");
+
+    const before = h.calls.length;
+
+    h.client.clearStepUp();
+    // A call no proof rides on goes as it is.
+    await h.client.getProfile();
+    await h.client.changePassword({ currentPassword: "x", newPassword: "y" });
+
+    expect(
+      h.calls.slice(before).map((call) => `${call.method} ${call.route}`),
+    ).toEqual([
+      "DELETE mfa/step-up",
+      "GET me",
+      "DELETE mfa/step-up",
+      "POST change-password",
+    ]);
   });
 
   it("ends the local session when every session is revoked", async () => {
