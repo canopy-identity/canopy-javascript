@@ -109,13 +109,15 @@ const BUNDLE = JSON.parse(
 const VERSION = 1;
 
 /** Every capability the format names, as this replay knows them. */
-const KNOWN_CAPABILITIES = new Set(["silent_resume"]);
+const KNOWN_CAPABILITIES = new Set(["silent_resume", "page_redirect"]);
 
 /**
  * What `CanopyBrowserClient` can do: it holds its tokens in memory only and
- * resumes Canopy's session through the hosted login with `prompt=none`.
+ * resumes Canopy's session through the hosted login with `prompt=none`, and
+ * its sign-in leaves the page, so the answer arrives as a later page load
+ * that may bring an address to come back to, or no answer at all.
  */
-const CAPABILITIES = new Set(["silent_resume"]);
+const CAPABILITIES = new Set(["silent_resume", "page_redirect"]);
 
 /** The replay clock's start: a whole second, as the format asks. */
 const START = 1_800_000_000_000;
