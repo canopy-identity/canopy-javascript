@@ -316,6 +316,20 @@ describe("handleRedirect", () => {
       status: "signed-out",
     });
   });
+
+  it("keeps a session it holds when the URL carries no answer", async () => {
+    const h = harness();
+    const { url } = await callback(h);
+
+    await h.client.handleRedirect(url);
+
+    const snapshot = h.client.getSnapshot();
+    const result = await h.client.handleRedirect(`${REDIRECT_URI}?tab=1`);
+
+    expect(result).toEqual({ status: "signed-in", returnTo: undefined });
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.client.getSnapshot()).toBe(snapshot);
+  });
 });
 
 describe("start", () => {
@@ -577,6 +591,163 @@ describe("refresh", () => {
     expect(h.client.isSignedIn()).toBe(false);
     expect(ended.map((error) => error.code)).toEqual(["invalid_grant"]);
   });
+
+  it("ends the session when the token endpoint refuses the client", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = await signedIn(
+      () => json({ error: "invalid_client", error_description: "gone" }, 401),
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+
+    await expect(h.client.refresh()).rejects.toMatchObject({
+      code: "invalid_client",
+      status: 401,
+    });
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(ended).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a server fault",
+      () =>
+        json(
+          {
+            error: {
+              statusCode: 500,
+              code: "server.error",
+              message: "Internal server error",
+            },
+          },
+          500,
+        ),
+      { code: "server.error", status: 500 },
+    ],
+    [
+      "a proxy's page that is not JSON",
+      () =>
+        new Response("<html>Bad gateway</html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+      { code: "server_error", status: 502 },
+    ],
+    [
+      "the per-address rate limit",
+      () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              statusCode: 429,
+              code: "request.rate_limited",
+              message: "Too many requests",
+            },
+          }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json",
+              "retry-after": "17",
+            },
+          },
+        ),
+      { code: "request.rate_limited", status: 429, retryAfterSeconds: 17 },
+    ],
+    [
+      "a timeout",
+      () => json({ error: "temporarily_unavailable" }, 408),
+      { code: "temporarily_unavailable", status: 408 },
+    ],
+  ])(
+    "keeps the session and throws on %s, then refreshes on the next call",
+    async (_name, failure, expected) => {
+      const ended: CanopyAuthError[] = [];
+      let clock = NOW;
+      let failing = true;
+      const h = await signedIn(
+        () =>
+          failing
+            ? failure()
+            : json({
+                access_token: "access-2",
+                refresh_token: "refresh-2",
+                expires_in: 900,
+              }),
+        { now: () => clock, onSessionEnd: (error) => ended.push(error) },
+      );
+
+      clock += 900 * 1000;
+
+      await expect(h.client.getAccessToken()).rejects.toMatchObject(expected);
+      expect(h.client.isSignedIn()).toBe(true);
+      expect(h.client.getSnapshot().status).toBe("signed-in");
+      expect(ended).toHaveLength(0);
+
+      failing = false;
+
+      expect(await h.client.getAccessToken()).toBe("access-2");
+      expect(
+        h.calls
+          .filter((call) => call.body?.get("grant_type") === "refresh_token")
+          .map((call) => call.body?.get("refresh_token")),
+      ).toEqual(["refresh-1", "refresh-1"]);
+    },
+  );
+
+  it("keeps the session and throws when no answer arrives", async () => {
+    const ended: CanopyAuthError[] = [];
+    let clock = NOW;
+    const h = await signedIn(
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      { now: () => clock, onSessionEnd: (error) => ended.push(error) },
+    );
+
+    clock += 900 * 1000;
+
+    await expect(h.client.getAccessToken()).rejects.toBeInstanceOf(
+      CanopyConnectionError,
+    );
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(ended).toHaveLength(0);
+  });
+
+  it("ends the session and says so once when it holds no refresh token", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = harness(
+      (_body, nonce) =>
+        tokens({ id_token: idToken({ nonce }), refresh_token: undefined }),
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+    const { url } = await callback(h);
+
+    await h.client.handleRedirect(url);
+
+    await expect(h.client.refresh()).rejects.toMatchObject({
+      code: "invalid_grant",
+    });
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(h.client.getSnapshot().status).toBe("signed-out");
+    expect(ended.map((error) => error.code)).toEqual(["invalid_grant"]);
+    expect(
+      h.calls.filter(
+        (call) => call.body?.get("grant_type") === "refresh_token",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("refuses a refresh with nobody signed in, and reports no end", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = harness(undefined, {
+      onSessionEnd: (error) => ended.push(error),
+    });
+
+    await expect(h.client.refresh()).rejects.toMatchObject({
+      code: "invalid_grant",
+    });
+    expect(ended).toHaveLength(0);
+  });
 });
 
 describe("signOut", () => {
@@ -607,6 +778,89 @@ describe("signOut", () => {
 });
 
 describe("errors", () => {
+  async function exchangeAnswered(answer: () => Response) {
+    const h = harness(() => answer());
+    const { url } = await callback(h);
+
+    return { h, result: h.client.handleRedirect(url) };
+  }
+
+  it("reads the OAuth shape, with any Retry-After", async () => {
+    const { result } = await exchangeAnswered(
+      () =>
+        new Response(
+          JSON.stringify({ error: "invalid_grant", error_description: "used" }),
+          { status: 400, headers: { "retry-after": "5" } },
+        ),
+    );
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "invalid_grant",
+      description: "used",
+      status: 400,
+      retryAfterSeconds: 5,
+    });
+  });
+
+  it("reads Canopy's envelope as its code, message and data", async () => {
+    const { result } = await exchangeAnswered(() =>
+      json(
+        {
+          error: {
+            statusCode: 503,
+            code: "server.unavailable",
+            message: "Try again shortly",
+            data: { region: "eu" },
+          },
+        },
+        503,
+      ),
+    );
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "server.unavailable",
+      description: "Try again shortly",
+      status: 503,
+      data: { region: "eu" },
+    });
+  });
+
+  it.each([
+    ["no error at all", {}],
+    ["an error that is neither", { error: 42 }],
+    ["an envelope without a code", { error: { message: "no" } }],
+  ])("calls %s a server_error", async (_name, body) => {
+    const { result } = await exchangeAnswered(() => json(body, 500));
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "server_error",
+      status: 500,
+    });
+  });
+
+  it("calls a failed answer that is not JSON a server_error with its status", async () => {
+    const { result } = await exchangeAnswered(
+      () => new Response("<html>Bad gateway</html>", { status: 502 }),
+    );
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "server_error",
+      status: 502,
+    });
+  });
+
+  it("calls a successful answer that is not JSON no answer", async () => {
+    const { result } = await exchangeAnswered(
+      () => new Response("<html>OK</html>", { status: 200 }),
+    );
+
+    await expect(result).rejects.toBeInstanceOf(CanopyConnectionError);
+  });
+
   it("names the allowed web origins when no response can be read", async () => {
     const h = harness(() => {
       throw new TypeError("Failed to fetch");
