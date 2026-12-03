@@ -3,7 +3,7 @@
   "version": "0.7.1",
   "description": "Official browser SDK for Canopy: sign a single-page app in through Canopy's hosted login as a public OAuth client.",
   "license": "MIT",
-  "author": "Canopy Identity Inc.",
+  "author": "Canopy IO",
   "homepage": "https://github.com/canopy-identity/canopy-javascript#readme",
   "bugs": "https://github.com/canopy-identity/canopy-javascript/issues",
   "repository": {

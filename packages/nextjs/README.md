@@ -282,4 +282,4 @@ These checks decide what a page shows. Your API still verifies the access token 
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO
