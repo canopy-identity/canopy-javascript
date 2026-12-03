@@ -282,4 +282,4 @@ A Hosted Login session ends a fixed time after sign-in, however often it refresh
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO

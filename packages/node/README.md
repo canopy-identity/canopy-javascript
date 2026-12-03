@@ -749,4 +749,4 @@ The client is `fetch` and nothing else, so it runs unchanged on Node, in browser
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO

@@ -481,4 +481,4 @@ The read itself is deliberately **not** cancelled: it may be shared with other r
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO

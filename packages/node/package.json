@@ -3,7 +3,7 @@
   "version": "0.29.0",
   "description": "Official TypeScript SDK for Canopy \u2014 hierarchical identity and access management.",
   "license": "MIT",
-  "author": "Canopy Identity Inc.",
+  "author": "Canopy IO",
   "homepage": "https://github.com/canopy-identity/canopy-javascript#readme",
   "bugs": "https://github.com/canopy-identity/canopy-javascript/issues",
   "repository": {

@@ -42,4 +42,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for building, testing, and releasing.
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO
