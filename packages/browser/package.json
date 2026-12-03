@@ -71,9 +71,11 @@
   },
   "scripts": {
     "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsup",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p scripts",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "generate": "tsx scripts/generate-conformance.ts",
+    "generate:check": "tsx scripts/generate-conformance.ts --check"
   },
   "devDependencies": {
     "jsdom": "30.1.3"

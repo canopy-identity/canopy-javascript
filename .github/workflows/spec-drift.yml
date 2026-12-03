@@ -64,13 +64,15 @@ jobs:
           verdict=${PIPESTATUS[0]}
           set -e
 
-          if grep -q "SKIPPED" /tmp/drift.log; then
-            echo "outcome=unreachable" >> "$GITHUB_OUTPUT"
-            echo "::warning::generate:check could not reach the published spec; drift was not checked this run"
-          elif [ "$verdict" -eq 0 ]; then
-            echo "outcome=match" >> "$GITHUB_OUTPUT"
-          else
+          # Drift first: one file found stale is drift even when another
+          # source could not be reached this run.
+          if [ "$verdict" -ne 0 ]; then
             echo "outcome=drift" >> "$GITHUB_OUTPUT"
+          elif grep -q "SKIPPED" /tmp/drift.log; then
+            echo "outcome=unreachable" >> "$GITHUB_OUTPUT"
+            echo "::warning::generate:check could not reach a published source; drift was not checked for it this run"
+          else
+            echo "outcome=match" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Open or update the drift issue
@@ -86,11 +88,11 @@ jobs:
             --color D93F0B --force
 
           body="$(cat <<EOF
-          The published spec at https://canopy-io.com/openapi/api.json no longer matches \`packages/node/src/generated/types.ts\` on \`development\`. A Canopy deploy changed the public API surface and the SDK has not been regenerated.
+          What Canopy publishes no longer matches a generated file on \`development\`: the spec at https://canopy-io.com/openapi/api.json and \`packages/node/src/generated/types.ts\`, the authorization vectors and \`packages/node/src/generated/conformance.json\`, or the session cases and \`packages/browser/src/generated/session-conformance.json\`. The run log names which. A Canopy deploy changed what it publishes and the SDK has not been regenerated.
 
           To close this:
 
-          1. On a branch off \`development\`: \`npm run generate\`, then read the diff of \`packages/node/src/generated/types.ts\`. That diff is the record of what changed in the API.
+          1. On a branch off \`development\`: \`npm run generate\`, then read the diff of the generated files. That diff is the record of what changed in the API. A changed conformance file means a client must answer the new cases: run the suite.
           2. If an operation was added or removed, move \`EXPECTED_OPERATION_COUNT\` in \`packages/node/src/coverage.test.ts\` and say why in the changeset.
           3. \`npm run changeset\` (patch when additive, minor when a caller shape changed), \`npm run verify\`, open a PR into \`development\`, then a \`release:\` PR from \`development\` into \`main\`.
 

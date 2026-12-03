@@ -132,7 +132,7 @@ The form reads what each screen needs when it opens, and after each change reads
 - `start()` finishes a sign-in Canopy has just answered, or resumes the session silently with `prompt=none`, and returns `signed-in`, `signed-out`, `redirecting` or `error`. Call it once per page load; `result.returnTo` is the page the sign-in started on. `start({ resume: false })` never sends the browser to Canopy, for public pages.
 - `signIn({ prompt, organization, loginHint, uiLocales, returnTo })` sends the browser to the hosted sign-in.
 - `signOut()` revokes the refresh token and ends the session at Canopy too.
-- `getAccessToken()` returns a current access token, refreshed first when it is about to expire, or `null` once the session has ended.
+- `getAccessToken()` returns a current access token, refreshed first when it is about to expire, or `null` when nobody is signed in or the session has ended. The session ends when Canopy refuses the refresh (a `4xx` naming why, other than `408` and `429`): then `onSessionEnd` is called once. A refresh that could not finish (no answer, a server fault, a rate limit, a timeout, an answer that is not JSON) keeps the session and throws its error, a `CanopyConnectionError` or a `CanopyAuthError` with its `status` and any `retryAfterSeconds`; the next call tries again.
 - `getClaims()` returns the ID token's claims, for display. `getAccessTokenClaims()` returns the access token's: `permissions`, `org_id`, `org_roles`, `org_permissions` and custom claims. Name custom claims to read them typed: `getClaims<{ plan?: string }>()?.plan`.
 - `subscribe(listener)` and `getSnapshot()` let a framework render from the session: `{ status, claims, error }`.
 

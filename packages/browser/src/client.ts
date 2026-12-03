@@ -1,5 +1,10 @@
 import { type AccessTokenClaims, accessClaimsOf } from "./access-token.js";
-import { withoutTrailingSlashes } from "./api.js";
+import {
+  readJson,
+  refusalOf,
+  retryAfterOf,
+  withoutTrailingSlashes,
+} from "./api.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import { checkIdToken, type IdTokenClaims } from "./id-token.js";
 import {
@@ -14,6 +19,7 @@ import {
   type OrganizationsState,
 } from "./organizations.js";
 import { createPkcePair, randomString } from "./pkce.js";
+import { refreshEndsSession } from "./session-over.js";
 
 /** The storage this package keeps a sign-in's PKCE verifier in across the redirect. */
 export type PendingStorage = Pick<
@@ -37,7 +43,11 @@ export interface CanopyBrowserClientOptions {
   postLogoutRedirectUri?: string;
   /** Refresh the access token this many seconds before it expires. Default 60. */
   refreshLeewaySeconds?: number;
-  /** Called once when the session ends on its own: its lifetime ran out, or it was revoked. */
+  /**
+   * Called once when the session ends on its own: its lifetime ran out, or it
+   * was revoked, so the token endpoint refused the refresh. A refresh that
+   * could not finish (no answer, a server fault, a rate limit) ends nothing.
+   */
   onSessionEnd?: (error: CanopyAuthError) => void;
   /**
    * Defaults to `sessionStorage`, read on first use, so the client can be
@@ -329,6 +339,11 @@ export class CanopyBrowserClient {
     const state = params.get("state");
 
     if (!hasResponse(url)) {
+      // No answer to finish: a session already held stands as it is.
+      if (this.#session) {
+        return { status: "signed-in", returnTo: undefined };
+      }
+
       this.#setSnapshot("signed-out", null);
 
       return { status: "signed-out" };
@@ -405,7 +420,9 @@ export class CanopyBrowserClient {
   /**
    * A current access token for `Authorization: Bearer`, refreshed first when
    * it is about to expire. `null` when nobody is signed in, or the session has
-   * ended (its lifetime ran out or it was revoked).
+   * ended (its lifetime ran out or it was revoked). A refresh that could not
+   * finish (no answer, a server fault, a rate limit) throws its error and
+   * keeps the session, so the next call tries again.
    */
   async getAccessToken(): Promise<string | null> {
     if (!this.#session) {
@@ -416,7 +433,7 @@ export class CanopyBrowserClient {
       try {
         await this.refresh();
       } catch (caught) {
-        if (caught instanceof CanopyAuthError) {
+        if (!this.#session) {
           return null;
         }
 
@@ -430,7 +447,10 @@ export class CanopyBrowserClient {
   /**
    * Trade the refresh token for new tokens now. Concurrent calls share one
    * request, so the rotated token is never presented twice from this page.
-   * A refused refresh ends the session in memory and calls `onSessionEnd`.
+   * A refresh the token endpoint refuses ends the session in memory and
+   * calls `onSessionEnd`. One that could not finish (no answer, a server
+   * fault, a rate limit, a timeout, an answer that could not be read) throws
+   * and keeps the session, to be tried again.
    */
   refresh(): Promise<void> {
     this.#refreshing ??= this.#refresh().finally(() => {
@@ -575,29 +595,57 @@ export class CanopyBrowserClient {
 
   async #refresh(): Promise<void> {
     const session = this.#session;
+    const missing = new CanopyAuthError(
+      "invalid_grant",
+      "There is no refresh token to use.",
+    );
 
-    if (!session?.refreshToken) {
-      throw new CanopyAuthError(
-        "invalid_grant",
-        "There is no refresh token to use.",
-      );
+    if (!session) {
+      throw missing;
     }
 
+    if (!session.refreshToken) {
+      this.#endedOnItsOwn(missing);
+
+      throw missing;
+    }
+
+    // Reading the discovery document is not the token endpoint's answer, so
+    // failing to read it never ends the session.
+    const discovery = await this.#discover();
+
+    let tokens: TokenResponse;
+
     try {
-      const tokens = await this.#token({
+      tokens = (await this.#post(discovery.token_endpoint, {
         grant_type: "refresh_token",
         refresh_token: session.refreshToken,
-      });
-
-      this.#keep(tokens, undefined, session);
+      })) as TokenResponse;
     } catch (caught) {
-      if (caught instanceof CanopyAuthError) {
-        this.#ended(caught);
-        this.#onSessionEnd?.(caught);
+      if (refreshEndsSession(caught)) {
+        this.#endedOnItsOwn(caught);
       }
 
       throw caught;
     }
+
+    try {
+      this.#keep(tokens, undefined, session);
+    } catch (caught) {
+      // The answer rotated the refresh token and cannot be used, so the
+      // session cannot go on.
+      if (caught instanceof CanopyAuthError) {
+        this.#endedOnItsOwn(caught);
+      }
+
+      throw caught;
+    }
+  }
+
+  /** The session ended without the person signing out: report it once. */
+  #endedOnItsOwn(error: CanopyAuthError): void {
+    this.#ended(error);
+    this.#onSessionEnd?.(error);
   }
 
   #keep(
@@ -694,17 +742,10 @@ export class CanopyBrowserClient {
       throw new CanopyConnectionError(url, caught);
     }
 
-    const text = await response.text();
-    const parsed: unknown = text ? JSON.parse(text) : {};
+    const parsed = await readJson(response, url);
 
     if (!response.ok) {
-      const failure = parsed as { error?: string; error_description?: string };
-
-      throw new CanopyAuthError(
-        failure.error ?? "server_error",
-        failure.error_description,
-        response.status,
-      );
+      throw tokenRefusalOf(response, parsed);
     }
 
     return parsed;
@@ -765,6 +806,32 @@ export class CanopyBrowserClient {
 
     return raw ? (JSON.parse(raw) as Pending) : undefined;
   }
+}
+
+/**
+ * A failed answer from the token or revocation endpoint: the OAuth shape
+ * (`error` a string) when the endpoint refused, Canopy's envelope (`error` an
+ * object) when the request never reached it, such as a server fault or the
+ * per-address rate limit.
+ */
+function tokenRefusalOf(response: Response, parsed: unknown): CanopyAuthError {
+  const failure = parsed as {
+    error?: unknown;
+    error_description?: unknown;
+  } | null;
+
+  if (typeof failure?.error === "string") {
+    return new CanopyAuthError(
+      failure.error,
+      typeof failure.error_description === "string"
+        ? failure.error_description
+        : undefined,
+      response.status,
+      retryAfterOf(response),
+    );
+  }
+
+  return refusalOf(response, parsed);
 }
 
 function hasResponse(url: string): boolean {
