@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { apiRequest } from "./api.js";
+import { apiRequest, tokenAnswerOf } from "./api.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 
 const ORIGIN = "https://auth.test";
@@ -59,5 +59,24 @@ describe("apiRequest", () => {
     const request = apiRequest(deps, "/v1/x", "token", { method: "GET" });
 
     await expect(request).rejects.toBeInstanceOf(CanopyConnectionError);
+  });
+});
+
+describe("tokenAnswerOf", () => {
+  const URL = `${ORIGIN}/oauth/token`;
+
+  it("returns a token answer that carries an access token", () => {
+    const answer = { access_token: "access-1", expires_in: 900 };
+
+    expect(tokenAnswerOf(answer, URL)).toBe(answer);
+  });
+
+  it.each([
+    ["an empty body", {}],
+    ["no body at all", null],
+    ["an access token that is not a string", { access_token: 7 }],
+    ["an empty access token", { access_token: "" }],
+  ])("calls an answer with %s no answer", (_name, answer) => {
+    expect(() => tokenAnswerOf(answer, URL)).toThrow(CanopyConnectionError);
   });
 });

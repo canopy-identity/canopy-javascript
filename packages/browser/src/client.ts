@@ -3,6 +3,7 @@ import {
   readJson,
   refusalOf,
   retryAfterOf,
+  tokenAnswerOf,
   withoutTrailingSlashes,
 } from "./api.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
@@ -19,7 +20,7 @@ import {
   type OrganizationsState,
 } from "./organizations.js";
 import { createPkcePair, randomString } from "./pkce.js";
-import { refreshEndsSession } from "./session-over.js";
+import { refreshEndsSession, SESSION_CHANGED } from "./session-over.js";
 
 /** The storage this package keeps a sign-in's PKCE verifier in across the redirect. */
 export type PendingStorage = Pick<
@@ -202,6 +203,8 @@ export class CanopyBrowserClient {
   #discovery: Promise<Discovery> | undefined;
   #session: Session | undefined;
   #refreshing: Promise<void> | undefined;
+  /** Counts the sessions ended, so an answer can tell it arrived after one. */
+  #generation = 0;
   #starting: Promise<SignInResult> | undefined;
   #snapshot: SessionSnapshot = Object.freeze({
     status: "loading",
@@ -332,6 +335,9 @@ export class CanopyBrowserClient {
    * Finish the sign-in Canopy just sent the browser back from: check `state`
    * against this browser's own request, exchange the code with the client id
    * and the PKCE verifier, and take the response parameters out of the URL.
+   * An exchange answered after the session ended (`signOut()`) keeps
+   * nothing: its refresh token is revoked and the result is an error with
+   * the code `session_changed`.
    */
   async handleRedirect(url: string = location.href): Promise<SignInResult> {
     const current = new URL(url);
@@ -375,6 +381,8 @@ export class CanopyBrowserClient {
       );
     }
 
+    const generation = this.#generation;
+
     try {
       const tokens = await this.#token({
         grant_type: "authorization_code",
@@ -382,6 +390,15 @@ export class CanopyBrowserClient {
         redirect_uri: this.#redirectUri,
         code_verifier: pending.verifier,
       });
+
+      if (generation !== this.#generation) {
+        await this.#revokeLate(tokens);
+
+        throw new CanopyAuthError(
+          SESSION_CHANGED,
+          "The session ended while this sign-in was answered: its answer was not kept, and its refresh token was revoked.",
+        );
+      }
 
       this.#keep(tokens, pending.nonce);
 
@@ -437,6 +454,15 @@ export class CanopyBrowserClient {
           return null;
         }
 
+        // The refresh was asked for a session a new sign-in has since
+        // replaced: the token wanted is the new session's.
+        if (
+          caught instanceof CanopyAuthError &&
+          caught.code === SESSION_CHANGED
+        ) {
+          return this.getAccessToken();
+        }
+
         throw caught;
       }
     }
@@ -450,7 +476,9 @@ export class CanopyBrowserClient {
    * A refresh the token endpoint refuses ends the session in memory and
    * calls `onSessionEnd`. One that could not finish (no answer, a server
    * fault, a rate limit, a timeout, an answer that could not be read) throws
-   * and keeps the session, to be tried again.
+   * and keeps the session, to be tried again. One answered after the session
+   * it was asked for ended or was replaced (a sign-out, a new sign-in) keeps
+   * nothing, ends nothing and is refused with the code `session_changed`.
    */
   refresh(): Promise<void> {
     this.#refreshing ??= this.#refresh().finally(() => {
@@ -557,8 +585,10 @@ export class CanopyBrowserClient {
    * `start()` sign the person straight back in.
    */
   async signOut(): Promise<void> {
-    const session = this.#session;
     const discovery = await this.#discover();
+    // Read after discovery: a refresh that finished meanwhile rotated the
+    // refresh token, and the rotated one is what is revoked.
+    const session = this.#session;
 
     this.#ended(null);
 
@@ -614,20 +644,29 @@ export class CanopyBrowserClient {
     // failing to read it never ends the session.
     const discovery = await this.#discover();
 
+    this.#assertStillHeld(session);
+
     let tokens: TokenResponse;
 
     try {
-      tokens = (await this.#post(discovery.token_endpoint, {
-        grant_type: "refresh_token",
-        refresh_token: session.refreshToken,
-      })) as TokenResponse;
+      tokens = tokenAnswerOf<TokenResponse>(
+        await this.#post(discovery.token_endpoint, {
+          grant_type: "refresh_token",
+          refresh_token: session.refreshToken,
+        }),
+        discovery.token_endpoint,
+      );
     } catch (caught) {
+      this.#assertStillHeld(session);
+
       if (refreshEndsSession(caught)) {
         this.#endedOnItsOwn(caught);
       }
 
       throw caught;
     }
+
+    this.#assertStillHeld(session);
 
     try {
       this.#keep(tokens, undefined, session);
@@ -640,6 +679,38 @@ export class CanopyBrowserClient {
 
       throw caught;
     }
+  }
+
+  /**
+   * Throws unless `session` is still the one held. An answer to a request
+   * made for a session that has since ended or been replaced (a sign-out, a
+   * new sign-in) is not this session's to keep or to end.
+   */
+  #assertStillHeld(session: Session): void {
+    if (this.#session !== session) {
+      throw new CanopyAuthError(
+        SESSION_CHANGED,
+        "The session ended or was replaced while this refresh was answered: its answer was not kept.",
+      );
+    }
+  }
+
+  /**
+   * Revoke the refresh token of a sign-in answered after the session ended,
+   * so the session it began goes no further. Best effort: the answer is
+   * refused either way.
+   */
+  async #revokeLate(tokens: TokenResponse): Promise<void> {
+    const discovery = await this.#discover();
+
+    if (!tokens.refresh_token || !discovery.revocation_endpoint) {
+      return;
+    }
+
+    await this.#post(discovery.revocation_endpoint, {
+      token: tokens.refresh_token,
+      token_type_hint: "refresh_token",
+    }).catch(() => undefined);
   }
 
   /** The session ended without the person signing out: report it once. */
@@ -688,6 +759,7 @@ export class CanopyBrowserClient {
 
   /** The session is over: nobody is signed in, and nothing held stands. */
   #ended(error: CanopyAuthError | null): void {
+    this.#generation += 1;
     this.#session = undefined;
     this.#starting = undefined;
     this.#permissions.clear();
@@ -726,7 +798,10 @@ export class CanopyBrowserClient {
   async #token(body: Record<string, string>): Promise<TokenResponse> {
     const discovery = await this.#discover();
 
-    return (await this.#post(discovery.token_endpoint, body)) as TokenResponse;
+    return tokenAnswerOf<TokenResponse>(
+      await this.#post(discovery.token_endpoint, body),
+      discovery.token_endpoint,
+    );
   }
 
   async #post(url: string, body: Record<string, string>): Promise<unknown> {

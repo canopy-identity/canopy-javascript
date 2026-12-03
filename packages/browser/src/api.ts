@@ -84,6 +84,29 @@ export async function readJson(
 }
 
 /**
+ * A successful token answer, held to carrying what makes it one: an access
+ * token, as a non-empty string. One without it is an answer that could not
+ * be read, as a successful body that is not JSON is (`readJson`): nothing is
+ * kept, and a refresh is tried again on the next call.
+ */
+export function tokenAnswerOf<T extends { access_token: string }>(
+  parsed: unknown,
+  url: string,
+): T {
+  const accessToken = (parsed as { access_token?: unknown } | null)
+    ?.access_token;
+
+  if (typeof accessToken !== "string" || accessToken === "") {
+    throw new CanopyConnectionError(
+      url,
+      new TypeError("The answer carried no access token."),
+    );
+  }
+
+  return parsed as T;
+}
+
+/**
  * The API's refusal as a `CanopyAuthError`: its `{ error: { code, message } }`
  * envelope, the status, and any `Retry-After`.
  */

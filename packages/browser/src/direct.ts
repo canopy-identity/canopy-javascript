@@ -23,6 +23,7 @@ import {
   pathSegment,
   readJson,
   refusalOf,
+  tokenAnswerOf,
   withoutTrailingSlashes,
 } from "./api.js";
 import type { PendingStorage } from "./client.js";
@@ -596,7 +597,14 @@ export class CanopyDirectClient {
           return { status: "signed-out" };
         }
 
-        throw caught;
+        // A sign-out or a sign-in settled the session while the restore was
+        // answered: what it settled on stands, read below.
+        if (
+          !(caught instanceof CanopyAuthError) ||
+          caught.code !== SESSION_CHANGED
+        ) {
+          throw caught;
+        }
       }
     }
 
@@ -1298,6 +1306,15 @@ export class CanopyDirectClient {
           return null;
         }
 
+        // The refresh was asked for a session a new sign-in has since
+        // replaced: the token wanted is the new session's.
+        if (
+          caught instanceof CanopyAuthError &&
+          caught.code === SESSION_CHANGED
+        ) {
+          return this.getAccessToken();
+        }
+
         throw caught;
       }
     }
@@ -1310,7 +1327,9 @@ export class CanopyDirectClient {
    * one request. A refresh Canopy refuses ends the session in memory and
    * calls `onSessionEnd`. One that could not finish (no answer, a server
    * fault, a rate limit, a timeout, an answer that could not be read) throws
-   * and keeps the session, to be tried again.
+   * and keeps the session, to be tried again. One answered after the session
+   * it was asked for ended or was replaced (a sign-out, a new sign-in) keeps
+   * nothing, ends nothing and is refused with the code `session_changed`.
    */
   refresh(): Promise<void> {
     if (this.#serverHeld) {
@@ -1833,25 +1852,36 @@ export class CanopyDirectClient {
   async #refresh(): Promise<void> {
     const previous = this.#session;
     const generation = this.#generation;
+    const mark = this.#sessionMark();
+    const stillHeld = () =>
+      generation === this.#generation && mark === this.#sessionMark();
+
+    let answer: SessionAnswer;
 
     try {
       const { data } = await this.#call("refresh", { body: {}, cookie: true });
 
-      if (generation === this.#generation) {
-        this.#keep(data as SessionAnswer);
-      }
+      answer = tokenAnswerOf<SessionAnswer>(data, this.#url("refresh"));
     } catch (caught) {
-      if (
-        refreshEndsSession(caught) &&
-        previous &&
-        generation === this.#generation
-      ) {
+      if (!stillHeld()) {
+        throw sessionChangedDuringRefresh();
+      }
+
+      if (refreshEndsSession(caught) && previous) {
         this.#ended(caught);
         this.#onSessionEnd?.(caught);
       }
 
       throw caught;
     }
+
+    // Asked for a session that has since ended or been replaced (a
+    // sign-out, a new sign-in): the answer is not this session's to keep.
+    if (!stillHeld()) {
+      throw sessionChangedDuringRefresh();
+    }
+
+    this.#keep(answer);
   }
 
   /**
@@ -2473,6 +2503,14 @@ function hasReturn(url: URL): boolean {
   return (
     params.has("state") &&
     (params.has("sso_token") || params.has("link_code") || params.has("error"))
+  );
+}
+
+/** The refusal of a refresh answered after the session it was asked for. */
+function sessionChangedDuringRefresh(): CanopyAuthError {
+  return new CanopyAuthError(
+    SESSION_CHANGED,
+    "The session ended or was replaced while this refresh was answered: its answer was not kept.",
   );
 }
 
