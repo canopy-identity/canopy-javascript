@@ -4117,7 +4117,7 @@ export interface paths {
         put?: never;
         /**
          * Register a new OAuth client
-         * @description Registers a new OAuth client in the current Environment with the given `name`, `redirect_uris`, and optional `scopes` (defaulting to `openid profile email`), each one of `openid`, `profile`, `email`, `org` and `permissions`; any other value is refused with `400` (`oauth.client_scope_unknown`). `client_type` is `confidential` (when omitted: a backend holds the secret) or `public` (a single-page or mobile app that cannot keep one: no secret is minted, `client_secret` in the response is null, the client authenticates at the token endpoint with `client_id` alone, and it may also register a private-use scheme redirect such as `com.example.app:/callback` or a loopback address whose port is ignored). The type is fixed at registration. A machine client is always confidential (`400 oauth.machine_client_public_invalid`). With `client_kind: machine` it registers a machine client instead: a principal of its own that holds roles (see the assignments routes) and obtains tokens for itself, with an optional `organization_node_id` (the one organization it acts in), optional `allowed_audiences` and the `permissions` scope, the `client_credentials` grant only and no redirect URIs; it counts toward the plan's machine-credential allowance (`409 plan_limit_exceeded`). Generates the `client_id` and a `client_secret` that is bcrypt-hashed at rest; the raw secret is returned in this response only and is never retrievable again. Responds `201 Created`.
+         * @description Registers a new OAuth client in the current Environment with the given `name`, `redirect_uris`, and optional `scopes` (defaulting to `openid profile email`), each one of `openid`, `profile`, `email`, `org` and `permissions`; any other value is refused with `400` (`oauth.client_scope_unknown`). `client_type` is `confidential` (when omitted: a backend holds the secret) or `public` (a single-page or mobile app that cannot keep one: no secret is minted, `client_secret` in the response is null, the client authenticates at the token endpoint with `client_id` alone, and it may also register a private-use scheme such as `com.example.app:/callback` or a loopback address whose port is ignored, in `redirect_uris` and in `post_logout_redirect_uris` alike). The type is fixed at registration. A machine client is always confidential (`400 oauth.machine_client_public_invalid`). With `client_kind: machine` it registers a machine client instead: a principal of its own that holds roles (see the assignments routes) and obtains tokens for itself, with an optional `organization_node_id` (the one organization it acts in), optional `allowed_audiences` and the `permissions` scope, the `client_credentials` grant only and no redirect URIs; it counts toward the plan's machine-credential allowance (`409 plan_limit_exceeded`). Generates the `client_id` and a `client_secret` that is bcrypt-hashed at rest; the raw secret is returned in this response only and is never retrievable again. Responds `201 Created`.
          */
         post: operations["ApiOAuthClientsController_create"];
         delete?: never;
@@ -8712,7 +8712,7 @@ export interface components {
             /** @description The audiences a machine client may request a token for, beside the Environment's default. Empty for a web client. */
             allowed_audiences: string[];
             redirect_uris: string[];
-            /** @description Where this client may send someone after RP-initiated logout, matched exactly. */
+            /** @description Where this client may send someone after RP-initiated logout: matched exactly, except that a public client's loopback address matches on any port. */
             post_logout_redirect_uris: string[];
             grant_types: string[];
             scopes: string[];
@@ -8769,7 +8769,7 @@ export interface components {
              */
             client_kind?: "web" | "machine";
             /**
-             * @description `confidential` (when omitted): a backend holds the client secret and presents it at the token endpoint. `public`: a single-page or mobile app that cannot keep a secret, so none is minted; it authenticates with `client_id` alone (`none`) and PKCE, and may register a private-use scheme or loopback redirect. Fixed at registration. A machine client is always confidential.
+             * @description `confidential` (when omitted): a backend holds the client secret and presents it at the token endpoint. `public`: a single-page or mobile app that cannot keep a secret, so none is minted; it authenticates with `client_id` alone (`none`) and PKCE, and may register a private-use scheme or loopback address, as a redirect URI or a post-logout redirect URI. Fixed at registration. A machine client is always confidential.
              * @enum {string}
              */
             client_type?: "confidential" | "public";
@@ -8784,7 +8784,7 @@ export interface components {
             allowed_audiences?: string[];
             /** @description Required for a web client; a machine client has none. */
             redirect_uris?: string[];
-            /** @description Where this client may send someone after RP-initiated logout. Matched exactly, and separate from `redirect_uris`: receiving an authorization code and being a landing page after sign-out are different kinds of trust. */
+            /** @description Where this client may send someone after RP-initiated logout. Separate from `redirect_uris`: receiving an authorization code and being a landing page after sign-out are different kinds of trust. Absolute `http` or `https` URLs for any client; a public client may also register a private-use scheme such as `com.example.app:/signedout`, and its loopback addresses (`http://127.0.0.1/...`, `http://[::1]/...`) match on any port. Everything else is matched exactly. */
             post_logout_redirect_uris?: string[];
             /** @description What the client's tokens may carry. Omitted, a web client gets `openid`, `profile` and `email`; a machine client gets `permissions`, the only scope it may hold. */
             scopes?: string[];
@@ -8822,7 +8822,7 @@ export interface components {
             /** @description The audiences a machine client may request a token for, beside the Environment's default. Empty for a web client. */
             allowed_audiences: string[];
             redirect_uris: string[];
-            /** @description Where this client may send someone after RP-initiated logout, matched exactly. */
+            /** @description Where this client may send someone after RP-initiated logout: matched exactly, except that a public client's loopback address matches on any port. */
             post_logout_redirect_uris: string[];
             grant_types: string[];
             scopes: string[];
@@ -8879,7 +8879,7 @@ export interface components {
             name?: string;
             /** @description Replaces the registered redirect URIs. At least one is required, as at creation: a client with none could never complete a sign-in. */
             redirect_uris?: string[];
-            /** @description Where this client may send someone after RP-initiated logout. Matched exactly. An empty array removes every destination, which leaves logout working with nowhere to return to. */
+            /** @description Replaces where this client may send someone after RP-initiated logout. Absolute `http` or `https` URLs for any client; a public client may also register a private-use scheme such as `com.example.app:/signedout`, and its loopback addresses match on any port. Everything else is matched exactly. An empty array removes every destination, which leaves logout working with nowhere to return to. */
             post_logout_redirect_uris?: string[];
             scopes?: string[];
             is_active?: boolean;
@@ -8996,7 +8996,10 @@ export interface components {
             code: string | null;
             /** @description Amount off each invoice, in the currency's minor unit. */
             amount_off: number | null;
-            /** @description Percentage off each invoice. */
+            /**
+             * Format: double
+             * @description Percentage off each invoice.
+             */
             percent_off: number | null;
             /** @description Currency of `amount_off`. */
             currency: string | null;
@@ -9082,7 +9085,10 @@ export interface components {
             limit: number | null;
             /** @description Current usage count toward the limit. */
             used: number;
-            /** @description Used / limit, capped at 1.0. 0 when limit is 0 (feature disabled) or null (no limit). */
+            /**
+             * Format: double
+             * @description Used / limit, capped at 1.0. 0 when limit is 0 (feature disabled) or null (no limit).
+             */
             percent: number;
             /** @description Whether use beyond the limit is billed as extra users rather than held at the limit. True only for `mau` on a plan that prices extra users (Starter and Pro). */
             extra_billed: boolean;
@@ -9338,6 +9344,19 @@ export interface components {
              *     ]
              */
             details?: string[];
+            /**
+             * @description Structured detail about the refusal, present only on the errors that carry it; its fields depend on `code`. For example, a version mismatch (`version_mismatch`, `409`) carries `current`, the record as the server holds it now, and `attempted_version`, the version the request sent; a plan limit (`plan_limit_exceeded`, `409`) carries `dimension`, `current_plan`, `limit`, `used`, `required_plan` and `upgrade_url`; and an identity invitation whose access window has ended (`invite.window_ended`, `400`) carries `effective_to`. Absent on every error that carries no detail.
+             * @example {
+             *       "current": {
+             *         "id": "8a1c2f3e-5b6d-4e7f-9a0b-1c2d3e4f5a6b",
+             *         "version": 4
+             *       },
+             *       "attempted_version": 3
+             *     }
+             */
+            data?: {
+                [key: string]: unknown;
+            };
         };
         ErrorResponseDto: {
             error: components["schemas"]["ApiErrorBodyDto"];
@@ -43862,7 +43881,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme redirect (`oauth.redirect_uri_not_allowed_for_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -43873,7 +43892,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme redirect (`oauth.redirect_uri_not_allowed_for_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "POST"
@@ -44335,7 +44354,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme redirect (`oauth.redirect_uri_not_allowed_for_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -44346,7 +44365,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme redirect (`oauth.redirect_uri_not_allowed_for_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}",
                      *         "method": "PATCH"
