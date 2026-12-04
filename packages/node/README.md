@@ -745,7 +745,6 @@ The client is `fetch` and nothing else, so it runs unchanged on Node, in browser
 - [SDKs and Libraries](https://canopy-io.com/docs/sdks-and-libraries)
 - [Authorization caching](https://canopy-io.com/docs/authorization-caching)
 - [API reference](https://canopy-io.com/docs/api-reference)
-- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 
