@@ -1,6 +1,6 @@
 {
   "name": "@canopy-io/angular",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Official Angular SDK for Canopy: providers, signals, a guard, an interceptor and directives over @canopy-io/browser for signing a single-page app in through Canopy's hosted login and deciding what it shows.",
   "license": "MIT",
   "author": "Canopy IO",
@@ -63,7 +63,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@canopy-io/browser": "^0.7.0",
+    "@canopy-io/browser": "^0.7.2",
     "tslib": "^2.3.0"
   },
   "peerDependencies": {
