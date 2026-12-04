@@ -132,7 +132,7 @@ The form reads what each screen needs when it opens, and after each change reads
 - `start()` finishes a sign-in Canopy has just answered, or resumes the session silently with `prompt=none`, and returns `signed-in`, `signed-out`, `redirecting` or `error`. Call it once per page load; `result.returnTo` is the page the sign-in started on. `start({ resume: false })` never sends the browser to Canopy, for public pages.
 - `signIn({ prompt, organization, loginHint, uiLocales, returnTo })` sends the browser to the hosted sign-in.
 - `signOut()` revokes the refresh token and ends the session at Canopy too.
-- `getAccessToken()` returns a current access token, refreshed first when it is about to expire, or `null` once the session has ended.
+- `getAccessToken()` returns a current access token, refreshed first when it is about to expire, or `null` when nobody is signed in or the session has ended. The session ends when Canopy refuses the refresh (a `4xx` naming why, other than `408` and `429`): then `onSessionEnd` is called once. A refresh that could not finish (no answer, a server fault, a rate limit, a timeout, an answer that is not JSON or carries no access token) keeps the session and throws its error, a `CanopyConnectionError` or a `CanopyAuthError` with its `status` and any `retryAfterSeconds`; the next call tries again. A refresh answered after `signOut()` or a new sign-in keeps nothing and ends nothing, and `onSessionEnd` is not called: `refresh()` rejects with `session_changed`, and `getAccessToken()` waiting on it returns `null` when nobody is signed in, or the new session's token. A code exchange answered after `signOut()` keeps nothing either: its refresh token is revoked and `handleRedirect()` returns an error with `session_changed`.
 - `getClaims()` returns the ID token's claims, for display. `getAccessTokenClaims()` returns the access token's: `permissions`, `org_id`, `org_roles`, `org_permissions` and custom claims. Name custom claims to read them typed: `getClaims<{ plan?: string }>()?.plan`.
 - `subscribe(listener)` and `getSnapshot()` let a framework render from the session: `{ status, claims, error }`.
 
@@ -271,15 +271,14 @@ A Hosted Login session ends a fixed time after sign-in, however often it refresh
 
 ## Errors
 
-- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited`, `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work), `session_changed` (an answer arrived after its session ended, and was not kept) or `insecure_redirect` (the browser was not sent to an address that is neither https nor local). `needsSignIn` tells an expected "sign in again" from a fault, and `retryAfterSeconds` says how long a `429` asks to wait.
+- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited`, `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work), `session_changed` (an answer arrived after its session ended or was replaced, and was not kept) or `insecure_redirect` (the browser was not sent to an address that is neither https nor local). `needsSignIn` tells an expected "sign in again" from a fault, and `retryAfterSeconds` says how long a `429` asks to wait.
 - `CanopyConnectionError`: no response could be read. A browser reports a cross-origin refusal the same way as a network failure, so check **Allowed web origins**.
 
 ## Learn more
 
 - [Hosted Login for single-page apps](https://canopy-io.com/docs/authentication/hosted-login#single-page-and-mobile-apps)
 - [Direct API](https://canopy-io.com/docs/authentication/direct-api)
-- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO

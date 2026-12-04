@@ -309,12 +309,111 @@ describe("handleRedirect", () => {
     }
   });
 
+  it("calls a successful exchange answer with no access token no answer, and signs nobody in", async () => {
+    const h = harness((_body, nonce) =>
+      json({
+        id_token: idToken({ nonce }),
+        refresh_token: "refresh-1",
+        token_type: "Bearer",
+        expires_in: 900,
+      }),
+    );
+    const { url } = await callback(h);
+
+    await expect(h.client.handleRedirect(url)).rejects.toBeInstanceOf(
+      CanopyConnectionError,
+    );
+    expect(h.client.isSignedIn()).toBe(false);
+  });
+
+  it("keeps nothing from an exchange answered after sign-out, and refuses it with session_changed", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    let nonce = "";
+    const h = harness((body, sent) => {
+      if (body.get("grant_type") === "authorization_code") {
+        nonce = sent;
+
+        return new Promise<Response>((resolve) => {
+          answer = resolve;
+        });
+      }
+
+      return json({});
+    });
+    const { url } = await callback(h);
+    const redirect = h.client.handleRedirect(url);
+
+    await vi.waitFor(() => {
+      expect(
+        h.calls.some((call) => call.url === DISCOVERY.token_endpoint),
+      ).toBe(true);
+    });
+    await h.client.signOut();
+    answer(
+      tokens({ id_token: idToken({ nonce }), refresh_token: "refresh-late" }),
+    );
+
+    const result = await redirect;
+
+    expect(result).toMatchObject({
+      status: "error",
+      error: { code: "session_changed" },
+      returnTo: "/reports",
+    });
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(h.client.getSnapshot()).toMatchObject({
+      status: "signed-out",
+      error: { code: "session_changed" },
+    });
+    expect(await h.client.getAccessToken()).toBeNull();
+    expect(
+      h.calls
+        .filter((call) => call.url === DISCOVERY.revocation_endpoint)
+        .map((call) => call.body?.get("token")),
+    ).toEqual(["refresh-late"]);
+  });
+
+  it("keeps a sign-in that replaces a session already held", async () => {
+    let exchanged = 0;
+    const h = harness((_body, nonce) => {
+      exchanged += 1;
+
+      return tokens({
+        access_token: `access-${exchanged}`,
+        id_token: idToken({ nonce }),
+      });
+    });
+    const first = await callback(h);
+
+    await h.client.handleRedirect(first.url);
+
+    const second = await callback(h);
+    const result = await h.client.handleRedirect(second.url);
+
+    expect(result).toEqual({ status: "signed-in", returnTo: "/reports" });
+    expect(await h.client.getAccessToken()).toBe("access-2");
+  });
+
   it("is signed out when the URL carries no answer", async () => {
     const h = harness();
 
     expect(await h.client.handleRedirect(`${REDIRECT_URI}?tab=1`)).toEqual({
       status: "signed-out",
     });
+  });
+
+  it("keeps a session it holds when the URL carries no answer", async () => {
+    const h = harness();
+    const { url } = await callback(h);
+
+    await h.client.handleRedirect(url);
+
+    const snapshot = h.client.getSnapshot();
+    const result = await h.client.handleRedirect(`${REDIRECT_URI}?tab=1`);
+
+    expect(result).toEqual({ status: "signed-in", returnTo: undefined });
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.client.getSnapshot()).toBe(snapshot);
   });
 });
 
@@ -577,9 +676,358 @@ describe("refresh", () => {
     expect(h.client.isSignedIn()).toBe(false);
     expect(ended.map((error) => error.code)).toEqual(["invalid_grant"]);
   });
+
+  it("ends the session when the token endpoint refuses the client", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = await signedIn(
+      () => json({ error: "invalid_client", error_description: "gone" }, 401),
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+
+    await expect(h.client.refresh()).rejects.toMatchObject({
+      code: "invalid_client",
+      status: 401,
+    });
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(ended).toHaveLength(1);
+  });
+
+  it.each([
+    [
+      "a server fault",
+      () =>
+        json(
+          {
+            error: {
+              statusCode: 500,
+              code: "server.error",
+              message: "Internal server error",
+            },
+          },
+          500,
+        ),
+      { code: "server.error", status: 500 },
+    ],
+    [
+      "a proxy's page that is not JSON",
+      () =>
+        new Response("<html>Bad gateway</html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+      { code: "server_error", status: 502 },
+    ],
+    [
+      "the per-address rate limit",
+      () =>
+        new Response(
+          JSON.stringify({
+            error: {
+              statusCode: 429,
+              code: "request.rate_limited",
+              message: "Too many requests",
+            },
+          }),
+          {
+            status: 429,
+            headers: {
+              "content-type": "application/json",
+              "retry-after": "17",
+            },
+          },
+        ),
+      { code: "request.rate_limited", status: 429, retryAfterSeconds: 17 },
+    ],
+    [
+      "a timeout",
+      () => json({ error: "temporarily_unavailable" }, 408),
+      { code: "temporarily_unavailable", status: 408 },
+    ],
+    [
+      "a successful answer with no access token",
+      () => json({ refresh_token: "refresh-2", expires_in: 900 }),
+      { name: "CanopyConnectionError" },
+    ],
+  ])(
+    "keeps the session and throws on %s, then refreshes on the next call",
+    async (_name, failure, expected) => {
+      const ended: CanopyAuthError[] = [];
+      let clock = NOW;
+      let failing = true;
+      const h = await signedIn(
+        () =>
+          failing
+            ? failure()
+            : json({
+                access_token: "access-2",
+                refresh_token: "refresh-2",
+                expires_in: 900,
+              }),
+        { now: () => clock, onSessionEnd: (error) => ended.push(error) },
+      );
+
+      clock += 900 * 1000;
+
+      await expect(h.client.getAccessToken()).rejects.toMatchObject(expected);
+      expect(h.client.isSignedIn()).toBe(true);
+      expect(h.client.getSnapshot().status).toBe("signed-in");
+      expect(ended).toHaveLength(0);
+
+      failing = false;
+
+      expect(await h.client.getAccessToken()).toBe("access-2");
+      expect(
+        h.calls
+          .filter((call) => call.body?.get("grant_type") === "refresh_token")
+          .map((call) => call.body?.get("refresh_token")),
+      ).toEqual(["refresh-1", "refresh-1"]);
+    },
+  );
+
+  it("keeps the session and throws when no answer arrives", async () => {
+    const ended: CanopyAuthError[] = [];
+    let clock = NOW;
+    const h = await signedIn(
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      { now: () => clock, onSessionEnd: (error) => ended.push(error) },
+    );
+
+    clock += 900 * 1000;
+
+    await expect(h.client.getAccessToken()).rejects.toBeInstanceOf(
+      CanopyConnectionError,
+    );
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(ended).toHaveLength(0);
+  });
+
+  it("ends the session and says so once when it holds no refresh token", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = harness(
+      (_body, nonce) =>
+        tokens({ id_token: idToken({ nonce }), refresh_token: undefined }),
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+    const { url } = await callback(h);
+
+    await h.client.handleRedirect(url);
+
+    await expect(h.client.refresh()).rejects.toMatchObject({
+      code: "invalid_grant",
+    });
+    expect(h.client.isSignedIn()).toBe(false);
+    expect(h.client.getSnapshot().status).toBe("signed-out");
+    expect(ended.map((error) => error.code)).toEqual(["invalid_grant"]);
+    expect(
+      h.calls.filter(
+        (call) => call.body?.get("grant_type") === "refresh_token",
+      ),
+    ).toHaveLength(0);
+  });
+
+  describe("answered after the session it was asked for", () => {
+    const fresh = () =>
+      json({
+        access_token: "access-stale",
+        refresh_token: "refresh-stale",
+        expires_in: 900,
+      });
+
+    /** A response the test hands over when it chooses. */
+    function later() {
+      let answer: (response: Response) => void = () => undefined;
+      const promise = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+
+      return { promise, answer: (response: Response) => answer(response) };
+    }
+
+    async function refreshSent(h: ReturnType<typeof harness>) {
+      await vi.waitFor(() => {
+        expect(
+          h.calls.filter(
+            (call) => call.body?.get("grant_type") === "refresh_token",
+          ),
+        ).toHaveLength(1);
+      });
+    }
+
+    it.each([
+      ["kept", fresh],
+      [
+        "refused",
+        () => json({ error: "invalid_grant", error_description: "gone" }, 400),
+      ],
+    ])(
+      "keeps nothing and reports no end when %s after sign-out",
+      async (_name, response) => {
+        const ended: CanopyAuthError[] = [];
+        const refresh = later();
+        const h = await signedIn(() => refresh.promise, {
+          onSessionEnd: (error) => ended.push(error),
+        });
+        const refreshing = h.client.refresh();
+
+        await refreshSent(h);
+        await h.client.signOut();
+        refresh.answer(response());
+
+        await expect(refreshing).rejects.toMatchObject({
+          code: "session_changed",
+        });
+        expect(h.client.isSignedIn()).toBe(false);
+        expect(h.client.getSnapshot()).toMatchObject({
+          status: "signed-out",
+          error: null,
+        });
+        expect(ended).toHaveLength(0);
+      },
+    );
+
+    it("gives no token to a caller waiting on it once signed out", async () => {
+      const refresh = later();
+      let clock = NOW;
+      const h = await signedIn(() => refresh.promise, { now: () => clock });
+
+      clock += 900 * 1000;
+
+      const token = h.client.getAccessToken();
+
+      await refreshSent(h);
+      await h.client.signOut();
+      refresh.answer(fresh());
+
+      expect(await token).toBeNull();
+      expect(h.client.isSignedIn()).toBe(false);
+    });
+
+    it("gives a caller waiting on it the token of the sign-in that replaced its session", async () => {
+      const ended: CanopyAuthError[] = [];
+      const refresh = later();
+      let clock = NOW;
+      let exchanged = 0;
+      const h = harness(
+        (body, nonce) => {
+          if (body.get("grant_type") === "refresh_token") {
+            return refresh.promise;
+          }
+
+          exchanged += 1;
+
+          return tokens({
+            access_token: `access-sign-in-${exchanged}`,
+            id_token: idToken({
+              nonce,
+              iat: clock / 1000,
+              exp: clock / 1000 + 900,
+            }),
+          });
+        },
+        { now: () => clock, onSessionEnd: (error) => ended.push(error) },
+      );
+      const first = await callback(h);
+
+      await h.client.handleRedirect(first.url);
+      clock += 900 * 1000;
+
+      const token = h.client.getAccessToken();
+
+      await refreshSent(h);
+
+      const second = await callback(h);
+
+      await h.client.handleRedirect(second.url);
+      refresh.answer(fresh());
+
+      expect(await token).toBe("access-sign-in-2");
+      expect(h.client.getSnapshot().status).toBe("signed-in");
+      expect(ended).toHaveLength(0);
+    });
+  });
+
+  it("refuses a refresh with nobody signed in, and reports no end", async () => {
+    const ended: CanopyAuthError[] = [];
+    const h = harness(undefined, {
+      onSessionEnd: (error) => ended.push(error),
+    });
+
+    await expect(h.client.refresh()).rejects.toMatchObject({
+      code: "invalid_grant",
+    });
+    expect(ended).toHaveLength(0);
+  });
 });
 
 describe("signOut", () => {
+  it("revokes the refresh token of the session held once discovery is read, after a refresh that finished meanwhile", async () => {
+    const seen: Array<{ kept: boolean; revoked: string | null | undefined }> =
+      [];
+
+    // Discovery is read once and held, so signing out waits on it for one
+    // turn. Each offset hands the refresh its answer that many turns before
+    // signing out, so one of them lands the refresh inside that wait.
+    for (let offset = 0; offset < 40; offset += 1) {
+      let answer: (response: Response) => void = () => undefined;
+      const h = harness((body, nonce) => {
+        if (body.get("grant_type") === "refresh_token") {
+          return new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+        }
+
+        return tokens({ id_token: idToken({ nonce }) });
+      });
+      const { url } = await callback(h);
+
+      await h.client.handleRedirect(url);
+
+      const refreshing = h.client.refresh().then(
+        () => true,
+        () => false,
+      );
+
+      await vi.waitFor(() => {
+        expect(
+          h.calls.some(
+            (call) => call.body?.get("grant_type") === "refresh_token",
+          ),
+        ).toBe(true);
+      });
+      answer(
+        json({
+          access_token: "access-2",
+          refresh_token: "refresh-2",
+          expires_in: 900,
+        }),
+      );
+
+      for (let turn = 0; turn < offset; turn += 1) {
+        await Promise.resolve();
+      }
+
+      await h.client.signOut();
+
+      const revoke = h.calls.find(
+        (call) => call.url === DISCOVERY.revocation_endpoint,
+      );
+
+      seen.push({
+        kept: await refreshing,
+        revoked: revoke?.body?.get("token"),
+      });
+    }
+
+    const kept = seen.filter((each) => each.kept);
+
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.map((each) => each.revoked)).toEqual(
+      kept.map(() => "refresh-2"),
+    );
+  });
+
   it("revokes the refresh token, then ends Canopy's session with the ID token hint", async () => {
     const h = harness();
     const { url } = await callback(h);
@@ -607,6 +1055,89 @@ describe("signOut", () => {
 });
 
 describe("errors", () => {
+  async function exchangeAnswered(answer: () => Response) {
+    const h = harness(() => answer());
+    const { url } = await callback(h);
+
+    return { h, result: h.client.handleRedirect(url) };
+  }
+
+  it("reads the OAuth shape, with any Retry-After", async () => {
+    const { result } = await exchangeAnswered(
+      () =>
+        new Response(
+          JSON.stringify({ error: "invalid_grant", error_description: "used" }),
+          { status: 400, headers: { "retry-after": "5" } },
+        ),
+    );
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "invalid_grant",
+      description: "used",
+      status: 400,
+      retryAfterSeconds: 5,
+    });
+  });
+
+  it("reads Canopy's envelope as its code, message and data", async () => {
+    const { result } = await exchangeAnswered(() =>
+      json(
+        {
+          error: {
+            statusCode: 503,
+            code: "server.unavailable",
+            message: "Try again shortly",
+            data: { region: "eu" },
+          },
+        },
+        503,
+      ),
+    );
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "server.unavailable",
+      description: "Try again shortly",
+      status: 503,
+      data: { region: "eu" },
+    });
+  });
+
+  it.each([
+    ["no error at all", {}],
+    ["an error that is neither", { error: 42 }],
+    ["an envelope without a code", { error: { message: "no" } }],
+  ])("calls %s a server_error", async (_name, body) => {
+    const { result } = await exchangeAnswered(() => json(body, 500));
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "server_error",
+      status: 500,
+    });
+  });
+
+  it("calls a failed answer that is not JSON a server_error with its status", async () => {
+    const { result } = await exchangeAnswered(
+      () => new Response("<html>Bad gateway</html>", { status: 502 }),
+    );
+    const answer = await result;
+
+    expect(answer.status === "error" && answer.error).toMatchObject({
+      code: "server_error",
+      status: 502,
+    });
+  });
+
+  it("calls a successful answer that is not JSON no answer", async () => {
+    const { result } = await exchangeAnswered(
+      () => new Response("<html>OK</html>", { status: 200 }),
+    );
+
+    await expect(result).rejects.toBeInstanceOf(CanopyConnectionError);
+  });
+
   it("names the allowed web origins when no response can be read", async () => {
     const h = harness(() => {
       throw new TypeError("Failed to fetch");

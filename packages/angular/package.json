@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Official Angular SDK for Canopy: providers, signals, a guard, an interceptor and directives over @canopy-io/browser for signing a single-page app in through Canopy's hosted login and deciding what it shows.",
   "license": "MIT",
-  "author": "Canopy Identity Inc.",
+  "author": "Canopy IO",
   "homepage": "https://github.com/canopy-identity/canopy-javascript#readme",
   "bugs": "https://github.com/canopy-identity/canopy-javascript/issues",
   "repository": {

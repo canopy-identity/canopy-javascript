@@ -477,8 +477,7 @@ The read itself is deliberately **not** cancelled: it may be shared with other r
 
 - [SDKs and Libraries](https://canopy-io.com/docs/sdks-and-libraries)
 - [Authorization caching](https://canopy-io.com/docs/authorization-caching)
-- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 
-MIT © Canopy Identity Inc.
+MIT © Canopy IO

@@ -722,6 +722,56 @@ describe("start", () => {
     expect(onSessionEnd).not.toHaveBeenCalled();
     expect(h.calls).toHaveLength(1);
   });
+
+  it.each([
+    ["a server fault", () => refusal("server.error", 500), CanopyAuthError],
+    [
+      "the per-address rate limit",
+      () =>
+        json(
+          { error: { code: "request.rate_limited", message: "Too many" } },
+          429,
+          { "retry-after": "17" },
+        ),
+      CanopyAuthError,
+    ],
+    [
+      "a proxy's page that is not JSON",
+      () =>
+        new Response("<html>Bad gateway</html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+      CanopyAuthError,
+    ],
+    [
+      "no answer at all",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      CanopyConnectionError,
+    ],
+  ])(
+    "is not signed out by %s at restore, and restores on the next call",
+    async (_name, failure, kind) => {
+      let failing = true;
+      const h = harness({
+        refresh: () => (failing ? failure() : h.session()),
+      });
+
+      await expect(
+        h.client.start({ url: "https://app.acme.test/" }),
+      ).rejects.toBeInstanceOf(kind);
+      expect(h.client.getSnapshot().status).toBe("loading");
+
+      failing = false;
+
+      expect(
+        await h.client.start({ url: "https://app.acme.test/" }),
+      ).toMatchObject({ status: "signed-in", identity: IDENTITY });
+      expect(h.routesCalled()).toEqual(["refresh", "refresh"]);
+    },
+  );
 });
 
 describe("refresh", () => {
@@ -792,6 +842,141 @@ describe("refresh", () => {
     ]);
     expect(h.client.getSnapshot().status).toBe("signed-out");
     expect(h.routesCalled()).toEqual(["login", "refresh"]);
+  });
+
+  it.each([
+    [
+      "a server fault",
+      () => refusal("server.error", 500),
+      { code: "server.error", status: 500 },
+    ],
+    [
+      "a proxy's page that is not JSON",
+      () =>
+        new Response("<html>Bad gateway</html>", {
+          status: 502,
+          headers: { "content-type": "text/html" },
+        }),
+      { code: "server_error", status: 502 },
+    ],
+    [
+      "the per-address rate limit",
+      () =>
+        json(
+          { error: { code: "request.rate_limited", message: "Too many" } },
+          429,
+          { "retry-after": "17" },
+        ),
+      { code: "request.rate_limited", status: 429, retryAfterSeconds: 17 },
+    ],
+    [
+      "a timeout",
+      () => refusal("request.timeout", 408),
+      { code: "request.timeout", status: 408 },
+    ],
+  ])(
+    "keeps the session and throws on %s, then refreshes on the next call",
+    async (_name, failure, expected) => {
+      const ended: CanopyAuthError[] = [];
+      let failing = false;
+      const h = harness(
+        { refresh: () => (failing ? failure() : h.session()) },
+        { onSessionEnd: (error) => ended.push(error) },
+      );
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      h.advance(900);
+      failing = true;
+
+      await expect(h.client.getAccessToken()).rejects.toMatchObject(expected);
+      expect(h.client.isSignedIn()).toBe(true);
+      expect(h.client.getSnapshot().status).toBe("signed-in");
+      expect(ended).toHaveLength(0);
+
+      failing = false;
+
+      expect(await h.client.getAccessToken()).toBeTruthy();
+      expect(h.routesCalled()).toEqual(["login", "refresh", "refresh"]);
+    },
+  );
+
+  it("keeps the session and throws when no answer arrives", async () => {
+    const ended: CanopyAuthError[] = [];
+    let failing = false;
+    const h = harness(
+      {
+        refresh: () => {
+          if (failing) {
+            throw new TypeError("Failed to fetch");
+          }
+
+          return h.session();
+        },
+      },
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    h.advance(900);
+    failing = true;
+
+    await expect(h.client.getAccessToken()).rejects.toBeInstanceOf(
+      CanopyConnectionError,
+    );
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(ended).toHaveLength(0);
+  });
+
+  it("calls a successful refresh answer with no access token no answer, and keeps the session", async () => {
+    const ended: CanopyAuthError[] = [];
+    let failing = false;
+    const h = harness(
+      {
+        refresh: () =>
+          failing
+            ? json({ data: { expires_in: 900, identity: IDENTITY } })
+            : h.session(),
+      },
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    failing = true;
+
+    await expect(h.client.refresh()).rejects.toBeInstanceOf(
+      CanopyConnectionError,
+    );
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(h.client.getSnapshot().status).toBe("signed-in");
+    expect(ended).toHaveLength(0);
+
+    failing = false;
+
+    expect(await h.client.getAccessToken()).toBeTruthy();
+  });
+
+  it("calls a successful refresh answer that is not JSON no answer, and keeps the session", async () => {
+    const ended: CanopyAuthError[] = [];
+    let failing = false;
+    const h = harness(
+      {
+        refresh: () =>
+          failing ? new Response("<html>OK</html>") : h.session(),
+      },
+      { onSessionEnd: (error) => ended.push(error) },
+    );
+
+    await h.client.signInWithPassword({ email: IDENTITY.email, password: "x" });
+    failing = true;
+
+    await expect(h.client.refresh()).rejects.toBeInstanceOf(
+      CanopyConnectionError,
+    );
+    expect(h.client.isSignedIn()).toBe(true);
+    expect(ended).toHaveLength(0);
   });
 });
 
@@ -3770,6 +3955,106 @@ describe("an answer that arrives after its session", () => {
         "DELETE mfa/step-up include",
         "POST change-password include",
       ]);
+    });
+  });
+
+  describe("a refresh", () => {
+    it.each([
+      ["kept", (h: ReturnType<typeof harness>) => h.session()],
+      ["refused", () => refusal("auth.refresh_token_revoked", 401)],
+    ])(
+      "keeps nothing and reports no end when %s after sign-out",
+      async (_name, response) => {
+        const ended: CanopyAuthError[] = [];
+        const refresh = later();
+        const h = harness(
+          { refresh: () => refresh.promise },
+          { onSessionEnd: (error) => ended.push(error) },
+        );
+
+        await h.client.signInWithPassword({
+          email: IDENTITY.email,
+          password: "x",
+        });
+
+        const refreshing = h.client.refresh();
+
+        await sent(h, "refresh");
+        await h.client.signOut();
+        refresh.answer(response(h));
+
+        await expect(refreshing).rejects.toMatchObject({
+          code: "session_changed",
+        });
+        expect(h.client.isSignedIn()).toBe(false);
+        expect(h.client.getSnapshot()).toMatchObject({
+          status: "signed-out",
+          error: null,
+        });
+        expect(ended).toHaveLength(0);
+      },
+    );
+
+    it("gives no token to a caller waiting on it once signed out", async () => {
+      const refresh = later();
+      const h = harness({ refresh: () => refresh.promise });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      h.advance(900);
+
+      const token = h.client.getAccessToken();
+
+      await sent(h, "refresh");
+      await h.client.signOut();
+      refresh.answer(h.session());
+
+      expect(await token).toBeNull();
+      expect(h.client.isSignedIn()).toBe(false);
+    });
+
+    it("gives a caller waiting on it the token of the sign-in that replaced its session", async () => {
+      const refresh = later();
+      const h = harness({ refresh: () => refresh.promise });
+
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+      h.advance(900);
+
+      const token = h.client.getAccessToken();
+
+      await sent(h, "refresh");
+      await h.client.signInWithPassword({
+        email: IDENTITY.email,
+        password: "x",
+      });
+
+      const signedIn = h.client.getAccessTokenClaims();
+      const stale = h.session();
+      const staleToken = await tokenOf(stale);
+
+      refresh.answer(stale);
+
+      expect(await token).not.toBe(staleToken);
+      expect(h.client.getAccessTokenClaims()).toEqual(signedIn);
+      expect(h.routesCalled()).toEqual(["login", "refresh", "login"]);
+    });
+
+    it("settles a restore answered after sign-out as signed out", async () => {
+      const refresh = later();
+      const h = harness({ refresh: () => refresh.promise });
+      const started = h.client.start({ url: "https://app.acme.test/" });
+
+      await sent(h, "refresh");
+      await h.client.signOut();
+      refresh.answer(h.session());
+
+      expect(await started).toEqual({ status: "signed-out" });
+      expect(h.client.isSignedIn()).toBe(false);
     });
   });
 

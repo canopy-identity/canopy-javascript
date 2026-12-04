@@ -46,14 +46,64 @@ export async function apiRequest(
     throw new CanopyConnectionError(url, caught);
   }
 
-  const text = await response.text();
-  const parsed: unknown = text ? JSON.parse(text) : {};
+  const parsed = await readJson(response, url);
 
   if (!response.ok) {
     throw refusalOf(response, parsed);
   }
 
   return parsed;
+}
+
+/**
+ * A response's JSON body, `{}` when it has none. A body that is not JSON (a
+ * proxy's error page) is no answer from Canopy: a failure is still a failure,
+ * `server_error` with its status, and a success is an answer that could not
+ * be read. Never a `SyntaxError`.
+ */
+export async function readJson(
+  response: Response,
+  url: string,
+): Promise<unknown> {
+  try {
+    const text = await response.text();
+
+    return text ? (JSON.parse(text) as unknown) : {};
+  } catch (caught) {
+    if (!response.ok) {
+      throw new CanopyAuthError(
+        "server_error",
+        undefined,
+        response.status,
+        retryAfterOf(response),
+      );
+    }
+
+    throw new CanopyConnectionError(url, caught);
+  }
+}
+
+/**
+ * A successful token answer, held to carrying what makes it one: an access
+ * token, as a non-empty string. One without it is an answer that could not
+ * be read, as a successful body that is not JSON is (`readJson`): nothing is
+ * kept, and a refresh is tried again on the next call.
+ */
+export function tokenAnswerOf<T extends { access_token: string }>(
+  parsed: unknown,
+  url: string,
+): T {
+  const accessToken = (parsed as { access_token?: unknown } | null)
+    ?.access_token;
+
+  if (typeof accessToken !== "string" || accessToken === "") {
+    throw new CanopyConnectionError(
+      url,
+      new TypeError("The answer carried no access token."),
+    );
+  }
+
+  return parsed as T;
 }
 
 /**
@@ -66,21 +116,29 @@ export function refusalOf(
 ): CanopyAuthError {
   const failure = (
     parsed as {
-      error?: { code?: string; message?: string; data?: unknown };
-    }
-  ).error;
-  const retryAfter = Number(response.headers.get("retry-after"));
+      error?: { code?: unknown; message?: unknown; data?: unknown } | null;
+    } | null
+  )?.error;
+  const code = failure?.code;
+  const message = failure?.message;
   const data = failure?.data;
 
   return new CanopyAuthError(
-    failure?.code ?? "server_error",
-    failure?.message,
+    typeof code === "string" ? code : "server_error",
+    typeof message === "string" ? message : undefined,
     response.status,
-    Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined,
+    retryAfterOf(response),
     typeof data === "object" && data !== null && !Array.isArray(data)
       ? (data as Record<string, unknown>)
       : undefined,
   );
+}
+
+/** A response's `Retry-After`, in seconds, when it gives a positive number of them. */
+export function retryAfterOf(response: Response): number | undefined {
+  const retryAfter = Number(response.headers.get("retry-after"));
+
+  return Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : undefined;
 }
 
 /** Any failure as one of the package's two errors. */

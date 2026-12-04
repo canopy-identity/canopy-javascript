@@ -1,3 +1,5 @@
+import { CanopyAuthError } from "./errors.js";
+
 /**
  * The refusals that mean the session itself is over, not that the call was
  * wrong: what Canopy's identity guard answers on the signed-in person's own
@@ -16,6 +18,30 @@ export const SESSION_OVER_CODES: ReadonlySet<string> = new Set([
   "auth.no_account_context",
   "auth.account_deactivated",
 ]);
+
+/**
+ * Whether a failed refresh means the session is over: Canopy answered and
+ * refused it, a `4xx` naming why other than `408` and `429`. A server fault,
+ * a rate limit, a timeout, an answer that could not be read (`server_error`),
+ * no answer at all, and a refusal the client made before sending anything
+ * pass: the refresh still stands to be tried again.
+ */
+export function refreshEndsSession(caught: unknown): caught is CanopyAuthError {
+  if (!(caught instanceof CanopyAuthError)) {
+    return false;
+  }
+
+  const status = caught.status;
+
+  return (
+    status !== undefined &&
+    status >= 400 &&
+    status < 500 &&
+    status !== 408 &&
+    status !== 429 &&
+    caught.code !== "server_error"
+  );
+}
 
 /**
  * The code of the refusal for an answer that arrived after the session it

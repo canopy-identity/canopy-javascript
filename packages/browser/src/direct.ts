@@ -19,7 +19,13 @@ import {
   type TotpEnrollmentStart,
   type TrustedDevice,
 } from "./account.js";
-import { pathSegment, refusalOf, withoutTrailingSlashes } from "./api.js";
+import {
+  pathSegment,
+  readJson,
+  refusalOf,
+  tokenAnswerOf,
+  withoutTrailingSlashes,
+} from "./api.js";
 import type { PendingStorage } from "./client.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import {
@@ -34,7 +40,11 @@ import {
   type PermissionState,
 } from "./permissions.js";
 import { randomString } from "./pkce.js";
-import { SESSION_CHANGED, SESSION_OVER_CODES } from "./session-over.js";
+import {
+  refreshEndsSession,
+  SESSION_CHANGED,
+  SESSION_OVER_CODES,
+} from "./session-over.js";
 import {
   CROSS_SITE_COOKIE,
   crossSiteRefusal,
@@ -508,7 +518,10 @@ export class CanopyDirectClient {
    * just come back from, or restores the session and then claims a social
    * account link's code for it; otherwise restores the session with one refresh,
    * which the API answers from its cookie. Settles to signed in or signed
-   * out: no cookie, or a refused one, is an ordinary signed-out. A session
+   * out: no cookie, or a refused one, is an ordinary signed-out. A restore
+   * that could not finish (no answer, a server fault, a rate limit, a
+   * timeout, an answer that is not JSON) rejects with its error and settles
+   * nothing, so the next call tries again. A session
    * the page's server holds is never refreshed here: with no return to
    * redeem, this settles on what the client already knows.
    *
@@ -567,18 +580,31 @@ export class CanopyDirectClient {
       } catch (caught) {
         if (
           caught instanceof CanopyAuthError &&
-          caught.code !== CROSS_SITE_COOKIE
+          caught.code === CROSS_SITE_COOKIE
         ) {
+          this.#setSnapshot("signed-out", caught);
+
+          throw caught;
+        }
+
+        // No cookie, or a refused one, is an ordinary signed-out. A restore
+        // that could not finish (no answer, a server fault, a rate limit)
+        // settles nothing, so a brief fault at page load is never read as
+        // signed out, and the next call tries again.
+        if (refreshEndsSession(caught)) {
           this.#setSnapshot("signed-out", null);
 
           return { status: "signed-out" };
         }
 
-        if (caught instanceof CanopyAuthError) {
-          this.#setSnapshot("signed-out", caught);
+        // A sign-out or a sign-in settled the session while the restore was
+        // answered: what it settled on stands, read below.
+        if (
+          !(caught instanceof CanopyAuthError) ||
+          caught.code !== SESSION_CHANGED
+        ) {
+          throw caught;
         }
-
-        throw caught;
       }
     }
 
@@ -1261,7 +1287,9 @@ export class CanopyDirectClient {
   /**
    * A current access token for `Authorization: Bearer`, refreshed first when
    * it is within the leeway of expiring; concurrent callers share one
-   * refresh. `null` when nobody is signed in or the session has ended.
+   * refresh. `null` when nobody is signed in or the session has ended. A
+   * refresh that could not finish (no answer, a server fault, a rate limit)
+   * throws its error and keeps the session, so the next call tries again.
    */
   async getAccessToken(): Promise<string | null> {
     this.#assertTokenHere();
@@ -1274,8 +1302,17 @@ export class CanopyDirectClient {
       try {
         await this.refresh();
       } catch (caught) {
-        if (caught instanceof CanopyAuthError) {
+        if (!this.#session) {
           return null;
+        }
+
+        // The refresh was asked for a session a new sign-in has since
+        // replaced: the token wanted is the new session's.
+        if (
+          caught instanceof CanopyAuthError &&
+          caught.code === SESSION_CHANGED
+        ) {
+          return this.getAccessToken();
         }
 
         throw caught;
@@ -1287,8 +1324,12 @@ export class CanopyDirectClient {
 
   /**
    * Renew the access token from the API's cookie now. Concurrent calls share
-   * one request. A refused refresh ends the session in memory and calls
-   * `onSessionEnd`.
+   * one request. A refresh Canopy refuses ends the session in memory and
+   * calls `onSessionEnd`. One that could not finish (no answer, a server
+   * fault, a rate limit, a timeout, an answer that could not be read) throws
+   * and keeps the session, to be tried again. One answered after the session
+   * it was asked for ended or was replaced (a sign-out, a new sign-in) keeps
+   * nothing, ends nothing and is refused with the code `session_changed`.
    */
   refresh(): Promise<void> {
     if (this.#serverHeld) {
@@ -1811,26 +1852,36 @@ export class CanopyDirectClient {
   async #refresh(): Promise<void> {
     const previous = this.#session;
     const generation = this.#generation;
+    const mark = this.#sessionMark();
+    const stillHeld = () =>
+      generation === this.#generation && mark === this.#sessionMark();
+
+    let answer: SessionAnswer;
 
     try {
       const { data } = await this.#call("refresh", { body: {}, cookie: true });
 
-      if (generation === this.#generation) {
-        this.#keep(data as SessionAnswer);
-      }
+      answer = tokenAnswerOf<SessionAnswer>(data, this.#url("refresh"));
     } catch (caught) {
-      if (
-        caught instanceof CanopyAuthError &&
-        caught.code !== CROSS_SITE_COOKIE &&
-        previous &&
-        generation === this.#generation
-      ) {
+      if (!stillHeld()) {
+        throw sessionChangedDuringRefresh();
+      }
+
+      if (refreshEndsSession(caught) && previous) {
         this.#ended(caught);
         this.#onSessionEnd?.(caught);
       }
 
       throw caught;
     }
+
+    // Asked for a session that has since ended or been replaced (a
+    // sign-out, a new sign-in): the answer is not this session's to keep.
+    if (!stillHeld()) {
+      throw sessionChangedDuringRefresh();
+    }
+
+    this.#keep(answer);
   }
 
   /**
@@ -2337,22 +2388,14 @@ export class CanopyDirectClient {
       };
     }
 
-    const parsed = await jsonOf(response);
+    const parsed = await readJson(response, url);
 
     if (!response.ok) {
-      throw refusalOf(response, parsed ?? {});
-    }
-
-    if (parsed === undefined && response.status !== 204) {
-      throw new CanopyAuthError(
-        "server_error",
-        `${url} answered with something other than JSON.`,
-        response.status,
-      );
+      throw refusalOf(response, parsed);
     }
 
     return {
-      data: (parsed as { data?: unknown } | undefined)?.data,
+      data: (parsed as { data?: unknown } | null)?.data,
       body: parsed,
       etag: response.headers.get("etag"),
       notModified: false,
@@ -2454,26 +2497,20 @@ function signedIn(identity: DirectIdentity): SignInStep & {
 }
 
 /** The body as JSON; `{}` when empty, `undefined` when it is not JSON. */
-async function jsonOf(response: Response): Promise<unknown> {
-  const text = await response.text();
-
-  if (!text) {
-    return {};
-  }
-
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return undefined;
-  }
-}
-
 function hasReturn(url: URL): boolean {
   const params = url.searchParams;
 
   return (
     params.has("state") &&
     (params.has("sso_token") || params.has("link_code") || params.has("error"))
+  );
+}
+
+/** The refusal of a refresh answered after the session it was asked for. */
+function sessionChangedDuringRefresh(): CanopyAuthError {
+  return new CanopyAuthError(
+    SESSION_CHANGED,
+    "The session ended or was replaced while this refresh was answered: its answer was not kept.",
   );
 }
 
