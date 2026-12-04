@@ -1,5 +1,12 @@
 # @canopy-io/node
 
+## 0.29.1
+
+### Patch Changes
+
+- 6a3947f: The package's author and the licence's copyright holder are named Canopy IO. Nothing a caller writes changes.
+- 428beca: The generated API types follow Canopy's documents as now published. The error body's type declares `data`, the optional object some refusals carry (a version mismatch's `current` and `attempted_version`, a plan limit's `dimension` and `limit`), which the API already sent. Whole numbers are declared as integers in the documents and real decimals as doubles; in TypeScript both stay `number`. Nothing a caller writes changes.
+
 ## 0.29.0
 
 ### Minor Changes

@@ -1,5 +1,15 @@
 # @canopy-io/react
 
+## 0.3.1
+
+### Patch Changes
+
+- 6a3947f: The package's author and the licence's copyright holder are named Canopy IO. Nothing a caller writes changes.
+- Updated dependencies [6a3947f]
+- Updated dependencies [6be9bd2]
+- Updated dependencies [3968953]
+  - @canopy-io/browser@0.7.2
+
 ## 0.3.0
 
 ### Minor Changes

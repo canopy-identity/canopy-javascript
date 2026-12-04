@@ -1,5 +1,14 @@
 # @canopy-io/nestjs
 
+## 0.10.1
+
+### Patch Changes
+
+- 6a3947f: The package's author and the licence's copyright holder are named Canopy IO. Nothing a caller writes changes.
+- Updated dependencies [6a3947f]
+- Updated dependencies [428beca]
+  - @canopy-io/node@0.29.1
+
 ## 0.10.0
 
 ### Minor Changes
