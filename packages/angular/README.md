@@ -235,7 +235,6 @@ These checks decide what a page shows. Your API still verifies the access token 
 
 - [Hosted Login for single-page apps](https://canopy-io.com/docs/authentication/hosted-login#single-page-and-mobile-apps)
 - [Direct API](https://canopy-io.com/docs/authentication/direct-api)
-- [Changelog](./CHANGELOG.md): the package is pre-1.0, so a minor version may carry a breaking change. Read the entry before upgrading.
 
 ## License
 
