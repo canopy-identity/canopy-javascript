@@ -8684,6 +8684,32 @@ export interface components {
              */
             expire_previous?: "now" | "window";
         };
+        OAuthClientIosAppResponseDto: {
+            /**
+             * @description The Apple developer team ID that signs the app.
+             * @example A1B2C3D4E5
+             */
+            team_id: string;
+            /**
+             * @description The app's bundle ID.
+             * @example com.example.app
+             */
+            bundle_id: string;
+        };
+        OAuthClientAndroidAppResponseDto: {
+            /**
+             * @description The app's package name.
+             * @example com.example.app
+             */
+            package_name: string;
+            /**
+             * @description The SHA-256 fingerprint of each certificate that may sign the app, in capitals.
+             * @example [
+             *       "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"
+             *     ]
+             */
+            sha256_cert_fingerprints: string[];
+        };
         OAuthClientCreatedResponseDto: {
             /** @description The client record's id. No route takes it in its path: the single-client routes take `client_id`. */
             id: string;
@@ -8721,6 +8747,10 @@ export interface components {
             invite_redirect_url?: string | null;
             /** @description The route in the client's application that starts a sign-in (OpenID Connect `initiate_login_uri`), offered as **Sign in** on hosted pages that end with nothing to return to. */
             initiate_login_uri?: string | null;
+            /** @description The iOS app this client is, which the Environment's custom auth domain names in its `apple-app-site-association` file. Null where the client names none, and for every client that is not public. */
+            ios_app: components["schemas"]["OAuthClientIosAppResponseDto"] | null;
+            /** @description The Android app this client is, which the Environment's custom auth domain names in its `assetlinks.json` file. Null where the client names none, and for every client that is not public. */
+            android_app: components["schemas"]["OAuthClientAndroidAppResponseDto"] | null;
             is_active: boolean;
             /**
              * @description `developer`: managed here. `organization`: an integration its organization created from its own routes; it is managed there too.
@@ -8761,6 +8791,32 @@ export interface components {
             /** @description Client secret — shown only once. Null for a public client, which has none. */
             client_secret: string | null;
         };
+        IosAppDto: {
+            /**
+             * @description The Apple developer team ID that signs the app: ten capital letters and digits, shown under Membership details in the Apple Developer account.
+             * @example A1B2C3D4E5
+             */
+            team_id: string;
+            /**
+             * @description The app's bundle ID, in reverse-domain form: letters, digits and hyphens in two or more parts joined by periods.
+             * @example com.example.app
+             */
+            bundle_id: string;
+        };
+        AndroidAppDto: {
+            /**
+             * @description The app's package name (its application ID), in reverse-domain form: two or more parts joined by periods, each starting with a letter and holding letters, digits and underscores.
+             * @example com.example.app
+             */
+            package_name: string;
+            /**
+             * @description The SHA-256 fingerprint of each certificate that may sign the app: 32 bytes in hex separated by colons, as `keytool` and the Play Console print them. An app distributed by Google Play names two, its upload key and the app signing key Play re-signs it with. Stored in capitals, each once.
+             * @example [
+             *       "14:6D:E9:83:C5:73:06:50:D8:EE:B9:95:2F:34:FC:64:16:A0:83:42:E6:1D:BE:A8:8A:04:96:B2:3F:CF:44:E5"
+             *     ]
+             */
+            sha256_cert_fingerprints: string[];
+        };
         CreateOAuthClientDto: {
             name: string;
             /**
@@ -8793,6 +8849,10 @@ export interface components {
             invite_redirect_url?: string;
             /** @description The route in your application that starts a sign-in (OpenID Connect `initiate_login_uri`): it should send the person to Canopy's `/oauth/authorize`. Canopy's hosted pages that end with nothing to return to, such as an accepted invitation or a verified email, offer it as **Sign in**. Absolute `http` or `https` URL. */
             initiate_login_uri?: string;
+            /** @description A public client only: the iOS app this client is. While the Environment has a custom auth domain, that domain's `apple-app-site-association` file names the app, so iOS returns a sign-in to it through an `https` address and offers it the domain's passkeys. Any other client answers `400` (`oauth.phone_app_requires_public_client`). */
+            ios_app?: components["schemas"]["IosAppDto"];
+            /** @description A public client only: the Android app this client is. While the Environment has a custom auth domain, that domain's `assetlinks.json` file names the app, so Android verifies its `https` links and offers it the domain's passkeys. A client may name an iOS app, an Android app or both. Any other client answers `400` (`oauth.phone_app_requires_public_client`). */
+            android_app?: components["schemas"]["AndroidAppDto"];
         };
         OAuthClientResponseDto: {
             /** @description The client record's id. No route takes it in its path: the single-client routes take `client_id`. */
@@ -8831,6 +8891,10 @@ export interface components {
             invite_redirect_url?: string | null;
             /** @description The route in the client's application that starts a sign-in (OpenID Connect `initiate_login_uri`), offered as **Sign in** on hosted pages that end with nothing to return to. */
             initiate_login_uri?: string | null;
+            /** @description The iOS app this client is, which the Environment's custom auth domain names in its `apple-app-site-association` file. Null where the client names none, and for every client that is not public. */
+            ios_app: components["schemas"]["OAuthClientIosAppResponseDto"] | null;
+            /** @description The Android app this client is, which the Environment's custom auth domain names in its `assetlinks.json` file. Null where the client names none, and for every client that is not public. */
+            android_app: components["schemas"]["OAuthClientAndroidAppResponseDto"] | null;
             is_active: boolean;
             /**
              * @description `developer`: managed here. `organization`: an integration its organization created from its own routes; it is managed there too.
@@ -8892,6 +8956,10 @@ export interface components {
             invite_redirect_url?: string | null;
             /** @description The route in your application that starts a sign-in (OpenID Connect `initiate_login_uri`): it should send the person to Canopy's `/oauth/authorize`. Canopy's hosted pages that end with nothing to return to, such as an accepted invitation or a verified email, offer it as **Sign in**. Absolute `http` or `https` URL; `null` clears it. */
             initiate_login_uri?: string | null;
+            /** @description A public client only: the iOS app this client is, replaced whole. While the Environment has a custom auth domain, that domain's `apple-app-site-association` file names the app. `null` removes it. Any other client answers `400` (`oauth.phone_app_requires_public_client`). */
+            ios_app?: components["schemas"]["IosAppDto"] | null;
+            /** @description A public client only: the Android app this client is, replaced whole. While the Environment has a custom auth domain, that domain's `assetlinks.json` file names the app. `null` removes it. Any other client answers `400` (`oauth.phone_app_requires_public_client`). */
+            android_app?: components["schemas"]["AndroidAppDto"] | null;
             /** @description Changes to the branding this client carries over its Environment's, in the shape of a branding change: a setting set here is the client's own, `null` for a setting returns it to the Environment's, and a setting left out keeps what the client holds. `null` for the whole value returns every setting to the Environment's. A sign-in this client starts wears the result on the hosted pages and in the emails it sends. A web client only: a machine client answers `400` (`oauth.machine_client_branding_invalid`). `page_template` and `page_template_sources` belong to the Environment and answer `400` here (`oauth.client_page_template_invalid`). Needs the `hosted_page_customization` plan feature to set. */
             branding?: components["schemas"]["UpdateEnvironmentBrandingDto"] | null;
         };
@@ -43881,7 +43949,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -43892,7 +43960,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "POST"
@@ -44354,7 +44422,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -44365,7 +44433,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), or a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}",
                      *         "method": "PATCH"
