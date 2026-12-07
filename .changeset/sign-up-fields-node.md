@@ -1,0 +1,5 @@
+---
+"@canopy-io/node": patch
+---
+
+The generated API types carry an Environment's sign-up fields. The Environment's stored branding (the new `EnvironmentStoredBrandingDto`) and its effective branding now include `signup_fields`, the questions the sign-up form asks, in order, each a `SignupFieldResponseDto` with `key`, `type`, `required`, `label`, `help_text`, `person_can_see`, `person_can_edit`, `choices`, `max_length`, `min`, `max`, `pattern` and `pattern_message`. A branding change takes `signup_fields` as a list of `SignupFieldInputDto`. An identity carries the person's answers in `profile`: on its detail, and optionally when it is created or updated. The `identity.created` and `identity.updated` webhook events name the answered or changed fields in `profile_fields`, without the answers. A branding preview and a preview link carry `note` (`self_signup_off`, `no_required_field` or `null`), saying when the page drawn is one a real visitor does not meet. No operation was added or removed.
