@@ -26,9 +26,11 @@ import {
 } from "./account-form.js";
 import type {
   CanopyDirectClient,
+  CustomSignupField,
   DirectAuthConfig,
   DirectAuthText,
   DirectSessionSnapshot,
+  SignupField,
 } from "./direct.js";
 import { CanopyAuthError } from "./errors.js";
 
@@ -73,6 +75,15 @@ const WORDING: Record<string, string> = {
   "authHosted.mfaManage.removeFactor.passkey_subtitle":
     'Verify your identity to remove "{{label}}".',
   "authHosted.mfaManage.account.length": "Use {{min}} to {{max}} characters.",
+  "authHosted.mfaManage.profile.details_detail":
+    "The details {{app}} keeps about you.",
+  "authHosted.mfaManage.profile.locked":
+    "{{app}} manages this, so it can't be changed here.",
+  "authHosted.mfaManage.profile.footer_unsaved":
+    "{count, plural, =1 {# unsaved change} other {# unsaved changes}}",
+  "authHosted.mfaManage.profile.footer_refused":
+    "{count, plural, =1 {Fix # field to save} other {Fix # fields to save}}",
+  "authHosted.fields.limit": "Up to {{max}} characters",
 };
 
 function text(language = "en"): DirectAuthText {
@@ -80,7 +91,10 @@ function text(language = "en"): DirectAuthText {
     language,
     direction: "ltr",
     texts: new Proxy(WORDING, {
-      get: (target, key: string) => target[key] ?? `T(${key})`,
+      // A field's own wording is served only where the Environment wrote it.
+      get: (target, key: string) =>
+        target[key] ??
+        (key.startsWith("signupFields.") ? undefined : `T(${key})`),
       has: () => true,
     }),
     refusals: {},
@@ -115,6 +129,12 @@ function config(): DirectAuthConfig {
     product_display_name: "Acme",
     languages: ["en", "fr"],
     default_language: "en",
+    signup_fields: [
+      { key: "first_name", type: "built_in", required: true },
+      { key: "last_name", type: "built_in", required: false },
+      { key: "email", type: "built_in", required: true },
+      { key: "password", type: "built_in", required: true },
+    ],
   };
 }
 
@@ -145,6 +165,7 @@ function profile(overrides: Partial<AccountProfile> = {}): AccountProfile {
     has_password: true,
     email_managed_by_sso: false,
     name_managed: false,
+    profile: {},
     version: 3,
     created_at: "2026-01-01T00:00:00Z",
     ...overrides,
@@ -266,11 +287,12 @@ function fakeClient(setup: Setup = {}) {
     getSecurity: answer(() => security(setup.security)),
     getProfile: answer(() => profile(setup.profile)),
     updateProfile: vi.fn(
-      (update: { firstName: string; lastName: string; version: number }) =>
+      (update: { firstName?: string; lastName?: string; version: number }) =>
         Promise.resolve(
           profile({
-            first_name: update.firstName,
-            last_name: update.lastName,
+            ...setup.profile,
+            first_name: update.firstName ?? "Ada",
+            last_name: update.lastName ?? "Lovelace",
             version: update.version + 1,
           }),
         ),
@@ -366,14 +388,12 @@ const BUTTON_CLASSES = new Set([
   "hp-button--secondary",
   // The confirm pages' submit (security-page.ts, `variant: "danger"`).
   "hp-button--danger",
-  // The profile's Save beside a field (`field()`'s `edit`, `small: true`).
+  // The save bar's Discard and Save (`saveBar()`, `small: true`).
   "hp-button--small",
   // A copy button once it has copied (the kit script adds it).
   "hp-button--done",
   // The show-password toggle (`field()`'s `reveal`); `.hp-show` resets it.
   "hp-show",
-  // A profile field's pencil (`field()`'s `edit`); `.hp-edit__toggle` resets it.
-  "hp-edit__toggle",
   // The method rows (`methodRows()`); `.hp-method` resets it.
   "hp-method",
   // A row menu item that posts (`rowMenu()`); `.hp-menu__item` resets it.
@@ -384,15 +404,14 @@ const BUTTON_CLASSES = new Set([
 ]);
 
 /**
- * The classes the kit draws only on a `<button>` (`field()`'s reveal and
- * edit toggle, `methodRows()`, `socialButtons()`, `copyButton()` once it has
+ * The classes the kit draws only on a `<button>` (`field()`'s reveal,
+ * `methodRows()`, `socialButtons()`, `copyButton()` once it has
  * copied): an `<a>` carrying one is a control drawn as a link where the
  * hosted page draws a button. `hp-link`, `hp-button` and `hp-menu__item` are
  * drawn on both, so a class cannot say which a control should be.
  */
 const BUTTON_ONLY_CLASSES = new Set([
   "hp-show",
-  "hp-edit__toggle",
   "hp-method",
   "hp-button--social",
   "hp-button--done",
@@ -848,8 +867,89 @@ describe("what the person may do", () => {
   });
 });
 
+/** The Environment's own fields, one of each kind, and one the person may see and not change. */
+const OWN_FIELDS: SignupField[] = [
+  { key: "first_name", type: "built_in", required: true },
+  { key: "last_name", type: "built_in", required: false },
+  { key: "email", type: "built_in", required: true },
+  { key: "password", type: "built_in", required: true },
+  ownField({
+    key: "team",
+    type: "dropdown",
+    label: "Team",
+    choices: [
+      { value: "ops", label: "Operations" },
+      { value: "eng", label: "Engineering" },
+    ],
+  }),
+  ownField({
+    key: "bio",
+    type: "long_text",
+    label: "About you",
+    max_length: 200,
+  }),
+  ownField({ key: "seats", type: "number", label: "Seats", min: 1, max: 50 }),
+  ownField({
+    key: "news",
+    type: "checkbox",
+    label: "Send me news",
+    required: false,
+  }),
+  ownField({
+    key: "plan",
+    type: "short_text",
+    label: "Plan",
+    person_can_edit: false,
+  }),
+  ownField({
+    key: "notes",
+    type: "short_text",
+    label: "Notes",
+    person_can_see: false,
+  }),
+];
+
+function ownField(
+  overrides: Partial<CustomSignupField> &
+    Pick<CustomSignupField, "key" | "type" | "label">,
+): CustomSignupField {
+  return {
+    required: false,
+    help_text: null,
+    max_length: null,
+    min: null,
+    max: null,
+    pattern: null,
+    pattern_message: null,
+    choices: null,
+    person_can_see: true,
+    person_can_edit: true,
+    ...overrides,
+  };
+}
+
+function withOwnFields(client: FakeClient): FakeClient {
+  client.getConfig.mockResolvedValue({
+    ...config(),
+    signup_fields: OWN_FIELDS,
+  });
+
+  return client;
+}
+
+/** A button by its text, hidden or not. */
+function control(label: string): HTMLButtonElement | undefined {
+  return Array.from(root().querySelectorAll("button")).find(
+    (each) => each.textContent?.trim() === label,
+  );
+}
+
+function saveBarNote(): string {
+  return root().querySelector(".hp-save-bar__note")?.textContent ?? "";
+}
+
 describe("the profile", () => {
-  it("reads the profile and draws the names behind their pencils", async () => {
+  it("reads the profile and draws the names to edit in one form ending in the save bar", async () => {
     const client = fakeClient();
 
     await mount(client);
@@ -864,32 +964,107 @@ describe("the profile", () => {
     );
 
     expect(first?.value).toBe("Ada");
-    expect(first?.readOnly).toBe(true);
-    expect(root().querySelectorAll(".hp-edit")).toHaveLength(2);
+    expect(first?.readOnly).toBe(false);
+    expect(first?.maxLength).toBe(100);
+    expect(first?.getAttribute("data-hp-saved")).toBe("Ada");
+    // The names share a row, and no per-field pencil is drawn.
     expect(
-      root().querySelector(".hp-edit__toggle")?.getAttribute("aria-label"),
-    ).toBe(M("profile.edit_first"));
+      root().querySelector(".hp-pair input[name=last_name]"),
+    ).not.toBeNull();
+    expect(root().querySelector(".hp-edit")).toBeNull();
+    expect(root().querySelector("form")?.hasAttribute("data-hp-fields")).toBe(
+      true,
+    );
+    expect(root().querySelector(".hp-save-bar")?.className).toBe(
+      "hp-save-bar hp-save-bar--clean",
+    );
+    expect(saveBarNote()).toBe(M("profile.footer_plain"));
+    expect(control(M("profile.save"))?.hidden).toBe(true);
+    expect(control(M("profile.discard"))?.hidden).toBe(true);
+    // With only the names on the list, there is no details section.
+    expect(root().textContent).not.toContain(M("profile.details_title"));
   });
 
-  it("saves the name at the version it was read at", async () => {
+  it("counts unsaved changes, and says so once they are undone", async () => {
+    await mount(fakeClient(), { initialScreen: "profile" });
+
+    fill("first_name", "Augusta");
+
+    expect(saveBarNote()).toBe("1 unsaved change");
+    expect(root().querySelector(".hp-save-bar")?.className).toBe(
+      "hp-save-bar hp-save-bar--unsaved",
+    );
+    expect(control(M("profile.save"))?.hidden).toBe(false);
+
+    fill("last_name", "King");
+
+    expect(saveBarNote()).toBe("2 unsaved changes");
+
+    fill("first_name", "Ada");
+    fill("last_name", "Lovelace");
+
+    expect(saveBarNote()).toBe(M("profile.footer_clean"));
+    expect(control(M("profile.save"))?.hidden).toBe(true);
+  });
+
+  it("discards the changes made, back to what is saved", async () => {
     const client = fakeClient();
 
     await mount(client, { initialScreen: "profile" });
-
-    (root().querySelector(".hp-edit__toggle") as HTMLButtonElement).click();
     fill("first_name", "Augusta");
-    root().querySelector("form")?.requestSubmit();
-    await settle();
+    await press(M("profile.discard"));
+
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="first_name"]')?.value,
+    ).toBe("Ada");
+    expect(saveBarNote()).toBe(M("profile.footer_plain"));
+    expect(client.updateProfile).not.toHaveBeenCalled();
+  });
+
+  it("saves the names at the version it was read at, and says it saved", async () => {
+    const client = fakeClient();
+
+    await mount(client, { initialScreen: "profile" });
+    fill("first_name", " Augusta ");
+    await press(M("profile.save"));
 
     expect(client.updateProfile).toHaveBeenCalledWith({
       firstName: "Augusta",
       lastName: "Lovelace",
+      profile: {},
       version: 3,
     });
-    expect(alertText()).toBe(M("profile.saved"));
+    expect(root().querySelector(".hp-save-bar")?.className).toBe(
+      "hp-save-bar hp-save-bar--saved",
+    );
+    expect(saveBarNote()).toBe(M("profile.footer_saved"));
+    expect(
+      root()
+        .querySelector<HTMLInputElement>('input[name="first_name"]')
+        ?.getAttribute("data-hp-saved"),
+    ).toBe("Augusta");
   });
 
-  it("says when the name changed somewhere else, and shows the current one", async () => {
+  it("says Saving on the button while the save is out", async () => {
+    const client = fakeClient();
+    let finish: (value: AccountProfile) => void = () => undefined;
+
+    client.updateProfile.mockReturnValueOnce(
+      new Promise<AccountProfile>((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await mount(client, { initialScreen: "profile" });
+    fill("first_name", "Augusta");
+    control(M("profile.save"))?.click();
+
+    expect(control(M("profile.saving"))).toBeDefined();
+
+    finish(profile({ first_name: "Augusta", version: 4 }));
+    await settle();
+  });
+
+  it("says when the profile changed somewhere else, and shows it as it now stands", async () => {
     const client = fakeClient();
 
     client.updateProfile.mockRejectedValueOnce(
@@ -897,8 +1072,7 @@ describe("the profile", () => {
     );
     await mount(client, { initialScreen: "profile" });
     fill("first_name", "Augusta");
-    root().querySelector("form")?.requestSubmit();
-    await settle();
+    await press(M("profile.save"));
 
     expect(client.getProfile).toHaveBeenCalledTimes(2);
     expect(alertText()).toBe(M("profile.conflict"));
@@ -907,32 +1081,198 @@ describe("the profile", () => {
     );
   });
 
-  it("asks for a first name before saving", async () => {
+  it("shows each refused field's reason beside it, keeping what was typed", async () => {
     const client = fakeClient();
 
+    client.updateProfile.mockRejectedValueOnce(
+      new CanopyAuthError(
+        "auth.signup_fields_invalid",
+        undefined,
+        400,
+        undefined,
+        {
+          fields: [{ key: "first_name", code: "required" }],
+        },
+      ),
+    );
     await mount(client, { initialScreen: "profile" });
     fill("first_name", " ");
-    root().querySelector("form")?.requestSubmit();
-    await settle();
+    await press(M("profile.save"));
 
-    expect(client.updateProfile).not.toHaveBeenCalled();
     expect(root().querySelector(".hp-field-error")?.textContent).toBe(
-      M("profile.first_required"),
+      "T(authHosted.fields.firstNameRequired)",
     );
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="first_name"]')?.value,
+    ).toBe(" ");
+    expect(root().querySelector(".hp-save-bar")?.className).toBe(
+      "hp-save-bar hp-save-bar--refused",
+    );
+    expect(saveBarNote()).toBe("Fix 1 field to save");
+    expect(control(M("profile.save"))?.hidden).toBe(false);
     expect(document.activeElement?.getAttribute("name")).toBe("first_name");
   });
 
-  it("shows a managed name read-only, with no way to save it", async () => {
+  it("says the fields changed when a refusal names one the page does not draw", async () => {
+    const client = fakeClient();
+
+    client.updateProfile.mockRejectedValueOnce(
+      new CanopyAuthError(
+        "auth.signup_fields_invalid",
+        undefined,
+        400,
+        undefined,
+        {
+          fields: [{ key: "gone", code: "not_asked" }],
+        },
+      ),
+    );
+    await mount(client, { initialScreen: "profile" });
+    fill("first_name", "Augusta");
+    await press(M("profile.save"));
+
+    expect(alertText()).toBe(M("profile.fields_changed"));
+    // What was typed stays, counted as unsaved, with Save offered again.
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="first_name"]')?.value,
+    ).toBe("Augusta");
+    expect(saveBarNote()).toBe("1 unsaved change");
+    expect(control(M("profile.save"))?.hidden).toBe(false);
+    expect(control(M("profile.discard"))?.hidden).toBe(false);
+  });
+
+  it("draws the Environment's own fields the person may see, each by its type", async () => {
+    const client = withOwnFields(
+      fakeClient({
+        profile: { profile: { team: "eng", bio: "Hi", seats: 4, plan: "Pro" } },
+      }),
+    );
+
+    await mount(client, { initialScreen: "profile" });
+
+    expect(root().textContent).toContain(M("profile.details_title"));
+    expect(root().textContent).toContain("The details Acme keeps about you.");
+
+    const team = root().querySelector<HTMLSelectElement>(
+      'select[name="profile[team]"]',
+    );
+
+    expect(team?.value).toBe("eng");
+    expect(team?.getAttribute("data-hp-saved")).toBe("eng");
+    expect(
+      root().querySelector<HTMLTextAreaElement>('textarea[name="profile[bio]"]')
+        ?.value,
+    ).toBe("Hi");
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="profile[seats]"]')
+        ?.value,
+    ).toBe("4");
+    expect(
+      root()
+        .querySelector<HTMLInputElement>('input[name="profile[news]"]')
+        ?.getAttribute("data-hp-saved"),
+    ).toBe("false");
+
+    // A field the person may see and not change: read-only, sent under no
+    // name, with the line saying who may.
+    const plan = root().querySelector<HTMLInputElement>(
+      `#${root().querySelector("label[for$='field_plan']")?.getAttribute("for") ?? "none"}`,
+    );
+
+    expect(plan?.value).toBe("Pro");
+    expect(plan?.readOnly).toBe(true);
+    expect(plan?.hasAttribute("name")).toBe(false);
+    expect(root().querySelector(".hp-locked")?.textContent).toContain(
+      "Acme manages this, so it can't be changed here.",
+    );
+    // A field the person may not see is not on the page.
+    expect(root().querySelector('[name="profile[notes]"]')).toBeNull();
+  });
+
+  it("sends every field the person may change, by its type", async () => {
+    const client = withOwnFields(
+      fakeClient({ profile: { profile: { bio: "Hi", plan: "Pro" } } }),
+    );
+
+    await mount(client, { initialScreen: "profile" });
+
+    const team = root().querySelector<HTMLSelectElement>(
+      'select[name="profile[team]"]',
+    ) as HTMLSelectElement;
+
+    team.value = "ops";
+    team.dispatchEvent(new Event("change", { bubbles: true }));
+    fill("profile[seats]", " 12 ");
+
+    const bio = root().querySelector<HTMLTextAreaElement>(
+      'textarea[name="profile[bio]"]',
+    ) as HTMLTextAreaElement;
+
+    bio.value = "";
+    bio.dispatchEvent(new Event("input", { bubbles: true }));
+    await press(M("profile.save"));
+
+    expect(client.updateProfile).toHaveBeenCalledWith({
+      firstName: "Ada",
+      lastName: "Lovelace",
+      // An optional box never answered and left alone is not an answer; an
+      // emptied text takes the answer away; the locked field is not sent.
+      profile: { team: "ops", bio: null, seats: 12 },
+      version: 3,
+    });
+  });
+
+  it("sends a box once answered, ticked or not", async () => {
+    const client = withOwnFields(
+      fakeClient({ profile: { profile: { news: true } } }),
+    );
+
+    await mount(client, { initialScreen: "profile" });
+
+    const news = root().querySelector<HTMLInputElement>(
+      'input[name="profile[news]"]',
+    ) as HTMLInputElement;
+
+    expect(news.checked).toBe(true);
+    news.click();
+
+    expect(saveBarNote()).toBe("1 unsaved change");
+
+    await press(M("profile.save"));
+
+    expect(client.updateProfile.mock.calls[0]?.[0]).toMatchObject({
+      profile: { news: false },
+    });
+  });
+
+  it("shows a managed name read-only, and still saves the other fields without it", async () => {
+    const client = withOwnFields(
+      fakeClient({ profile: { name_managed: true } }),
+    );
+
+    await mount(client, { initialScreen: "profile" });
+
+    expect(root().querySelector('input[name="first_name"]')).toBeNull();
+    expect(
+      root().querySelector(".hp-body > .hp-section__detail")?.textContent,
+    ).toBe(M("profile.managed"));
+
+    fill("profile[seats]", "3");
+    await press(M("profile.save"));
+
+    expect(client.updateProfile).toHaveBeenCalledWith({
+      profile: { seats: 3 },
+      version: 3,
+    });
+  });
+
+  it("draws no form when there is nothing the person may change", async () => {
     await mount(fakeClient({ profile: { name_managed: true } }), {
       initialScreen: "profile",
     });
 
     expect(root().querySelector("form")).toBeNull();
-    expect(root().querySelector(".hp-edit")).toBeNull();
-    expect(
-      root().querySelector<HTMLInputElement>('input[name="first_name"]')
-        ?.readOnly,
-    ).toBe(true);
+    expect(root().querySelector(".hp-save-bar")).toBeNull();
     expect(
       root().querySelector(".hp-body > .hp-section__detail")?.textContent,
     ).toBe(M("profile.managed"));

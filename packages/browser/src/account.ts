@@ -5,6 +5,7 @@
  * as `GET config` and the organizations list are.
  */
 import { pathSegment } from "./api.js";
+import type { SignupAnswer, SignupAnswers, SignupField } from "./direct.js";
 import { CanopyAuthError } from "./errors.js";
 import { SESSION_CHANGED } from "./session-over.js";
 import {
@@ -26,8 +27,14 @@ export interface AccountProfile {
   has_password: boolean;
   /** The organization's SSO connection manages the address: it cannot be changed here. */
   email_managed_by_sso: boolean;
-  /** The name is managed elsewhere: `updateProfile` is refused. */
+  /** The name is managed elsewhere: `updateProfile` is refused a name. */
   name_managed: boolean;
+  /**
+   * The person's answers to the Environment's own sign-up fields they may
+   * see, by key. A field with no answer is left out. The fields themselves
+   * are the configuration's `signup_fields`.
+   */
+  profile: SignupAnswers;
   /** Send it back with `updateProfile`, which is refused when someone saved since. */
   version: number;
   created_at: string;
@@ -175,6 +182,14 @@ export interface InvitationInfo {
    */
   requires_sso: boolean;
   /**
+   * What accepting asks a new person (`intent: "activate"`), in order, as
+   * the configuration lists a sign-up's: `email` and `password`, the names
+   * where the invitation's Environment asks them, and its own fields the
+   * person may see. Both names for an invitation into no Environment.
+   * `null` for every other intent, which asks none of them.
+   */
+  signup_fields: SignupField[] | null;
+  /**
    * Whether the person signed in with this client is the invited one, read
    * from the access token sent with the request: present only when someone
    * is signed in and their token holds.
@@ -305,13 +320,18 @@ export class AccountCalls {
   }
 
   async updateProfile(update: {
-    firstName: string;
-    lastName: string;
+    firstName?: string;
+    lastName?: string;
+    profile?: Record<string, SignupAnswer | null>;
     version: number;
   }): Promise<AccountProfile> {
     const { data } = await this.#deps.self("me", {
       method: "PATCH",
-      body: { first_name: update.firstName, last_name: update.lastName },
+      body: {
+        first_name: update.firstName,
+        last_name: update.lastName,
+        profile: update.profile,
+      },
       ifMatch: String(update.version),
     });
 

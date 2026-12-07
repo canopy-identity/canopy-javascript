@@ -1,4 +1,9 @@
-import type { DirectAuthText } from "./direct.js";
+import type {
+  CustomSignupField,
+  DirectAuthText,
+  SignupField,
+  SignupFieldProblem,
+} from "./direct.js";
 // Through the main entry, as `sign-in-form.ts` explains.
 import { CanopyAuthError } from "./index.js";
 
@@ -102,6 +107,142 @@ export class Words {
       text: sentence ?? this.get("authHosted.common.genericError"),
     };
   }
+}
+
+/**
+ * A list of sign-up fields as the form's language reads it: each field of
+ * the Environment's own with the wording its text holds for that language
+ * (`signupFields.<key>.*`), and the field's own where it holds none.
+ */
+export function localizeSignupFields(
+  fields: readonly SignupField[],
+  words: Words,
+): SignupField[] {
+  const own = (key: string, fallback: string): string =>
+    words.text.texts[key] ?? fallback;
+
+  return fields.map((field) => {
+    if (field.type === "built_in") {
+      return { ...field };
+    }
+
+    const prefix = `signupFields.${field.key}`;
+
+    return {
+      ...field,
+      label: own(`${prefix}.label`, field.label),
+      help_text:
+        field.help_text === null
+          ? null
+          : own(`${prefix}.helpText`, field.help_text),
+      pattern_message:
+        field.pattern_message === null
+          ? null
+          : own(`${prefix}.patternMessage`, field.pattern_message),
+      choices:
+        field.choices?.map((choice) => ({
+          value: choice.value,
+          label: own(`${prefix}.choices.${choice.value}`, choice.label),
+        })) ?? null,
+    };
+  });
+}
+
+/** Numbers as `language` writes them: 5,000 or 5.000 or 5 000. */
+export function numberFormat(language: string): (value: number) => string {
+  try {
+    const format = new Intl.NumberFormat(language, {
+      maximumFractionDigits: 20,
+    });
+
+    return (value) => format.format(value);
+  } catch {
+    return (value) => String(value);
+  }
+}
+
+/**
+ * What a refused field says beside it, in the form's own words, as the
+ * hosted pages word each refusal code. A pattern the customer wrote a
+ * sentence for says theirs.
+ */
+export function signupProblemText(
+  words: Words,
+  field: SignupField,
+  problem: SignupFieldProblem,
+): string {
+  const tx = (key: string, vars?: Vars): string =>
+    words.get(`authHosted.fields.${key}`, vars);
+  const number = numberFormat(words.text.language);
+  const custom = field.type === "built_in" ? null : field;
+
+  switch (problem.code) {
+    case "required":
+      if (field.key === "first_name") {
+        return tx("firstNameRequired");
+      }
+
+      if (field.key === "last_name") {
+        return tx("lastNameRequired");
+      }
+
+      if (custom?.type === "dropdown") {
+        return tx("requiredChoice");
+      }
+
+      return custom?.type === "checkbox" ? tx("requiredCheck") : tx("required");
+    case "too_long":
+      return tx("tooLong", {
+        max: number(problem.max_length ?? custom?.max_length ?? 0),
+      });
+    case "not_a_number":
+      return tx("notANumber");
+    case "too_low":
+    case "too_high":
+      if (custom && custom.min !== null && custom.max !== null) {
+        return tx("numberBetween", {
+          min: number(custom.min),
+          max: number(custom.max),
+        });
+      }
+
+      return problem.code === "too_low"
+        ? tx("numberMin", { min: number(problem.min ?? custom?.min ?? 0) })
+        : tx("numberMax", { max: number(problem.max ?? custom?.max ?? 0) });
+    case "not_a_choice":
+      return tx("notAChoice");
+    case "not_one_line":
+      return tx("oneLine");
+    case "pattern":
+      return custom?.pattern_message ?? tx("format");
+    default:
+      return tx("format");
+  }
+}
+
+/** The line under a number field that states its range, where it has one. */
+export function signupRangeText(
+  words: Words,
+  field: CustomSignupField,
+): string | undefined {
+  const number = numberFormat(words.text.language);
+
+  if (field.min !== null && field.max !== null) {
+    return words.get("authHosted.fields.rangeBetween", {
+      min: number(field.min),
+      max: number(field.max),
+    });
+  }
+
+  if (field.min !== null) {
+    return words.get("authHosted.fields.rangeMin", { min: number(field.min) });
+  }
+
+  if (field.max !== null) {
+    return words.get("authHosted.fields.rangeMax", { max: number(field.max) });
+  }
+
+  return undefined;
 }
 
 /** The language a subtag list asks for, matched to what the Environment offers. */

@@ -78,6 +78,7 @@ const FORWARDED: Forwarded[] = [
     route: "login/mfa-enroll/webauthn/verify",
     session: "none",
   },
+  { method: "POST", route: "login/profile", session: "none" },
   { method: "POST", route: "register", session: "none" },
   { method: "POST", route: "mfa/challenge/totp", session: "none" },
   { method: "POST", route: "mfa/challenge/recovery-code", session: "none" },

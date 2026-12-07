@@ -90,6 +90,8 @@ await direct.start();
 form.unmount();
 ```
 
+The sign-up screen asks what the Environment's `signup_fields` lists, in its order and in the form's language, each field drawn as its kind with its error beside it; a checkbox label's `[words](https://address)` is drawn as a link that opens in a new tab. When a sign-in must finish the person's profile, the form asks for the missing answers before `onSignedIn`, after showing any recovery codes that came with it.
+
 The form does not navigate after a sign-in: `onSignedIn` decides what follows; the form clears what was typed and shows its sign-in screen again until the app replaces the page. The rest of the app reads the session from the same `direct` client.
 
 The form does not depend on the app calling `start()`: while the client's session is still unknown, it calls the shared `start()` itself and draws once the session is known, with no second refresh when the app has called it too. With `session: "server"`, that sends nothing. The app still calls `start()` to get the result of a social or SSO return and to restore the session before its own first read. A form that opens with someone already signed in shows its sign-in screen, offers no passkey from the email field, and calls nothing back.
@@ -100,7 +102,7 @@ Pass `organization` (an organization's id) to sign straight into it, by every wa
 
 ## Embedded account form
 
-`mountAccount` draws Canopy's account screens inside an element of your page, through the Direct API, for the person signed in there: the hosted security pages, in the Environment's words, languages and styles. It shows what the person may do and nothing else: an action they cannot take is not drawn.
+`mountAccount` draws Canopy's account screens inside an element of your page, through the Direct API, for the person signed in there: the hosted security pages, in the Environment's words, languages and styles. It shows what the person may do and nothing else: an action they cannot take is not drawn. Its Profile tab is one form, as on the hosted page: the name, and the Environment's own fields the person may see, a field they may not change shown read-only with the line saying so. It saves them together, at the version it read, from one save bar that counts the unsaved changes and offers **Discard** and **Save**.
 
 The setup is the sign-in form's. If you offer linking social accounts, the page that holds the form must also be one of the Environment's **Redirect URLs**.
 
@@ -142,7 +144,50 @@ The form reads what each screen needs when it opens, and after each change reads
 - `start()` restores the session on a page load and finishes a social or SSO return. Calls share one run, so the form on the page (which calls it too while the session is unknown) and the app never restore twice. With a form on the page, mount the form first: the two share one redemption. A return this browser did not start answers `state_mismatch`, and the session is restored as on any page load, so a crafted link cannot make the page look signed out.
 - `getAccessToken()`, `subscribe()` and `signOut()` work as on the Hosted Login client. With `session: "server"`, `signOut()` asks that server to end the session (`POST <baseUrl>/v1/identity/auth/logout`) and `getAccessToken()` throws `server_held_session`; an account call with nobody signed in is refused with `login_required` and sends nothing. In either mode, an account call refused because the session is over (`login_required`, `auth.invalid_token`, `auth.missing_token`, `auth.no_account_context`, `auth.account_deactivated`) ends the session in the client, as a refused refresh does: memory and the step-up proof are dropped and `onSessionEnd` is called once. The call is not retried: the token is refreshed before a call when it is within `refreshLeewaySeconds` of expiring. A sign-in, an organization switch or a step-up that answers after the session ended (a sign-out, every session revoked, a refused refresh) is not kept: it is refused with `session_changed`, the client stays signed out, and a session the late sign-in opened is signed out with one `logout` call. There is no ID token: `getIdentity()` returns who signed in, `getClaims()` and `getAccessTokenClaims()` both return the access token's claims, and `getSnapshot()` is `{ status, claims, identity, error }`.
 - A method for each Direct API step (`signInWithPassword`, `signUp`, `verifyMfaCode` and the rest), for a form of your own.
+- **Sign-up fields.** `getConfig().signup_fields` is what the Environment asks at sign-up, in order: the built-in `first_name`, `last_name`, `email` and `password` where it holds them, and its own fields (`short_text`, `long_text`, `number`, `dropdown`, `checkbox`). `signUp({ email, password, firstName, lastName, profile })` sends a name only where the list holds it, and the answers to its own fields in `profile`, by key. A refusal is `400 auth.signup_fields_invalid` (`SIGNUP_FIELDS_INVALID`); `signupFieldProblems(error)` returns each refused field with its code (`required`, `too_long`, `too_high`, `not_a_choice`, `pattern` and the rest), to show beside it.
+- **Finishing a profile.** When the list asks for something a person signing in has not answered, any way in (a second factor included) answers `{ status: "profile-completion-required", completionToken, fields, expiresAt, identity, recoveryCodes }` and opens no session. Ask exactly `fields`, then `completeProfile({ completionToken, firstName, lastName, profile })`, which answers like a sign-in step, `deviceRemembered` included. A refused answer leaves the sign-in held: send again with the same token. After `expiresAt`, or once used, the token is refused with `401 auth.profile_completion_invalid`: the person signs in again. Show `recoveryCodes` when present: they are the only copy.
 - The browser is sent only to an `https:` address, or to `http:` on `localhost`, `127.0.0.1` or `[::1]` for local development: a social or SSO start, and a link's provider page, anywhere else is refused with `insecure_redirect` and the page stays where it is. An id or a provider put into a request's path (`revokeSession`, `removeMfaFactor`, `revokeTrustedDevice`, `unlinkSocialAccount`, `linkSocialAccount`, `signInWithSocial`, `signInWithSso`) that is empty, `.` or `..`, or holds a slash or a backslash, throws a `TypeError` and sends nothing.
+
+A form of your own that asks the Environment's fields, and finishes a sign-in held for them:
+
+```ts
+import {
+  signupFieldProblems,
+  type CanopyDirectClient,
+  type SignInStep,
+  type SignupAnswers,
+} from "@canopy-io/browser";
+
+async function signIn(
+  direct: CanopyDirectClient,
+  email: string,
+  password: string,
+  askFor: (
+    step: SignInStep & { status: "profile-completion-required" },
+  ) => Promise<SignupAnswers>,
+): Promise<SignInStep> {
+  let step = await direct.signInWithPassword({ email, password });
+
+  while (step.status === "profile-completion-required") {
+    // Ask step.fields, only the ones owed (after showing step.recoveryCodes, when present).
+    const answers = await askFor(step);
+
+    try {
+      step = await direct.completeProfile({
+        completionToken: step.completionToken,
+        profile: answers,
+      });
+    } catch (caught) {
+      // A refused answer leaves the sign-in held: show each beside its field, and ask again.
+      if (signupFieldProblems(caught).length === 0) {
+        throw caught;
+      }
+    }
+  }
+
+  return step;
+}
+```
 
 **Embedded form** (`mountSignIn(element, options)`, from `@canopy-io/browser/sign-in-form`)
 
@@ -161,7 +206,7 @@ The options (`MountSignInOptions`):
 | `onSignedIn`     | `(step: SignedInStep) => void`       | No                                                  | None                                                                                | Someone signed in. The form does not navigate; the app decides what follows.                                                                    |
 | `onScreenChange` | `(screen: SignInScreen) => void`     | No                                                  | None                                                                                | The form moved to another screen.                                                                                                               |
 
-Without a `client`, or a `publishableKey` and a `baseUrl`, `mountSignIn` throws a `TypeError`. `SignInScreen` names each screen as its hosted page is: `login`, `register`, `verify-first`, `verify-email`, `forgot-password`, `reset-password`, `mfa-challenge`, `mfa-enroll`, `mfa-enrollment-codes` or `accept-invite`.
+Without a `client`, or a `publishableKey` and a `baseUrl`, `mountSignIn` throws a `TypeError`. `SignInScreen` names each screen as its hosted page is: `login`, `register`, `verify-first`, `verify-email`, `forgot-password`, `reset-password`, `mfa-challenge`, `mfa-enroll`, `mfa-enrollment-codes`, `finish-profile` or `accept-invite`.
 
 The handle `mountSignIn` returns (`SignInFormHandle`):
 
@@ -248,14 +293,14 @@ await direct.stepUpWithTotp(code);
 await direct.regenerateRecoveryCodes();
 ```
 
-- **Profile:** `getProfile()`, and `updateProfile({ firstName, lastName, version })` with the `version` the profile carried, which is refused with `409` when someone saved since. The identity the client holds follows the profile either call answers with, so `getIdentity()` and the session snapshot show a new name, or a new address after an email change, with no request of their own.
+- **Profile:** `getProfile()`, whose `profile` holds the person's answers to the Environment's own sign-up fields by key, and `updateProfile({ firstName, lastName, profile, version })` with the `version` the profile carried, sent as `If-Match` and refused with `409 version_mismatch` when someone saved since. Every part but `version` is optional: send the names only where they may change (`name_managed` false), and in `profile` only the fields the person may change (`person_can_edit`), `null` taking an answer away. A refused answer is `400 auth.signup_fields_invalid`, read with `signupFieldProblems(error)`. The identity the client holds follows the profile either call answers with, so `getIdentity()` and the session snapshot show a new name, or a new address after an email change, with no request of their own.
 - **Password and email:** `changePassword({ currentPassword, newPassword })`, `setPassword(newPassword)` for a person with none, `requestEmailChange({ newEmail, currentPassword })` and `confirmEmailChange(code)`.
 - **Sessions:** `listSessions({ page, take })`, `revokeSession(id)`, `revokeOtherSessions()` and `revokeAllSessions()`. Ending every session ends this one too: memory is cleared and `onSessionEnd` is called with the code `session_revoked`.
 - **Second factors:** `listMfaFactors()`, `startTotpEnrollment()` then `verifyTotpEnrollment({ enrollmentToken, code, label })`, `addSecurityKey({ label })`, `addSignInPasskey({ label })`, `removeMfaFactor(id)` and `regenerateRecoveryCodes()`. A first second factor answers with recovery codes: show them once.
 - **Trusted devices:** `listTrustedDevices()`, `revokeTrustedDevice(id)` and `revokeAllTrustedDevices()`.
 - **What the screen may offer:** `getSecurity()` names the second factors the person can add, whether they can set or change a password or the email, the step-up proofs they can give in the order to offer them, and the providers they can link.
 - **Linked accounts:** `listLinkedAccounts()`, `linkSocialAccount(provider, { returnUrl, returnTo, currentPassword })` and `unlinkSocialAccount(id, { currentPassword })`. Linking sends the browser to the provider and back to `returnUrl`, one of the Environment's **Redirect URLs**, with a single-use `link_code` (or an `error`) and the `state` this browser sent. Nothing is linked yet: `start()` checks `state` as it does a sign-in's (a return this browser did not start is refused with `state_mismatch` and the code is sent nowhere), takes the return out of the address bar, restores the session as on any page load, and then claims the code for the person signed in (`POST social-links/complete`, through the page's server with `session: "server"`), so a link finishes only for the person who started it. It answers `{ status: "linked", provider, returnTo }`, or `{ status: "error", error, returnTo, provider }` with Canopy's refusal (`social.link_code_invalid`, `social.link_code_not_yours`, `social.link_taken`, `social.provider_already_linked` and the rest), the `error` the return carried, or `login_required` when nobody is signed in any more, which sends nothing. `handleRedirect()` does the same, restoring the session first only when none is in memory.
-- **Invitations:** `getInvitation(token)` and `acceptInvitation({ token, firstName, lastName, password })`. While the invited person is signed in here, their session proves who they are and no password is needed.
+- **Invitations:** `getInvitation(token)`, whose `signup_fields` is what accepting an `activate` invitation asks, and `acceptInvitation({ token, firstName, lastName, profile, password })`. While the invited person is signed in here, their session proves who they are and no password is needed.
 - **Emailed links:** `checkEmailVerificationLink(token)` and `checkPasswordResetLink(token)` say what a link would do without spending it, and `resendVerificationLink(token)` mails a new one in place of an expired one.
 - **Organizations:** `switchOrganization(id)` moves the session into another of the person's organizations and answers like a sign-in step, a second factor included.
 

@@ -161,7 +161,7 @@ export interface paths {
         put?: never;
         /**
          * Create an identity
-         * @description Creates a single identity in the active Application's current Environment, optionally assigning an initial role at a node in the same request (`role_id` + `node_id`). Email is normalized (lower-cased, trimmed) and must be unique within the Account — a duplicate returns `409`; passwords are hashed with argon2id and screened against HaveIBeenPwned, so a breached password returns `400`. On the public API a `password_hash` from another system (`password_hash_algorithm`: `bcrypt`, `argon2id`, `pbkdf2_sha256` or `scrypt`) is stored as it is and verified that way at sign-in; the first sign-in that proves it re-hashes to argon2id and runs the breach check, sending a breached password to reset. Returns the created identity with profile metadata only (the password is never echoed).
+         * @description Creates a single identity in the active Application's current Environment, optionally assigning an initial role at a node in the same request (`role_id` + `node_id`). Email is normalized (lower-cased, trimmed) and must be unique within the Account — a duplicate returns `409`; passwords are hashed with argon2id and screened against HaveIBeenPwned, so a breached password returns `400`. On the public API a `password_hash` from another system (`password_hash_algorithm`: `bcrypt`, `argon2id`, `pbkdf2_sha256` or `scrypt`) is stored as it is and verified that way at sign-in; the first sign-in that proves it re-hashes to argon2id and runs the breach check, sending a breached password to reset. `profile` sets the person's answers to the Environment's sign-up fields, each checked against its field; a wrong one returns `400` (`identity.profile_invalid`). Returns the created identity with profile metadata only (the password is never echoed).
          */
         post: operations["ApiIdentitiesController_createIdentity"];
         delete?: never;
@@ -221,7 +221,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk-create identities
-         * @description Creates many identities in one request as a partial-success operation: each row is processed independently, so per-row validation, duplicate-email (`409`), and breached-password (`400`) failures fold into a `failures` array instead of aborting the batch. Returns `200` when every row succeeds and `207 Multi-Status` when any row fails, with `successes` and `failures` keyed by request index; same-batch duplicate emails are reported as per-row conflicts. Authorization is evaluated once up front. Supply an `Idempotency-Key` header to make retries safe — a replayed key returns the original result rather than re-creating rows.
+         * @description Creates many identities in one request as a partial-success operation: each row is processed independently, so per-row validation, duplicate-email (`409`), breached-password (`400`), and refused `profile` answer (`400 identity.profile_invalid`) failures fold into a `failures` array instead of aborting the batch. Returns `200` when every row succeeds and `207 Multi-Status` when any row fails, with `successes` and `failures` keyed by request index; same-batch duplicate emails are reported as per-row conflicts. Authorization is evaluated once up front. Supply an `Idempotency-Key` header to make retries safe — a replayed key returns the original result rather than re-creating rows.
          */
         post: operations["ApiIdentitiesController_bulkCreateIdentities"];
         delete?: never;
@@ -253,7 +253,7 @@ export interface paths {
         head?: never;
         /**
          * Update an identity
-         * @description Updates an identity's mutable profile fields (`first_name`, `last_name`, `metadata`) in the current Environment. `email` and `external_id` are immutable here — `external_id` is owned by the SSO/SCIM provisioning path and cannot be re-pointed through this endpoint. The account-wide `is_active` switch is not settable from an Environment; to cut off access here, remove the identity from the Environment. Returns the updated identity and writes an `identity.updated` audit row. Returns `404` when the identity has no membership in this Environment.
+         * @description Updates an identity's mutable profile fields (`first_name`, `last_name`, `metadata`, `locale`) and its answers to the Environment's sign-up fields (`profile`) in the current Environment. `metadata` is replaced whole; `profile` changes only the answers it names, and a wrong one returns `400` (`identity.profile_invalid`). `email` and `external_id` are immutable here — `external_id` is owned by the SSO/SCIM provisioning path and cannot be re-pointed through this endpoint. The account-wide `is_active` switch is not settable from an Environment; to cut off access here, remove the identity from the Environment. Returns the updated identity and writes an `identity.updated` audit row, which names the fields whose answer changed and never the answers. Returns `404` when the identity has no membership in this Environment.
          */
         patch: operations["ApiIdentitiesController_updateIdentity"];
         trace?: never;
@@ -267,7 +267,7 @@ export interface paths {
         };
         /**
          * Get identity detail with role assignments
-         * @description Returns an enriched view of a single identity in the current Environment: profile fields plus `email_verified`, `metadata`, the identity's role assignments resolved to role and node names, and `social_links`, the social provider accounts it signs in with. Also returns `can_manage`, reflecting whether the calling principal holds `identity.manage` in this Application. Returns `404` when the identity has no membership in this Environment.
+         * @description Returns an enriched view of a single identity in the current Environment: profile fields plus `email_verified`, `metadata`, `profile` (the person's answers to the Environment's sign-up fields, by field key), the identity's role assignments resolved to role and node names, and `social_links`, the social provider accounts it signs in with. Also returns `can_manage`, reflecting whether the calling principal holds `identity.manage` in this Application. Returns `404` when the identity has no membership in this Environment.
          */
         get: operations["ApiIdentitiesController_getIdentityDetail"];
         put?: never;
@@ -2715,7 +2715,7 @@ export interface paths {
         };
         /**
          * Get an Environment's branding
-         * @description Returns the Environment's branding: the values the customer set (`branding`, null where unset) beside the effective result every hosted page and the organization admin portal render (`effective`: product name, logo and dark logo, favicon, the color scheme, the primary, background, text and card colors and their dark counterparts, the layout, the background style with its gradient colors and image, the panel's heading, text and image, the corner radius, card style and card shadow, the heading and body fonts, support, terms and privacy links, the header, notice and footer content as the pages show it, the wording of any reworded texts (`text_overrides`), and whether the attribution mark stays). The color scheme (`light`), the layout (`card`), the background style (`color`), the primary color, the corner radius (`medium`), the card style (`border`) and the card shadow (`soft`) have defaults; every other unset field is `null`. `brand_removal_available` says whether the Account's plan removes the attribution mark, and `customization_available` whether it carries hosted page customization: without it `effective` reads the color scheme as `light`, the dark colors and dark logo as `null`, the layout as `card`, the background style as `color`, the gradient colors, images and panel as `null`, the text and card colors as `null`, the corner radius as `medium`, the card style as `border`, the card shadow as `soft` and the heading and body fonts as `null`, the header, notice and footer content as `null` and `text_overrides` as empty, whatever is stored.
+         * @description Returns the Environment's branding: the values the customer set (`branding`, null where unset) beside the effective result every hosted page and the organization admin portal render (`effective`: product name, logo and dark logo, favicon, the color scheme, the primary, background, text and card colors and their dark counterparts, the layout, the background style with its gradient colors and image, the panel's heading, text and image, the corner radius, card style and card shadow, the heading and body fonts, support, terms and privacy links, the header, notice and footer content as the pages show it, the wording of any reworded texts (`text_overrides`), and whether the attribution mark stays). The color scheme (`light`), the layout (`card`), the background style (`color`), the primary color, the corner radius (`medium`), the card style (`border`) and the card shadow (`soft`) have defaults; every other unset field is `null`. `brand_removal_available` says whether the Account's plan removes the attribution mark, and `customization_available` whether it carries hosted page customization: without it `effective` reads the color scheme as `light`, the dark colors and dark logo as `null`, the layout as `card`, the background style as `color`, the gradient colors, images and panel as `null`, the text and card colors as `null`, the corner radius as `medium`, the card style as `border`, the card shadow as `soft` and the heading and body fonts as `null`, the header, notice and footer content as `null`, `text_overrides` as empty and `signup_fields` as the stored list's built-in fields alone. `signup_fields` is the sign-up form's fields in order: `email` and `password`, with `first_name` and `last_name` where the customer asks them, each with `type` `built_in`, beside the fields the customer added, each with its key, type, label and rules.
          */
         get: operations["ApiBrandingController_getBranding"];
         put?: never;
@@ -2725,7 +2725,7 @@ export interface paths {
         head?: never;
         /**
          * Change an Environment's branding
-         * @description Sets the Environment's branding. Every field is optional and stands on its own: send only what you want to change, send `null` to clear a field (the primary color then returns to the default blue). The product name shows in the browser tab, as the logo's alt text and in place of a missing logo; the logo shows at the top and the favicon in the tab; the primary color drives buttons and links, and the hover, link and focus shades are derived from it; the background color paints the page behind the card; the text and card colors set the card and what is written on it, with secondary text, lines and field borders derived from the pair; the color scheme chooses the light look, the dark look or whichever the visitor's device asks for, and the dark colors and dark logo describe the dark look, each with a default; the layout is one centred card or a split page with a panel beside the card, which holds a heading, a short text and an image; the background style paints the background color, a two-color gradient or an image behind the card; the corner radius rounds the card, its panels, fields and buttons together; the card style gives the card a border or none, and the card shadow sets the shadow under it; the body font sets the text and the heading font the headings, each a curated font from the fonts list or the https URL of a WOFF2 file, with the system font behind it; the support, terms and privacy links show as "Need help?", "Terms" and "Privacy" under every hosted page; `header_html`, `notice_html` and `footer_html` place your own content in a bar across the top of the page, above the card and under it, kept to links, paragraphs, bold, italics, line breaks, lists and images with https addresses, everything else being removed when it is saved, so the response shows what was kept; `text_overrides` rewords the hosted page texts the text keys list names, one text at a time; `custom_css` is your own CSS for hosted pages, applied after every other setting, which may set the published `--hp-*` tokens and style the published `hp-*` classes, and is refused when it loads a file from anywhere (`@import`, `@font-face`, `url()`), selects on a field's `value` or does not parse. Returns `400` (`request.validation_failed`) for a malformed value, an image field whose address is not shaped like an image upload of its kind included, or `branding.image_not_uploaded` for an upload's address on another host or one Canopy does not store, and `403` (`plan_feature_unavailable`) when the request sets `custom_css`, `color_scheme`, `logo_dark_url`, a dark color, `layout`, `background_style`, a gradient color, a background or panel image, `panel_heading`, `panel_text`, a text in `text_overrides`, `header_html`, `notice_html`, `footer_html`, `text_color`, `surface_color`, `corner_radius`, `card_style`, `card_shadow`, `heading_font` or `body_font` and the Account's plan does not include hosted page customization; clearing one with `null` is always allowed. Emits `environment.branding_updated`, which records the fields that changed.
+         * @description Sets the Environment's branding. Every field is optional and stands on its own: send only what you want to change, send `null` to clear a field (the primary color then returns to the default blue). The product name shows in the browser tab, as the logo's alt text and in place of a missing logo; the logo shows at the top and the favicon in the tab; the primary color drives buttons and links, and the hover, link and focus shades are derived from it; the background color paints the page behind the card; the text and card colors set the card and what is written on it, with secondary text, lines and field borders derived from the pair; the color scheme chooses the light look, the dark look or whichever the visitor's device asks for, and the dark colors and dark logo describe the dark look, each with a default; the layout is one centred card or a split page with a panel beside the card, which holds a heading, a short text and an image; the background style paints the background color, a two-color gradient or an image behind the card; the corner radius rounds the card, its panels, fields and buttons together; the card style gives the card a border or none, and the card shadow sets the shadow under it; the body font sets the text and the heading font the headings, each a curated font from the fonts list or the https URL of a WOFF2 file, with the system font behind it; the support, terms and privacy links show as "Need help?", "Terms" and "Privacy" under every hosted page; `header_html`, `notice_html` and `footer_html` place your own content in a bar across the top of the page, above the card and under it, kept to links, paragraphs, bold, italics, line breaks, lists and images with https addresses, everything else being removed when it is saved, so the response shows what was kept; `text_overrides` rewords the hosted page texts the text keys list names, one text at a time; `custom_css` is your own CSS for hosted pages, applied after every other setting, which may set the published `--hp-*` tokens and style the published `hp-*` classes, and is refused when it loads a file from anywhere (`@import`, `@font-face`, `url()`), selects on a field's `value` or does not parse; `signup_fields` is the sign-up form's fields in order, the built-in `email` and `password`, `first_name` and `last_name` where you ask them, and up to 20 fields of your own (short text, long text, dropdown, checkbox or number), sent as the whole list, with `null` returning to `email` and `password` alone, and the label, help text, pattern message and choices of a field reworded for a language in `text_overrides` under `signupFields.<key>.*`; a field's key and type are fixed once it exists, and leaving a field out of the list removes it. Returns `400` (`request.validation_failed`) for a malformed value, an image field whose address is not shaped like an image upload of its kind included, or `branding.image_not_uploaded` for an upload's address on another host or one Canopy does not store, and `403` (`plan_feature_unavailable`) when the request sets `custom_css`, `color_scheme`, `logo_dark_url`, a dark color, `layout`, `background_style`, a gradient color, a background or panel image, `panel_heading`, `panel_text`, a text in `text_overrides`, `header_html`, `notice_html`, `footer_html`, `text_color`, `surface_color`, `corner_radius`, `card_style`, `card_shadow`, `heading_font` or `body_font`, or a `signup_fields` list that adds or changes a field of your own or moves a field in a list that holds one, and the Account's plan does not include hosted page customization; the built-in fields are every plan's to add, remove, require and order; clearing one with `null` is always allowed. A refused `signup_fields` answers `400` (`branding.signup_fields_invalid`) with the field named. Emits `environment.branding_updated`, which records the fields that changed, and for the sign-up fields `environment.signup_field_added`, `environment.signup_field_changed` and `environment.signup_field_removed`, one for each field by its key and type, and `environment.signup_fields_reordered`.
          */
         patch: operations["ApiBrandingController_updateBranding"];
         trace?: never;
@@ -2759,7 +2759,7 @@ export interface paths {
         };
         /**
          * List the hosted pages and emails a preview can render
-         * @description Lists every hosted page, the embedded sign-in form's email verification code screen (`form-verify`, which no route serves), and every customer email the branding preview can render, in the order to show them: each with its `id`, its `kind` (`page` or `email`), the `group` it sits in, its `title`, and its states. Each state has an `id`, a `label` and `sample`: `false` for `YourPage`, the first state of the sign-in and sign-up pages, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names, and `true` for every other state, which shows sample data, the same in every Environment. An email has one state, `default`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
+         * @description Lists every hosted page, the embedded sign-in form's email verification code screen (`form-verify`, which no route serves), and every customer email the branding preview can render, in the order to show them: each with its `id`, its `kind` (`page` or `email`), the `group` it sits in, its `title`, and its states. Each state has an `id`, a `label` and `sample`: `false` for a state drawn from the Environment's own settings, and `true` for every other state, which shows sample data, the same in every Environment. The states drawn from the Environment are `YourPage`, the first state of the sign-in and sign-up pages, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names, the sign-up page drawn as if self sign-up were on; `YourPage`, the first state of Finish your profile, which asks the fields the Environment's sign-up fields would have a person who has answered nothing owe; and `YourProfile` on the security page, listed before its sample Profile states, which shows the Profile tab with the Environment's sign-up fields. The last two follow the sign-up fields in `branding` before they are saved. An email has one state, `default`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
          */
         get: operations["ApiBrandingController_getPreviewPages"];
         put?: never;
@@ -2799,7 +2799,7 @@ export interface paths {
         };
         /**
          * List the hosted page and email texts whose wording can be changed
-         * @description Lists the texts on hosted pages and in emails that `text_overrides` can reword: the headings, labels, button labels and helper text of the sign-in, sign-up, account recovery, email verification, invitation, multi-factor challenge and sign-out pages and of the embedded sign-in form's email verification code screen, and the subject, heading, main sentence and button of the verification, password reset, sign-in code, two-step verification code, change confirmation and invitation emails. Each entry has the `key` an override names it by, its `locale`, the `page` or email it shows on, by the preview list's `id`, with its title and a `preview_state` that shows it, a plain `name`, its `kind`, its `default` wording, the `placeholders` an override must keep, and its `max_length`. Wording that tells a person what happened to their account (errors, refusals, expiry notices, warnings, and the security notice emails) is not listed and cannot be changed. Read this list before writing `text_overrides`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
+         * @description Lists the texts on hosted pages and in emails that `text_overrides` can reword: the headings, labels, button labels and helper text of the sign-in, sign-up, account recovery, email verification, invitation, multi-factor challenge and sign-out pages and of the embedded sign-in form's email verification code screen, the subject, heading, main sentence and button of the verification, password reset, sign-in code, two-step verification code, change confirmation and invitation emails, and the label, help text, pattern message and choices of each sign-up field the Environment added (`signupFields.<key>.label`, `.helpText`, `.patternMessage` and `.choices.<value>`), whose `default` in every language is the wording the field was saved with. Each entry has the `key` an override names it by, its `locale`, the `page` or email it shows on, by the preview list's `id`, with its title and a `preview_state` that shows it, a plain `name`, its `kind`, its `default` wording, the `placeholders` an override must keep, and its `max_length`. Wording that tells a person what happened to their account (errors, refusals, expiry notices, warnings, and the security notice emails) is not listed and cannot be changed. Read this list before writing `text_overrides`. Returns `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
          */
         get: operations["ApiBrandingController_getTextKeys"];
         put?: never;
@@ -2821,7 +2821,7 @@ export interface paths {
         put?: never;
         /**
          * Preview a hosted page or email in a branding
-         * @description Renders one hosted page, in one of its states, or one customer email, in the Environment's branding with the unsaved changes in `branding` laid over it, so a branding change can be checked before it is saved. Nothing is saved, and no session or person is involved. The sign-in and sign-up pages open on `YourPage`, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names; every other state shows sample data, the same in every Environment. `page` and `state` are ids from the preview list, and `scheme` renders a page in its light or its dark look whatever the color scheme. Returns the whole HTML document, which works without scripts. Returns `400` (`branding.preview_page_unknown`) for a page or state that does not exist, `validation` for a malformed branding value, or `branding.image_not_uploaded` for an image field that holds anything but an uploaded image, and `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization. `language` renders it in one of the languages Canopy writes the pages in, with the wording `text_overrides` holds for that language; left out, English.
+         * @description Renders one hosted page, in one of its states, or one customer email, in the Environment's branding with the unsaved changes in `branding` laid over it, so a branding change can be checked before it is saved. Nothing is saved, and no session or person is involved. The sign-in and sign-up pages open on `YourPage`, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names; the sign-up page is drawn as if self sign-up were on, so it can be built before self sign-up is switched on, and the answer's `note` is `self_signup_off` while it is off. Finish your profile opens on `YourPage` too, which asks the fields the Environment's sign-up fields would have a person who has answered nothing owe, and the security page offers `YourProfile`, the Profile tab with the Environment's sign-up fields; both follow the sign-up fields in `branding` before they are saved. Every other state shows sample data, the same in every Environment. `page` and `state` are ids from the preview list, and `scheme` renders a page in its light or its dark look whatever the color scheme. Returns the whole HTML document, which works without scripts. Returns `400` (`branding.preview_page_unknown`) for a page or state that does not exist, `validation` for a malformed branding value, or `branding.image_not_uploaded` for an image field that holds anything but an uploaded image, and `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization. `language` renders it in one of the languages Canopy writes the pages in, with the wording `text_overrides` holds for that language; left out, English.
          */
         post: operations["ApiBrandingController_preview"];
         delete?: never;
@@ -2841,7 +2841,7 @@ export interface paths {
         put?: never;
         /**
          * Make a link that opens a hosted page in a branding
-         * @description Makes a link that opens one hosted page, in one of its states, in the Environment's branding with the unsaved changes in `branding` laid over it, so a person can see a look in their own browser before it is saved. Takes what the preview takes; `page` must be a hosted page, not an email. Nothing is saved. The sign-in and sign-up pages open on `YourPage`, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names; every other state shows sample data, the same in every Environment. The link opens for two minutes, on the API's own origin; open it in a browser rather than reading it, and make a new one once it has expired. The page runs with `sandbox allow-scripts` and `form-action 'none'`, so its forms submit nowhere and a page template's scripts reach no cookie or storage. Returns `400` (`branding.preview_link_page_unknown`) for a page or state that is not a hosted page's, `validation` for a malformed branding value, or `branding.image_not_uploaded` for an image field that holds anything but an uploaded image, and `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
+         * @description Makes a link that opens one hosted page, in one of its states, in the Environment's branding with the unsaved changes in `branding` laid over it, so a person can see a look in their own browser before it is saved. Takes what the preview takes; `page` must be a hosted page, not an email. Nothing is saved. The sign-in and sign-up pages open on `YourPage`, which shows the page as the Environment serves it, with the sign-in methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients, or to the one `client_id` names; the sign-up page is drawn as if self sign-up were on, so it can be built before self sign-up is switched on, and the answer's `note` is `self_signup_off` while it is off. Finish your profile opens on `YourPage` too, which asks the fields the Environment's sign-up fields would have a person who has answered nothing owe, and the security page offers `YourProfile`, the Profile tab with the Environment's sign-up fields; both follow the sign-up fields in `branding` before they are saved. Every other state shows sample data, the same in every Environment. The link opens for two minutes, on the API's own origin; open it in a browser rather than reading it, and make a new one once it has expired. The page runs with `sandbox allow-scripts` and `form-action 'none'`, so its forms submit nowhere and a page template's scripts reach no cookie or storage. Returns `400` (`branding.preview_link_page_unknown`) for a page or state that is not a hosted page's, `validation` for a malformed branding value, or `branding.image_not_uploaded` for an image field that holds anything but an uploaded image, and `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization.
          */
         post: operations["ApiBrandingController_previewLink"];
         delete?: never;
@@ -2864,7 +2864,7 @@ export interface paths {
         get: operations["ApiTokenClaimsController_getTokenClaims"];
         /**
          * Replace an Environment's custom token claims
-         * @description Replaces the custom claims the Environment adds to its identity tokens with the list sent; an empty list removes them all. Each entry names the claim, its `source` (`identity.metadata.<path>`, `organization.metadata.<path>`, or a built-in identity or organization field) and the tokens it goes on. At most 20 entries. Every access token minted after the save carries them, Hosted Login and the Direct API alike, and the ID token those marked `id`; a session picks the change up at its next refresh. A value missing for the person is left out of the token. Send the Environment's `version` in `If-Match` to refuse a stale save: a mismatch answers `409 version_mismatch`, and without the header the check is skipped. Emits `environment.token_claims_updated` with the list before and after.
+         * @description Replaces the custom claims the Environment adds to its identity tokens with the list sent; an empty list removes them all. Each entry names the claim, its `source` (`identity.metadata.<path>`, `organization.metadata.<path>`, `identity.profile.<key>` for a person's answer to a sign-up field, or a built-in identity or organization field) and the tokens it goes on. At most 20 entries. Every access token minted after the save carries them, Hosted Login and the Direct API alike, and the ID token those marked `id`; a session picks the change up at its next refresh. A value missing for the person is left out of the token. Send the Environment's `version` in `If-Match` to refuse a stale save: a mismatch answers `409 version_mismatch`, and without the header the check is skipped. Emits `environment.token_claims_updated` with the list before and after.
          */
         put: operations["ApiTokenClaimsController_replaceTokenClaims"];
         post?: never;
@@ -4169,7 +4169,7 @@ export interface paths {
         head?: never;
         /**
          * Update OAuth client
-         * @description Updates an OAuth client's mutable fields (`name`, `redirect_uris`, `post_logout_redirect_uris`, `backchannel_logout_uri`, `scopes`, `is_active`, `invite_redirect_url`, `initiate_login_uri`, and for a web client `branding`, the settings it carries over its Environment's branding; for a machine client `allowed_audiences` and `token_exchange`, which adds or removes the token-exchange grant in its `grant_types`), scoped to the current Environment. `id` in the path is the client's `client_id`, not the `id` field of a client response, which answers `404` here. A `scopes` value outside `openid`, `profile`, `email`, `org` and `permissions` is refused with `400` (`oauth.client_scope_unknown`). Returns the updated client, or `404` when the client is not found in this Environment. Send `If-Match` with the client's `version` to refuse a stale write (`409 version_mismatch`). Setting a `branding` value answers `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization, `400` (`oauth.machine_client_branding_invalid`) on a machine client, and `400` (`oauth.client_page_template_invalid`) for `page_template` or `page_template_sources`, which belong to the Environment; returning one to the Environment's with `null` is always allowed. The secret is not rotated here.
+         * @description Updates an OAuth client's mutable fields (`name`, `redirect_uris`, `post_logout_redirect_uris`, `backchannel_logout_uri`, `scopes`, `is_active`, `invite_redirect_url`, `initiate_login_uri`, and for a web client `branding`, the settings it carries over its Environment's branding; for a machine client `allowed_audiences` and `token_exchange`, which adds or removes the token-exchange grant in its `grant_types`), scoped to the current Environment. `id` in the path is the client's `client_id`, not the `id` field of a client response, which answers `404` here. A `scopes` value outside `openid`, `profile`, `email`, `org` and `permissions` is refused with `400` (`oauth.client_scope_unknown`). Returns the updated client, or `404` when the client is not found in this Environment. Send `If-Match` with the client's `version` to refuse a stale write (`409 version_mismatch`). Setting a `branding` value answers `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization, `400` (`oauth.machine_client_branding_invalid`) on a machine client, `400` (`oauth.client_page_template_invalid`) for `page_template` or `page_template_sources`, and `400` (`oauth.client_signup_fields_invalid`) for `signup_fields` or the wording of a sign-up field, all of which belong to the Environment; returning one to the Environment's with `null` is always allowed. The secret is not rotated here.
          */
         patch: operations["ApiOAuthClientsController_update"];
         trace?: never;
@@ -4860,6 +4860,16 @@ export interface components {
             external_id?: string;
             metadata?: Record<string, unknown>;
             /**
+             * @description The person's answers to the Environment's sign-up fields, each under its field's key (the fields of your own in the Environment's `signup_fields`, never a built-in one). Each is checked as the sign-up form would check it: text for a text field, a choice's `value` for a dropdown, a number, or `true`/`false` for a checkbox. A required field you leave out is asked of the person at their next sign-in. Kept apart from `metadata`.
+             * @example {
+             *       "company_size": "small",
+             *       "seats": 12
+             *     }
+             */
+            profile?: {
+                [key: string]: unknown;
+            };
+            /**
              * @description The language the person reads, as a language tag (`en`, `fr-CA`). Emails to them are written in it, and the hosted pages use it when the address names no `ui_locales`, wherever the hosted pages are written in it. Omit to leave it unknown until they sign in.
              * @example fr
              */
@@ -4934,6 +4944,16 @@ export interface components {
              */
             locale?: string | null;
             metadata?: Record<string, unknown> | null;
+            /**
+             * @description The person's answers to the sign-up fields this Environment asks, each under its field's key: text for a text field, the choice's `value` for a dropdown, a number, or `true`/`false` for a checkbox. A field with no answer is left out, and so is an answer to a field the Environment no longer asks. Kept apart from `metadata`: a field the person may edit holds what the person typed.
+             * @example {
+             *       "company_size": "small",
+             *       "seats": 12
+             *     }
+             */
+            profile: {
+                [key: string]: unknown;
+            };
             is_active: boolean;
             email_verified: boolean;
             roles: components["schemas"]["IdentityRoleDto"][];
@@ -4950,6 +4970,16 @@ export interface components {
             first_name?: string;
             last_name?: string;
             metadata?: Record<string, unknown> | null;
+            /**
+             * @description Answers to the Environment's sign-up fields to set, each under its field's key. An answer you do not name stays as it is; `null` takes an optional answer away, and is refused on a required field. Each is checked as the sign-up form would check it. Replacing `metadata` never changes an answer.
+             * @example {
+             *       "company_size": "large",
+             *       "seats": null
+             *     }
+             */
+            profile?: {
+                [key: string]: unknown;
+            };
             /**
              * @description The language the person reads, as a language tag (`en`, `fr-CA`). `null` forgets it. Emails to them are written in it, and the hosted pages use it when the address names no `ui_locales`, wherever the hosted pages are written in it.
              * @example fr
@@ -6127,14 +6157,18 @@ export interface components {
         ServiceProviderDetailsResponseDto: {
             /** @enum {string} */
             protocol: "saml" | "oidc";
-            /** @description SAML only: where the identity provider posts assertions. */
+            /** @description SAML only: where the identity provider posts assertions for a sign-in on the Direct API, which the organization admin portal uses. */
             acs_url: string | null;
-            /** @description SAML only: the service provider's entity id (its metadata URL). */
+            /** @description SAML only: where the identity provider posts assertions for a sign-in on Hosted Login. The identity provider's application lists it beside `acs_url`. */
+            hosted_acs_url: string | null;
+            /** @description SAML only: the service provider's entity id (its metadata URL). One per connection, the same on both sign-in paths. */
             entity_id: string | null;
             /** @description SAML only. */
             metadata_url: string | null;
-            /** @description OpenID Connect only: the redirect URI to register. */
+            /** @description OpenID Connect only: the redirect URI of a sign-in on the Direct API, which the organization admin portal uses. */
             redirect_uri: string | null;
+            /** @description OpenID Connect only: the redirect URI of a sign-in on Hosted Login. The identity provider's client lists it beside `redirect_uri`. */
+            hosted_redirect_uri: string | null;
         };
         SamlCertificateExpiryResponseDto: {
             expires_at: string;
@@ -7007,7 +7041,86 @@ export interface components {
             /** @description Node type used when the root node is auto-created. Must be one of `node_types`. */
             root_node_type: string;
         };
-        StoredBrandingDto: {
+        SignupFieldChoiceResponseDto: {
+            /**
+             * @description What is stored as a person's answer.
+             * @example small
+             */
+            value: string;
+            /**
+             * @description What the person reads.
+             * @example 1 to 10 people
+             */
+            label: string;
+        };
+        SignupFieldResponseDto: {
+            /**
+             * @description The field's key: `first_name`, `last_name`, `email` or `password` for a built-in field, and the key it was created with for a field of the customer's own.
+             * @example company_size
+             */
+            key: string;
+            /**
+             * @description What the field is. `built_in` for a built-in field.
+             * @example dropdown
+             * @enum {string}
+             */
+            type: "built_in" | "short_text" | "long_text" | "dropdown" | "checkbox" | "number";
+            /**
+             * @description Whether the person must answer.
+             * @example true
+             */
+            required: boolean;
+            /**
+             * @description What the person reads above the field.
+             * @example Company size
+             */
+            label?: string;
+            /**
+             * @description A line under the field, or null for none.
+             * @example Count everyone who will sign in.
+             */
+            help_text?: string | null;
+            /**
+             * @description Whether the person is asked the field and sees their answer. False keeps it to administrators.
+             * @example true
+             */
+            person_can_see?: boolean;
+            /**
+             * @description Whether the person may change their answer after sign-up. An administrator always can.
+             * @example true
+             */
+            person_can_edit?: boolean;
+            /** @description A dropdown's choices, in the order shown; null on every other type. */
+            choices?: components["schemas"]["SignupFieldChoiceResponseDto"][] | null;
+            /**
+             * @description The longest answer a text field takes, in characters, or null for the type's own limit.
+             * @example 120
+             */
+            max_length?: number | null;
+            /**
+             * Format: double
+             * @description The lowest a number field takes, or null for no lower bound.
+             * @example 1
+             */
+            min?: number | null;
+            /**
+             * Format: double
+             * @description The highest a number field takes, or null for no upper bound.
+             * @example 5000
+             */
+            max?: number | null;
+            /**
+             * @description A regular expression a short text answer must match in full, or null for none.
+             * @example [A-Z]{2}[0-9]{6}
+             */
+            pattern?: string | null;
+            /**
+             * @description What the person is told when their answer does not match `pattern`, or null for a general message.
+             * @example Two capital letters, then six digits.
+             */
+            pattern_message?: string | null;
+        };
+        EnvironmentStoredBrandingDto: {
             product_name: string | null;
             logo_url: string | null;
             logo_dark_url: string | null;
@@ -7080,6 +7193,8 @@ export interface components {
                     [key: string]: string;
                 };
             };
+            /** @description The questions the sign-up form asks, in order, as stored: `email` and `password` where no list was saved. Each field of the customer's own carries its `key`, `type`, `label` and settings; its wording in each language is in `text_overrides` under `signupFields.<key>.`. */
+            signup_fields: components["schemas"]["SignupFieldResponseDto"][];
         };
         EffectiveBrandingDto: {
             /** @description Null when the customer set none; surfaces then show no name. */
@@ -7190,6 +7305,8 @@ export interface components {
                     [key: string]: string;
                 };
             };
+            /** @description The questions the sign-up form asks, in order: the stored list, or its built-in fields alone on a plan without hosted page customization. */
+            signup_fields: components["schemas"]["SignupFieldResponseDto"][];
             /** @description Whether the attribution mark stays on hosted pages and the portal. False only on a plan with brand removal. */
             attribution: boolean;
         };
@@ -7207,7 +7324,7 @@ export interface components {
         };
         EnvironmentBrandingResponseDto: {
             environment_slug: string;
-            branding: components["schemas"]["StoredBrandingDto"];
+            branding: components["schemas"]["EnvironmentStoredBrandingDto"];
             effective: components["schemas"]["EffectiveBrandingDto"];
             /** @description Whether the Account's plan removes the attribution mark. When false, the mark stays whatever the customer sets. */
             brand_removal_available: boolean;
@@ -7227,6 +7344,85 @@ export interface components {
             default_language: string;
             /** @description The Environment's optimistic-lock version; send it back as `If-Match` on PATCH. Any change to the Environment moves it. */
             version: number;
+        };
+        SignupFieldChoiceInputDto: {
+            /**
+             * @description What is stored as a person's answer: 1 to 64 letters, digits, hyphens or underscores, once in the field. Keep it when you reword the label, so answers already given still name a choice.
+             * @example small
+             */
+            value: string;
+            /**
+             * @description What the person reads, as plain text of at most 80 characters. Its wording in each language is written in `text_overrides` under `signupFields.<key>.choices.<value>`.
+             * @example 1 to 10 people
+             */
+            label: string;
+        };
+        SignupFieldInputDto: {
+            /**
+             * @description The field's key, which is its identity: the answers people give are stored under it, and it is fixed once the field exists. Lower-case letters, digits and underscores, starting with a letter, at most 40 characters, once in the list. `first_name`, `last_name`, `email`, `password` are the built-in fields: send one by its key to give it a place in the order.
+             * @example company_size
+             */
+            key: string;
+            /**
+             * @description What the field is. Required on a field of your own, and fixed once the field exists: a new type on an existing key is refused. Left out on a built-in field.
+             * @example dropdown
+             * @enum {string}
+             */
+            type?: "short_text" | "long_text" | "dropdown" | "checkbox" | "number";
+            /**
+             * @description What the person reads above the field, as plain text of at most 80 characters. A checkbox's label is the sentence beside its box: it may be 300 characters long, and `[words](https://address)` in it is shown as a link that opens in a new tab (an address that is not an `https` one is refused). Required on a field of your own. Its wording in each language is written in `text_overrides` under `signupFields.<key>.label`; this is what a language with none shows.
+             * @example Company size
+             */
+            label?: string;
+            /**
+             * @description A line under the field, as plain text of at most 200 characters. Null shows none.
+             * @example Count everyone who will sign in.
+             */
+            help_text?: string | null;
+            /**
+             * @description Whether the person must answer. A required field is asked on the sign-up form and of anyone who has not answered it. `email` and `password` are always required; `first_name` and `last_name`, where the list names them, are optional unless this is true. Defaults to false.
+             * @example true
+             */
+            required?: boolean;
+            /**
+             * @description Whether the person is asked the field and sees their answer. False keeps the field to administrators, so a required field must be true. Defaults to true.
+             * @example true
+             */
+            person_can_see?: boolean;
+            /**
+             * @description Whether the person may change their answer after sign-up. An administrator always can. Defaults to `person_can_see`.
+             * @example true
+             */
+            person_can_edit?: boolean;
+            /** @description A dropdown's choices, in the order shown: at least one and at most 50. Refused on any other type. */
+            choices?: components["schemas"]["SignupFieldChoiceInputDto"][] | null;
+            /**
+             * @description The longest answer a text field takes, in characters: at most 255 for `short_text` and 2000 for `long_text`, which is also what null allows. Refused on any other type.
+             * @example 120
+             */
+            max_length?: number | null;
+            /**
+             * Format: double
+             * @description The lowest a `number` field takes, no further than 1000000000000 either way. Null sets no lower bound. Refused on any other type.
+             * @example 1
+             */
+            min?: number | null;
+            /**
+             * Format: double
+             * @description The highest a `number` field takes, at least `min`. Null sets no upper bound. Refused on any other type.
+             * @example 5000
+             */
+            max?: number | null;
+            /**
+             * @description A regular expression a `short_text` answer must match in full, of at most 200 characters. Back-references and look-arounds are refused, and so is a pattern that takes too long to check. Null sets none. Refused on any other type.
+             * @example [A-Z]{2}[0-9]{6}
+             */
+            pattern?: string | null;
+            /**
+             * @description What the person is told when their answer does not match `pattern`, as plain text of at most 200 characters. Null shows a general message. Refused without a `pattern`.
+             * @example Two capital letters, then six digits.
+             */
+            pattern_message?: string | null;
         };
         UpdateEnvironmentBrandingDto: {
             /** @description The product name hosted pages and the organization admin portal show: in the browser tab title, beside the logo when `logo_kind` is `icon`, as a full logo's alt text, and in place of a logo when none is set. Null clears it, and the pages then show no name. */
@@ -7446,6 +7642,38 @@ export interface components {
                     [key: string]: string | null;
                 };
             } | null;
+            /**
+             * @description The questions the sign-up form asks, in order: the whole list, replacing the one stored. A built-in field (`first_name`, `last_name`, `email`, `password`) is sent by its key to give it a place; `email` and `password` must be in the list and are always required, and `first_name` and `last_name` are asked only where the list names them. A field of your own carries a `key`, a `type` and a `label`, and an Environment holds at most 20 of them. A field the list leaves out is removed, and so are the answers people gave to it; a field that exists keeps its `type`. `null` returns to `email` and `password` alone. A list the rules refuse answers `400` (`branding.signup_fields_invalid`) naming the field. Belongs to the Environment: an OAuth client's own branding refuses it (`oauth.client_signup_fields_invalid`). The built-in fields are every plan's to add, remove, require and order. Adding or changing a field of your own, or moving a field in a list that holds one, needs the `hosted_page_customization` plan feature, and every sign-in surface asks only the list's built-in fields while the plan lacks it.
+             * @example [
+             *       {
+             *         "key": "first_name",
+             *         "required": true
+             *       },
+             *       {
+             *         "key": "email"
+             *       },
+             *       {
+             *         "key": "password"
+             *       },
+             *       {
+             *         "key": "company_size",
+             *         "type": "dropdown",
+             *         "label": "Company size",
+             *         "required": true,
+             *         "choices": [
+             *           {
+             *             "value": "small",
+             *             "label": "1 to 10 people"
+             *           },
+             *           {
+             *             "value": "large",
+             *             "label": "More than 10 people"
+             *           }
+             *         ]
+             *       }
+             *     ]
+             */
+            signup_fields?: components["schemas"]["SignupFieldInputDto"][] | null;
         };
         BrandingImageResponseDto: {
             /**
@@ -7493,7 +7721,7 @@ export interface components {
             /** @example Wrong password */
             label: string;
             /**
-             * @description `false` for `YourPage`, the state of the sign-in and sign-up pages that is drawn from the Environment's own sign-in settings: the methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients. `true` for every other state, which is drawn from sample data and shows the same thing in every Environment.
+             * @description `false` for a state drawn from the Environment's own settings: `YourPage` on the sign-in and sign-up pages, drawn from its sign-in settings (the methods, social providers, self sign-up and CAPTCHA it has on, and single sign-on when a connection is linked to one of its OAuth clients), the sign-up page drawn as if self sign-up were on; `YourPage` on Finish your profile, the fields its sign-up fields would have a person who has answered nothing owe; and `YourProfile` on the security page, the Profile tab with its sign-up fields. `true` for every other state, which is drawn from sample data and shows the same thing in every Environment.
              * @example true
              */
             sample: boolean;
@@ -7596,6 +7824,11 @@ export interface components {
             title: string;
             /** @description The whole HTML document. A hosted page's styles are inline and its scripts are referred to by paths on the API's origin (`/auth/static/...`); every hosted page works without them, so it can be shown in a sandboxed frame that runs no scripts. */
             html: string;
+            /**
+             * @description Why the page drawn is one a real visitor does not meet, or `null` when they do meet it. `self_signup_off`: the state `YourPage` of the sign-up page in an Environment with self sign-up off, so the page drawn, the sign-up a visitor would meet with self sign-up on, is not served yet. `no_required_field`: the state `YourPage` of Finish your profile where the sign-up fields, the unsaved ones in `branding` included, require nothing of a person who has answered nothing, so no one is sent to the page. Always `null` for every other state, every sample state and every email.
+             * @enum {string|null}
+             */
+            note: "self_signup_off" | "no_required_field" | null;
         };
         BrandingPreviewRequestDto: {
             /**
@@ -7604,7 +7837,7 @@ export interface components {
              */
             page: string;
             /**
-             * @description One of that page's states, by the `id` the preview list returns. `YourPage`, on the sign-in and sign-up pages, shows the page as the Environment serves it; every other state shows sample data. An email has a single state, `default`.
+             * @description One of that page's states, by the `id` the preview list returns. `YourPage`, on the sign-in page, shows the page as the Environment serves it, and on the sign-up page shows it as the Environment would serve it with self sign-up on, so it can be built before self sign-up is switched on; `YourPage` on Finish your profile asks the fields the Environment's sign-up fields would have a person who has answered nothing owe; `YourProfile`, on the security page, shows the Profile tab with the Environment's sign-up fields; every other state shows sample data. The last two follow the sign-up fields in `branding`. An email has a single state, `default`.
              * @example WrongPassword
              */
             state: string;
@@ -7640,6 +7873,11 @@ export interface components {
              * @description When the link stops opening.
              */
             expires_at: string;
+            /**
+             * @description Why the page drawn is one a real visitor does not meet, or `null` when they do meet it. `self_signup_off`: the state `YourPage` of the sign-up page in an Environment with self sign-up off, so the page drawn, the sign-up a visitor would meet with self sign-up on, is not served yet. `no_required_field`: the state `YourPage` of Finish your profile where the sign-up fields, the unsaved ones in `branding` included, require nothing of a person who has answered nothing, so no one is sent to the page. Always `null` for every other state, every sample state and every email. Decided when the link is made.
+             * @enum {string|null}
+             */
+            note: "self_signup_off" | "no_required_field" | null;
         };
         TokenClaimEntryResponseDto: {
             /**
@@ -7648,7 +7886,7 @@ export interface components {
              */
             claim: string;
             /**
-             * @description Where the value comes from: `identity.metadata.<path>` or `organization.metadata.<path>` (dotted keys, at most 5), or one of `identity.email`, `identity.email_verified`, `identity.first_name`, `identity.last_name`, `identity.external_id`, `organization.name`, `organization.slug`, `organization.external_id`. An `organization.*` source reads the organization the session acts in.
+             * @description Where the value comes from: `identity.metadata.<path>` or `organization.metadata.<path>` (dotted keys, at most 5), or one of `identity.email`, `identity.email_verified`, `identity.first_name`, `identity.last_name`, `identity.external_id`, `organization.name`, `organization.slug`, `organization.external_id`, or `identity.profile.<key>`, the person's answer to the sign-up field of that key (a field of your own, never a built-in one; an answer to a field the person may edit is what the person typed). An `organization.*` source reads the organization the session acts in.
              * @example identity.metadata.plan
              */
             source: string;
@@ -7674,7 +7912,7 @@ export interface components {
              */
             claim: string;
             /**
-             * @description Where the value comes from: `identity.metadata.<path>` or `organization.metadata.<path>` (dotted keys, at most 5), or one of `identity.email`, `identity.email_verified`, `identity.first_name`, `identity.last_name`, `identity.external_id`, `organization.name`, `organization.slug`, `organization.external_id`. An `organization.*` source reads the organization the session acts in.
+             * @description Where the value comes from: `identity.metadata.<path>` or `organization.metadata.<path>` (dotted keys, at most 5), or one of `identity.email`, `identity.email_verified`, `identity.first_name`, `identity.last_name`, `identity.external_id`, `organization.name`, `organization.slug`, `organization.external_id`, or `identity.profile.<key>`, the person's answer to the sign-up field of that key (a field of your own, never a built-in one; an answer to a field the person may edit is what the person typed). An `organization.*` source reads the organization the session acts in.
              * @example identity.metadata.plan
              */
             source: string;
@@ -8710,6 +8948,80 @@ export interface components {
              */
             sha256_cert_fingerprints: string[];
         };
+        StoredBrandingDto: {
+            product_name: string | null;
+            logo_url: string | null;
+            logo_dark_url: string | null;
+            /** @enum {string|null} */
+            logo_kind: "full" | "icon" | null;
+            /** @enum {string|null} */
+            hosted_product_name: "show" | "hide" | null;
+            /** @enum {string|null} */
+            hosted_logo: "show" | "hide" | null;
+            favicon_url: string | null;
+            /** @enum {string|null} */
+            color_scheme: "light" | "dark" | "system" | null;
+            primary_color: string | null;
+            background_color: string | null;
+            text_color: string | null;
+            surface_color: string | null;
+            primary_dark_color: string | null;
+            background_dark_color: string | null;
+            text_dark_color: string | null;
+            surface_dark_color: string | null;
+            /** @enum {string|null} */
+            layout: "card" | "split" | null;
+            /** @enum {string|null} */
+            background_style: "color" | "gradient" | "image" | null;
+            gradient_start_color: string | null;
+            gradient_end_color: string | null;
+            gradient_start_dark_color: string | null;
+            gradient_end_dark_color: string | null;
+            background_image_url: string | null;
+            background_image_dark_url: string | null;
+            panel_heading: string | null;
+            panel_text: string | null;
+            panel_image_url: string | null;
+            panel_image_dark_url: string | null;
+            /** @enum {string|null} */
+            corner_radius: "none" | "small" | "medium" | "large" | null;
+            /** @enum {string|null} */
+            card_style: "border" | "flat" | null;
+            /** @enum {string|null} */
+            card_shadow: "none" | "soft" | "strong" | null;
+            /** @description A curated font's id, or the https URL of a WOFF2 file. */
+            heading_font: string | null;
+            /** @description A curated font's id, or the https URL of a WOFF2 file. */
+            body_font: string | null;
+            support_url: string | null;
+            terms_url: string | null;
+            privacy_url: string | null;
+            header_html: string | null;
+            notice_html: string | null;
+            footer_html: string | null;
+            custom_css: string | null;
+            /** @description The customer's own page around the hosted form, as stored, or null for none. Pages wear it only on `page_template_domain`. Always null in an OAuth client's own branding. */
+            page_template: string | null;
+            /**
+             * @description The https addresses the page template may load from, one a line, or null for none. Always null in an OAuth client's own branding.
+             * @example https://cdn.acme.example
+             *     https://analytics.acme.example
+             */
+            page_template_sources: string | null;
+            /**
+             * @description The customer's own wording for hosted page texts, by locale and then by the text's key. Empty where none is set.
+             * @example {
+             *       "en": {
+             *         "authHosted.login.signInHeading": "Sign in to Acme"
+             *       }
+             *     }
+             */
+            text_overrides: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+        };
         OAuthClientCreatedResponseDto: {
             /** @description The client record's id. No route takes it in its path: the single-client routes take `client_id`. */
             id: string;
@@ -8960,7 +9272,7 @@ export interface components {
             ios_app?: components["schemas"]["IosAppDto"] | null;
             /** @description A public client only: the Android app this client is, replaced whole. While the Environment has a custom auth domain, that domain's `assetlinks.json` file names the app. `null` removes it. Any other client answers `400` (`oauth.phone_app_requires_public_client`). */
             android_app?: components["schemas"]["AndroidAppDto"] | null;
-            /** @description Changes to the branding this client carries over its Environment's, in the shape of a branding change: a setting set here is the client's own, `null` for a setting returns it to the Environment's, and a setting left out keeps what the client holds. `null` for the whole value returns every setting to the Environment's. A sign-in this client starts wears the result on the hosted pages and in the emails it sends. A web client only: a machine client answers `400` (`oauth.machine_client_branding_invalid`). `page_template` and `page_template_sources` belong to the Environment and answer `400` here (`oauth.client_page_template_invalid`). Needs the `hosted_page_customization` plan feature to set. */
+            /** @description Changes to the branding this client carries over its Environment's, in the shape of a branding change: a setting set here is the client's own, `null` for a setting returns it to the Environment's, and a setting left out keeps what the client holds. `null` for the whole value returns every setting to the Environment's. A sign-in this client starts wears the result on the hosted pages and in the emails it sends. A web client only: a machine client answers `400` (`oauth.machine_client_branding_invalid`). `page_template` and `page_template_sources` belong to the Environment and answer `400` here (`oauth.client_page_template_invalid`), and so do `signup_fields` and the wording of a sign-up field (`oauth.client_signup_fields_invalid`). Needs the `hosted_page_customization` plan feature to set. */
             branding?: components["schemas"]["UpdateEnvironmentBrandingDto"] | null;
         };
         ApiKeyCreatedResponseDto: {
@@ -9441,6 +9753,8 @@ export interface components {
                     email: string;
                     /** @description Whether the identity was created with a password. */
                     password_set?: boolean;
+                    /** @description The keys of the sign-up fields answered at creation. The answers are not sent: read them from the identity's detail. */
+                    profile_fields?: string[];
                     /**
                      * Format: uuid
                      * @description The Environment the identity was created into, when it was created from the Account directory.
@@ -9483,6 +9797,8 @@ export interface components {
                     };
                     /** @description The names of the fields that changed, when updated from the Account directory. */
                     fields_updated?: string[];
+                    /** @description The keys of the sign-up fields whose answer changed. The answers are not sent: read them from the identity's detail. */
+                    profile_fields?: string[];
                 };
             };
         };
@@ -12072,7 +12388,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one or names more work than a sign-in may spend (`identity.password_hash_invalid`: bcrypt cost 4 to 14; argon2id memory at most 65536 KiB, at most 10 passes and 8 lanes; pbkdf2_sha256 at most 10,000,000 iterations per 32 bytes of digest; scrypt memory (128 × N × r bytes) at most 64 MiB and N × r × p at most 2^22), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one or names more work than a sign-in may spend (`identity.password_hash_invalid`: bcrypt cost 4 to 14; argon2id memory at most 65536 KiB, at most 10 passes and 8 lanes; pbkdf2_sha256 at most 10,000,000 iterations per 32 bytes of digest; scrypt memory (128 × N × r bytes) at most 64 MiB and N × r × p at most 2^22), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`), or `profile` holds an answer the Environment's sign-up fields do not take (`identity.profile_invalid`, with the field named): a key that is no field of the Environment's own, a value of the wrong type or outside the field's checks, or a required field left empty; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12083,7 +12399,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one or names more work than a sign-in may spend (`identity.password_hash_invalid`: bcrypt cost 4 to 14; argon2id memory at most 65536 KiB, at most 10 passes and 8 lanes; pbkdf2_sha256 at most 10,000,000 iterations per 32 bytes of digest; scrypt memory (128 × N × r bytes) at most 64 MiB and N × r × p at most 2^22), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation, the password appears in a known data breach (HaveIBeenPwned check), `password_hash` is not written the way `password_hash_algorithm` writes one or names more work than a sign-in may spend (`identity.password_hash_invalid`: bcrypt cost 4 to 14; argon2id memory at most 65536 KiB, at most 10 passes and 8 lanes; pbkdf2_sha256 at most 10,000,000 iterations per 32 bytes of digest; scrypt memory (128 × N × r bytes) at most 64 MiB and N × r × p at most 2^22), both `password` and `password_hash` were sent (`identity.password_and_hash_exclusive`), or the role named for the initial assignment is a system role that cannot be assigned or an organization's own role placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`), or `profile` holds an answer the Environment's sign-up fields do not take (`identity.profile_invalid`, with the field named): a key that is no field of the Environment's own, a value of the wrong type or outside the field's checks, or a required field left empty; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "POST"
@@ -12833,7 +13149,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation, or `profile` holds an answer the Environment's sign-up fields do not take (`identity.profile_invalid`, with the field named): a key that is no field of the Environment's own, a value of the wrong type or outside the field's checks, or a required field left empty; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -12844,7 +13160,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation, or `profile` holds an answer the Environment's sign-up fields do not take (`identity.profile_invalid`, with the field named): a key that is no field of the Environment's own, a value of the wrong type or outside the field's checks, or a required field left empty; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities/{id}",
                      *         "method": "PATCH"
@@ -32682,7 +32998,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A value is malformed: the logo, favicon, background and panel images must each be an address an image upload of their kind answered (`request.validation_failed`, or `branding.image_not_uploaded` for an upload's address Canopy does not store), the terms and privacy links https URLs, the colors six-digit hex, the support link an https URL or a mailto: address, the product name at most 60 characters, the color scheme, layout, background style, corner radius, card style and card shadow one of their listed values, the panel heading at most 80 characters and its text at most 240, `text_overrides` texts from the text keys list, each plain text within its length that keeps its placeholders, the header, notice and footer content at most 2,000 characters each, a heading or body font a curated font's id or an https URL, and `custom_css` CSS of at most 20,000 characters that parses, loads no file (`@import`, `@font-face`, `url()`), selects on no field's `value` and names no `--_hp-*` property or `</`, `page_template` a document of at most 100,000 characters holding `{{canopy:head}}` once inside `<head>` and `{{canopy:form}}` once inside `<body>` with no `<base>`, `<meta http-equiv>`, frame, `<object>` or `<embed>`, and `page_template_sources` at most 20 https addresses with no path; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description A value is malformed: the logo, favicon, background and panel images must each be an address an image upload of their kind answered (`request.validation_failed`, or `branding.image_not_uploaded` for an upload's address Canopy does not store), the terms and privacy links https URLs, the colors six-digit hex, the support link an https URL or a mailto: address, the product name at most 60 characters, the color scheme, layout, background style, corner radius, card style and card shadow one of their listed values, the panel heading at most 80 characters and its text at most 240, `text_overrides` texts from the text keys list, each plain text within its length that keeps its placeholders, the header, notice and footer content at most 2,000 characters each, a heading or body font a curated font's id or an https URL, and `custom_css` CSS of at most 20,000 characters that parses, loads no file (`@import`, `@font-face`, `url()`), selects on no field's `value` and names no `--_hp-*` property or `</`, `page_template` a document of at most 100,000 characters holding `{{canopy:head}}` once inside `<head>` and `{{canopy:form}}` once inside `<body>` with no `<base>`, `<meta http-equiv>`, frame, `<object>` or `<embed>`, `page_template_sources` at most 20 https addresses with no path, and `signup_fields` the whole list in order, holding `email` and `password`, each key once, at most 20 fields of your own, each with a key, a type and a label that meet the type's rules and a type that matches the one the key already has (`branding.signup_fields_invalid`, its message naming the field at fault), with wording under `signupFields.` in `text_overrides` naming a field of that list (`branding.signup_field_text_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -32693,7 +33009,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "A value is malformed: the logo, favicon, background and panel images must each be an address an image upload of their kind answered (`request.validation_failed`, or `branding.image_not_uploaded` for an upload's address Canopy does not store), the terms and privacy links https URLs, the colors six-digit hex, the support link an https URL or a mailto: address, the product name at most 60 characters, the color scheme, layout, background style, corner radius, card style and card shadow one of their listed values, the panel heading at most 80 characters and its text at most 240, `text_overrides` texts from the text keys list, each plain text within its length that keeps its placeholders, the header, notice and footer content at most 2,000 characters each, a heading or body font a curated font's id or an https URL, and `custom_css` CSS of at most 20,000 characters that parses, loads no file (`@import`, `@font-face`, `url()`), selects on no field's `value` and names no `--_hp-*` property or `</`, `page_template` a document of at most 100,000 characters holding `{{canopy:head}}` once inside `<head>` and `{{canopy:form}}` once inside `<body>` with no `<base>`, `<meta http-equiv>`, frame, `<object>` or `<embed>`, and `page_template_sources` at most 20 https addresses with no path; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "A value is malformed: the logo, favicon, background and panel images must each be an address an image upload of their kind answered (`request.validation_failed`, or `branding.image_not_uploaded` for an upload's address Canopy does not store), the terms and privacy links https URLs, the colors six-digit hex, the support link an https URL or a mailto: address, the product name at most 60 characters, the color scheme, layout, background style, corner radius, card style and card shadow one of their listed values, the panel heading at most 80 characters and its text at most 240, `text_overrides` texts from the text keys list, each plain text within its length that keeps its placeholders, the header, notice and footer content at most 2,000 characters each, a heading or body font a curated font's id or an https URL, and `custom_css` CSS of at most 20,000 characters that parses, loads no file (`@import`, `@font-face`, `url()`), selects on no field's `value` and names no `--_hp-*` property or `</`, `page_template` a document of at most 100,000 characters holding `{{canopy:head}}` once inside `<head>` and `{{canopy:form}}` once inside `<body>` with no `<base>`, `<meta http-equiv>`, frame, `<object>` or `<embed>`, `page_template_sources` at most 20 https addresses with no path, and `signup_fields` the whole list in order, holding `email` and `password`, each key once, at most 20 fields of your own, each with a key, a type and a label that meet the type's rules and a type that matches the one the key already has (`branding.signup_fields_invalid`, its message naming the field at fault), with wording under `signupFields.` in `text_overrides` naming a field of that list (`branding.signup_field_text_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/branding",
                      *         "method": "PATCH"
@@ -44422,7 +44738,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -44433,7 +44749,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources`, which belong to the Environment (`oauth.client_page_template_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}",
                      *         "method": "PATCH"

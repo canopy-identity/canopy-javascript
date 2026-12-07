@@ -141,6 +141,44 @@ export class SignInPage {
 
 The form does not need `provideCanopy`. `CanopyAuth`, `CanopyPermissions`, the guard, the interceptor and the directives below read the Hosted Login client `provideCanopy` holds; an app that signs in only through the form calls `direct.start()` once per page load to restore the session before its own first read and to get the result of a social or SSO return (the form shares that run, and restores the session itself if the app has not), and reads it from that client (`subscribe`, `getSnapshot`, `getAccessToken`).
 
+**Sign-up fields.** Both forms follow the Environment's sign-up fields with nothing to configure. `<canopy-sign-in-form>` asks them at sign-up and when a new person accepts an invitation, each refused answer's reason beside it. When a sign-in must finish the person's profile it shows a **Finish your profile** screen (`screenChange` emits `"finish-profile"`), after any recovery codes that came with it, and emits `signedIn` only once the answers are saved. `<canopy-account-form>`'s Profile tab shows the person's answers beside the name and saves them together from one save bar, at the version it read.
+
+For a form of your own, the client, `SIGNUP_FIELDS_INVALID`, `signupFieldProblems` and the types (`SignupField`, `SignupAnswers`, `SignupFieldProblem` and the rest) come from this package too. A sign-in held for answers is the step `profile-completion-required`, which opens no session until `completeProfile` is answered:
+
+```ts
+import {
+  signupFieldProblems,
+  type CanopyDirectClient,
+  type SignInStep,
+  type SignupAnswers,
+} from "@canopy-io/angular";
+
+async function finishProfile(
+  direct: CanopyDirectClient,
+  step: SignInStep,
+  answers: SignupAnswers,
+): Promise<SignInStep> {
+  if (step.status !== "profile-completion-required") {
+    return step;
+  }
+
+  // Ask step.fields, only the ones owed, and send the answers by key.
+  try {
+    return await direct.completeProfile({
+      completionToken: step.completionToken,
+      profile: answers,
+    });
+  } catch (caught) {
+    // Each refused answer, by its field's key: the sign-in stays held.
+    for (const problem of signupFieldProblems(caught)) {
+      console.warn(problem.key, problem.code);
+    }
+
+    throw caught;
+  }
+}
+```
+
 ## API
 
 **Providers**

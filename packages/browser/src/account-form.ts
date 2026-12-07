@@ -10,15 +10,26 @@ import type {
   TrustedDevice,
 } from "./account.js";
 import type {
+  BuiltInSignupField,
   CanopyDirectClient,
+  CustomSignupField,
   DirectAuthConfig,
   DirectAuthText,
   DirectSessionSnapshot,
+  SignupAnswer,
+  SignupAnswers,
+  SignupField,
+  SignupFieldProblem,
 } from "./direct.js";
 // Through the main entry, as `sign-in-form.ts` explains: the form is its own
 // entry, and taking the client and the errors from `./index.js` makes its
 // build load the main entry's copy rather than carry a second one.
-import { CanopyAuthError, createCanopyDirectClient } from "./index.js";
+import {
+  CanopyAuthError,
+  createCanopyDirectClient,
+  SIGNUP_FIELDS_INVALID,
+  signupFieldProblems,
+} from "./index.js";
 import {
   alert,
   backLink,
@@ -36,6 +47,7 @@ import {
   DownloadFile,
   dropStylesheet,
   emptyState,
+  errorSummary,
   type Field,
   field,
   fieldset,
@@ -51,6 +63,7 @@ import {
   methodRows,
   noteWithCounts,
   pageTabs,
+  pair,
   paragraph,
   providerMark,
   qrBlock,
@@ -60,8 +73,12 @@ import {
   rowMenu,
   rows,
   rowsWithFooter,
+  saveBar,
+  type SaveBarState,
   section,
   sectionButton,
+  type SignupFieldValues,
+  signupFieldControls,
   stateBadge,
   textAnchor,
   wearStylesheet,
@@ -71,6 +88,9 @@ import {
   chooseLanguage,
   FALLBACK_WORDS,
   type FormMessage,
+  localizeSignupFields,
+  signupProblemText,
+  signupRangeText,
   Words,
 } from "./form-text.js";
 import { qrSvg } from "./qr.js";
@@ -220,8 +240,12 @@ type State = { alert?: FormMessage | undefined } & (
   | {
       page: "profile";
       profile: AccountProfile;
-      typed?: { firstName: string; lastName: string };
-      fieldError?: { field: "first_name" | "last_name"; message: string };
+      /** What the person had in the form when a save was refused. */
+      typed?: SignupFieldValues;
+      /** The fields the refused save was refused for. */
+      problems?: SignupFieldProblem[];
+      /** The changes were just saved. */
+      saved?: boolean;
     }
   | ({ page: "password" } & ChangeForm)
   | ({ page: "email"; newEmail?: string; ssoManaged?: boolean } & ChangeForm)
@@ -361,6 +385,166 @@ const SYSTEMS: [RegExp, string][] = [
 
 /** The longest first or last name the profile saves. */
 const NAME_MAX_LENGTH = 100;
+
+const NAME_KEYS = ["first_name", "last_name"] as const;
+
+/**
+ * The two names as the profile asks them: each required only where the
+ * Environment's list holds it as required, as the API checks them.
+ */
+function nameFields(fields: readonly SignupField[]): BuiltInSignupField[] {
+  return NAME_KEYS.map((key) => ({
+    key,
+    type: "built_in",
+    required: fields.some((asked) => asked.key === key && asked.required),
+  }));
+}
+
+/** Saved answers as the controls hold them: text, and a ticked box as `"true"`. */
+function formValues(answers: SignupAnswers): Record<string, string> {
+  const values: Record<string, string> = {};
+
+  for (const [key, answer] of Object.entries(answers)) {
+    if (answer === false) {
+      continue;
+    }
+
+    values[key] = String(answer);
+  }
+
+  return values;
+}
+
+/**
+ * What each field shows: after a refused save, what the person had in each
+ * field they may change, and otherwise what is saved.
+ */
+function shownValues(
+  saved: SignupFieldValues,
+  typed: SignupFieldValues | undefined,
+  editable: ReadonlySet<string>,
+): SignupFieldValues {
+  if (!typed) {
+    return saved;
+  }
+
+  const profile: Record<string, string> = { ...saved.profile };
+
+  for (const key of editable) {
+    if (key === "first_name" || key === "last_name") {
+      continue;
+    }
+
+    const value = typed.profile?.[key];
+
+    if (value === undefined) {
+      delete profile[key];
+    } else {
+      profile[key] = value;
+    }
+  }
+
+  return {
+    first_name: editable.has("first_name")
+      ? (typed.first_name ?? saved.first_name)
+      : saved.first_name,
+    last_name: editable.has("last_name")
+      ? (typed.last_name ?? saved.last_name)
+      : saved.last_name,
+    profile,
+  };
+}
+
+/** What the profile form holds for each field the person may change. */
+function typedValues(
+  target: HTMLFormElement,
+  shown: readonly CustomSignupField[],
+  editable: ReadonlySet<string>,
+): SignupFieldValues {
+  const read = (name: string): string | undefined => {
+    const control = target.elements.namedItem(name);
+
+    if (control instanceof HTMLInputElement && control.type === "checkbox") {
+      return control.checked ? "true" : undefined;
+    }
+
+    return control instanceof HTMLInputElement ||
+      control instanceof HTMLTextAreaElement ||
+      control instanceof HTMLSelectElement
+      ? control.value
+      : undefined;
+  };
+  const profile: Record<string, string> = {};
+
+  for (const asked of shown) {
+    const value = editable.has(asked.key)
+      ? read(`profile[${asked.key}]`)
+      : undefined;
+
+    if (value !== undefined) {
+      profile[asked.key] = value;
+    }
+  }
+
+  return {
+    first_name: editable.has("first_name") ? read("first_name") : undefined,
+    last_name: editable.has("last_name") ? read("last_name") : undefined,
+    profile,
+  };
+}
+
+/**
+ * The profile form read as a change to the answers, as the hosted Profile
+ * tab reads it: every field the person may change, by its type. A box left
+ * unticked is sent as unticked unless it is optional and was never
+ * answered, where leaving it alone is not an answer; text left empty takes
+ * away the answer given; a number is sent as one where the text reads as one, and
+ * otherwise as the text, for the API to refuse with the field named.
+ */
+function profileChange(
+  shown: readonly CustomSignupField[],
+  typed: SignupFieldValues,
+  answered: SignupAnswers,
+): Record<string, SignupAnswer | null> {
+  const change: Record<string, SignupAnswer | null> = {};
+
+  for (const asked of shown) {
+    if (!asked.person_can_edit) {
+      continue;
+    }
+
+    const raw = typed.profile?.[asked.key];
+
+    if (asked.type === "checkbox") {
+      const ticked = raw === "true";
+
+      if (ticked || asked.required || Object.hasOwn(answered, asked.key)) {
+        change[asked.key] = ticked;
+      }
+
+      continue;
+    }
+
+    const text = (raw ?? "").trim();
+
+    // Empty takes an answer away; with none given, there is nothing to send.
+    if (text === "") {
+      if (Object.hasOwn(answered, asked.key)) {
+        change[asked.key] = null;
+      }
+
+      continue;
+    }
+
+    change[asked.key] =
+      asked.type === "number" && /^-?\d+(\.\d+)?$/.test(text)
+        ? Number(text)
+        : // A form holds a line break as CR LF; an answer keeps LF alone.
+          text.replace(/\r\n/g, "\n");
+  }
+
+  return change;
+}
 
 /** The words last read in each language, for the message a failed load shows. */
 const HELD_TEXTS = new Map<string, DirectAuthText>();
@@ -1864,100 +2048,175 @@ class AccountForm {
 
   #profilePage(state: State & { page: "profile" }): Drawn {
     const { profile } = state;
-    const tx = (key: string) => this.#m(`profile.${key}`);
+    const words = this.#words as Words;
+    const tx = (key: string, vars?: Record<string, string | number>) =>
+      this.#m(`profile.${key}`, vars);
+    const config = this.#config as DirectAuthConfig;
+    const app = { app: config.product_display_name };
     const managed = profile.name_managed;
-    const values = state.typed ?? {
-      firstName: profile.first_name,
-      lastName: profile.last_name,
+    const shown = localizeSignupFields(config.signup_fields, words).filter(
+      (asked): asked is CustomSignupField =>
+        asked.type !== "built_in" && asked.person_can_see,
+    );
+    const editable = new Set<string>([
+      ...(managed ? [] : NAME_KEYS),
+      ...shown
+        .filter((asked) => asked.person_can_edit)
+        .map((asked) => asked.key),
+    ]);
+    const saved: SignupFieldValues = {
+      first_name: profile.first_name,
+      last_name: profile.last_name,
+      profile: formValues(profile.profile),
     };
-    const errorFor = (name: "first_name" | "last_name") =>
-      state.fieldError?.field === name ? state.fieldError.message : undefined;
-    const edit = (saved: string, editKey: string) =>
-      managed
-        ? undefined
-        : {
-            value: saved,
-            edit: tx(editKey),
-            cancel: tx("cancel"),
-            save: tx("save_field"),
-          };
-    const firstName = field({
-      id: this.#id("first_name"),
-      name: "first_name",
-      label: tx("first_label"),
-      value: values.firstName,
-      autocomplete: "given-name",
-      maxlength: NAME_MAX_LENGTH,
-      readonly: managed,
-      error: errorFor("first_name"),
-      edit: edit(profile.first_name, "edit_first"),
-    });
-    const lastName = field({
-      id: this.#id("last_name"),
-      name: "last_name",
-      label: tx("last_label"),
-      value: values.lastName,
-      autocomplete: "family-name",
-      maxlength: NAME_MAX_LENGTH,
-      optional: this.#t("authHosted.common.optional"),
-      readonly: managed,
-      error: errorFor("last_name"),
-      edit: edit(profile.last_name, "edit_last"),
-    });
-    const editor = managed
-      ? h(
-          "div",
-          { class: "hp-body" },
-          firstName.element,
-          lastName.element,
+    const values = shownValues(saved, state.typed, editable);
+    // A refusal for a field this page does not ask (one that changed since
+    // the page was drawn) has no field to sit on.
+    const problems = (state.problems ?? []).filter((problem) =>
+      editable.has(problem.key),
+    );
+    const stray = (state.problems ?? []).some(
+      (problem) => !editable.has(problem.key),
+    );
+    const errors = new Map<string, string>();
+
+    for (const problem of problems) {
+      const asked =
+        shown.find((each) => each.key === problem.key) ??
+        nameFields(config.signup_fields).find(
+          (each) => each.key === problem.key,
+        );
+
+      if (asked && !errors.has(asked.key)) {
+        errors.set(asked.key, signupProblemText(words, asked, problem));
+      }
+    }
+
+    const nameLabels = {
+      first_name: tx("first_label"),
+      last_name: tx("last_label"),
+    };
+    const drawing = {
+      id: (key: string) =>
+        this.#id(
+          key === "first_name" || key === "last_name" ? key : `field_${key}`,
+        ),
+      values,
+      errors,
+      nameLabels,
+      words: {
+        optional: this.#t("authHosted.common.optional"),
+        choose: this.#t("authHosted.fields.choose"),
+        limit: (max: number) => this.#t("authHosted.fields.limit", { max }),
+        range: (asked: CustomSignupField) => signupRangeText(words, asked),
+      },
+      saved,
+      summaryTitle: this.#t("authHosted.fields.summary"),
+    };
+    const names = managed
+      ? null
+      : signupFieldControls({
+          ...drawing,
+          fields: nameFields(config.signup_fields),
+          nameMaxLength: NAME_MAX_LENGTH,
+        });
+    const nameNodes: Node[] = names
+      ? names.nodes
+      : [
+          pair(
+            field({
+              id: this.#id("first_name"),
+              label: nameLabels.first_name,
+              value: profile.first_name,
+              readonly: true,
+            }).element,
+            field({
+              id: this.#id("last_name"),
+              label: nameLabels.last_name,
+              value: profile.last_name,
+              readonly: true,
+            }).element,
+          ),
           h("p", { class: "hp-section__detail" }, tx("managed")),
-        )
-      : form([firstName.element, lastName.element], (event) => {
-          const target = event.currentTarget as HTMLFormElement;
-          const first = this.#read(target, "first_name").trim();
-          const last = this.#read(target, "last_name").trim();
-          const typed = { firstName: first, lastName: last };
+        ];
+    const answers =
+      shown.length > 0
+        ? signupFieldControls({
+            ...drawing,
+            fields: shown,
+            locked: tx("locked", app),
+          })
+        : null;
+    const refused = [...(names?.refused ?? []), ...(answers?.refused ?? [])];
+    const sections = [
+      section(tx("section_title"), tx("section_detail"), body(...nameNodes), {
+        icon: "user",
+      }),
+      answers
+        ? section(
+            tx("details_title"),
+            tx("details_detail", app),
+            body(...answers.nodes),
+            { icon: "codes" },
+          )
+        : null,
+    ];
+    const alert =
+      state.alert ??
+      (stray
+        ? { tone: "error" as const, text: tx("fields_changed") }
+        : undefined);
+    const drawn = {
+      heading: this.#m("title"),
+      subtitle: this.#m("subtitle"),
+      alert,
+      lead: this.#tabs("profile"),
+    };
 
-          if (!first || first.length > NAME_MAX_LENGTH) {
-            this.#show({
-              ...state,
-              typed,
-              alert: undefined,
-              fieldError: {
-                field: "first_name",
-                message: tx(first ? "too_long" : "first_required"),
-              },
-            });
+    // With nothing the person may change there is nothing to save.
+    if (editable.size === 0) {
+      return { ...drawn, body: [body(...sections)] };
+    }
 
-            return;
-          }
+    const summary =
+      refused.length > 1
+        ? errorSummary(this.#t("authHosted.fields.summary"), refused)
+        : null;
+    const editor = form(
+      [summary, ...sections],
+      (event) => {
+        const target = event.currentTarget as HTMLFormElement;
+        const typed = typedValues(target, shown, editable);
 
-          if (last.length > NAME_MAX_LENGTH) {
-            this.#show({
-              ...state,
-              typed,
-              alert: undefined,
-              fieldError: { field: "last_name", message: tx("too_long") },
-            });
-
-            return;
-          }
-
-          this.#act(this.#submitter(event), async () => {
+        this.#act(
+          this.#submitter(event),
+          async () => {
             try {
-              const saved = await this.#client.updateProfile({
-                firstName: first,
-                lastName: last,
+              const next = await this.#client.updateProfile({
+                ...(managed
+                  ? {}
+                  : {
+                      firstName: (typed.first_name ?? "").trim(),
+                      lastName: (typed.last_name ?? "").trim(),
+                    }),
+                profile: profileChange(shown, typed, profile.profile),
                 version: profile.version,
               });
 
-              this.#go({
-                page: "profile",
-                profile: saved,
-                alert: { tone: "success", text: tx("saved") },
-              });
+              this.#go({ page: "profile", profile: next, saved: true });
             } catch (caught) {
               const code = codeOf(caught);
+
+              if (code === SIGNUP_FIELDS_INVALID) {
+                this.#go({
+                  page: "profile",
+                  profile,
+                  typed,
+                  problems: signupFieldProblems(caught),
+                });
+
+                return;
+              }
 
               if (code === "version_mismatch") {
                 this.#go(
@@ -1967,7 +2226,7 @@ class AccountForm {
                 return;
               }
 
-              // A name now managed elsewhere is shown without the form.
+              // A name now managed elsewhere is shown read-only.
               if (code === "auth.name_managed") {
                 this.#go(await this.#profile());
 
@@ -1976,22 +2235,35 @@ class AccountForm {
 
               throw caught;
             }
-          });
-        });
+          },
+          tx("saving"),
+        );
+      },
+      { "data-hp-fields": true },
+    );
+    const barState: SaveBarState =
+      problems.length > 0 ? "refused" : state.saved ? "saved" : "clean";
+    const notes: Record<SaveBarState, string> = {
+      clean: tx("footer_plain"),
+      saved: tx("footer_saved"),
+      refused: tx("footer_refused", { count: problems.length }),
+    };
+    const bar = saveBar(editor, {
+      state: barState,
+      note: notes[barState],
+      clean: tx("footer_clean"),
+      unsaved: (count) => tx("footer_unsaved", { count }),
+      save: tx("save"),
+      discard: tx("discard"),
+      onDiscard: () => this.#show({ page: "profile", profile }),
+    });
+
+    editor.append(bar.element);
 
     return {
-      heading: this.#m("title"),
-      subtitle: this.#m("subtitle"),
-      alert: state.alert,
-      lead: this.#tabs("profile"),
-      focus: state.fieldError
-        ? (state.fieldError.field === "first_name" ? firstName : lastName).input
-        : undefined,
-      body: [
-        section(tx("section_title"), tx("section_detail"), editor, {
-          icon: "user",
-        }),
-      ],
+      ...drawn,
+      focus: summary ?? refused[0]?.control,
+      body: [editor],
     };
   }
 

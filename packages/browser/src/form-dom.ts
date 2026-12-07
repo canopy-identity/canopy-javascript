@@ -9,6 +9,7 @@
  * rule before any of it reaches the page.
  */
 
+import type { CustomSignupField, SignupField } from "./direct.js";
 import { isSecureAddress } from "./site.js";
 
 type Attributes = Record<string, string | boolean | null | undefined>;
@@ -74,6 +75,7 @@ const ICONS = {
   copy: `<svg ${STROKE}><rect x="7" y="7" width="9.5" height="9.5" rx="1.8"/><path d="M13 7V5.3A1.8 1.8 0 0011.2 3.5H5.3A1.8 1.8 0 003.5 5.3v5.9A1.8 1.8 0 005.3 13H7"/></svg>`,
   download: `<svg ${STROKE}><path d="M10 3.5v9M6.3 9l3.7 3.7L13.7 9M4 16.5h12"/></svg>`,
   chevron: `<svg ${STROKE}><path d="M8 5l5 5-5 5"/></svg>`,
+  chevronDown: `<svg ${STROKE}><path d="M5.5 8l4.5 4.5L14.5 8"/></svg>`,
   signOut: `<svg ${STROKE}><path d="M8 3.5H5a1.5 1.5 0 00-1.5 1.5v10A1.5 1.5 0 005 16.5h3M12.5 13.5L16 10l-3.5-3.5M16 10H8"/></svg>`,
   link: `<svg ${STROKE}><path d="M8.5 11.5a3.2 3.2 0 004.6 0l2.6-2.6a3.2 3.2 0 00-4.6-4.6l-1 1M11.5 8.5a3.2 3.2 0 00-4.6 0l-2.6 2.6a3.2 3.2 0 004.6 4.6l1-1"/></svg>`,
   user: `<svg ${STROKE}><circle cx="10" cy="7" r="3.2"/><path d="M3.8 17c.6-3 3.2-4.8 6.2-4.8s5.6 1.8 6.2 4.8"/></svg>`,
@@ -81,12 +83,11 @@ const ICONS = {
   laptop: `<svg ${STROKE}><rect x="4" y="4.5" width="12" height="8.5" rx="1.5"/><path d="M2.5 15.5h15"/></svg>`,
   more: `<svg viewBox="0 0 20 20" fill="currentColor" ${MARK}><circle cx="5" cy="10" r="1.5"/><circle cx="10" cy="10" r="1.5"/><circle cx="15" cy="10" r="1.5"/></svg>`,
   plus: `<svg ${STROKE}><path d="M10 4.5v11M4.5 10h11"/></svg>`,
-  pencil: `<svg ${STROKE}><path d="M3.8 16.2h3.3l8.7-8.7a1.8 1.8 0 00-2.5-2.5l-8.7 8.7v2.5z"/><path d="M11.8 6.5l2.5 2.5"/></svg>`,
   shieldOff: `<svg ${STROKE}><path d="M10 2.8l6 2.3v4.4c0 3.8-2.6 6.4-6 7.7-3.4-1.3-6-3.9-6-7.7V5.1z"/><path d="M8 8l4 4M12 8l-4 4"/></svg>`,
-  close: `<svg ${STROKE}><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>`,
   codes: `<svg ${STROKE}><rect x="3" y="4" width="14" height="12" rx="2"/><path d="M6.5 8h7M6.5 12h4"/></svg>`,
   question: `<svg ${STROKE}><circle cx="10" cy="10" r="7.6"/><path d="M7.9 7.8a2.2 2.2 0 014.2.9c0 1.5-2.1 1.8-2.1 3M10 14.1v.1"/></svg>`,
   sso: `<svg ${STROKE}><rect x="3" y="3.5" width="14" height="13" rx="2"/><path d="M6.5 7.5h3M6.5 10.5h7M6.5 13.5h5"/></svg>`,
+  tick: `<svg ${STROKE}><path d="M4.8 10.4l3.4 3.4 7-7.4"/></svg>`,
   canopy: `<svg viewBox="0 0 28 28" fill="none" ${MARK}><circle cx="14" cy="8.5" r="2.6" fill="currentColor"/><circle cx="8.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><circle cx="19.5" cy="19" r="2.2" fill="currentColor" opacity=".85"/><path d="M14 11v3M14 14H8.5v2.6M14 14h5.5v2.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity=".7"/></svg>`,
 } as const;
 
@@ -283,7 +284,8 @@ export function alert(
 
 export interface FieldOptions {
   id: string;
-  name: string;
+  /** What the form sends it under; a field without one is shown, never sent. */
+  name?: string | undefined;
   label: string;
   type?: "text" | "email" | "password";
   value?: string | undefined;
@@ -292,7 +294,7 @@ export interface FieldOptions {
   optional?: string | undefined;
   readonly?: boolean | undefined;
   autocomplete?: string | undefined;
-  inputmode?: "numeric" | "text" | undefined;
+  inputmode?: "numeric" | "decimal" | "text" | undefined;
   placeholder?: string | undefined;
   maxlength?: number | undefined;
   mono?: boolean | undefined;
@@ -300,13 +302,16 @@ export interface FieldOptions {
   under?: Node | undefined;
   reveal?: { show: string; hide: string } | undefined;
   /**
-   * Shows the field as its saved value with a pencil at its end, opened for
-   * typing by the pencil, with a cancel in its place and a Save beside it.
-   * `value` is what was saved, which cancel puts back; the field's own
-   * `value` may be what the person typed.
+   * The most characters the field takes: the line stating the limit, which
+   * gives way to a live count once the field is drawn, as the hosted pages'
+   * script shows it.
    */
-  edit?:
-    { value: string; edit: string; cancel: string; save: string } | undefined;
+  count?: { max: number; limit: string } | undefined;
+  /**
+   * A field the person may see and not change: the line saying who may,
+   * under the field with the lock before it.
+   */
+  locked?: string | undefined;
   extra?: Attributes | undefined;
 }
 
@@ -316,12 +321,127 @@ export interface Field {
   input: HTMLInputElement;
 }
 
+/** The ids a field's lines take, and the `aria-describedby` that names them. */
+function describedBy(
+  id: string,
+  lines: {
+    hint?: unknown;
+    error?: unknown;
+    after?: unknown;
+    count?: unknown;
+    locked?: unknown;
+  },
+): {
+  hint: string | null;
+  error: string | null;
+  after: string | null;
+  limit: string | null;
+  locked: string | null;
+  all: string | undefined;
+} {
+  const hint = lines.hint ? `${id}-hint` : null;
+  const error = lines.error ? `${id}-error` : null;
+  const after = lines.after ? `${id}-after` : null;
+  const limit = lines.count ? `${id}-limit` : null;
+  const locked = lines.locked ? `${id}-locked` : null;
+
+  return {
+    hint,
+    error,
+    after,
+    limit,
+    locked,
+    all:
+      [hint, error, after, limit, locked].filter(Boolean).join(" ") ||
+      undefined,
+  };
+}
+
+/** A field's label, with the word that marks it optional. */
+function fieldLabel(id: string, label: string, optional?: string): HTMLElement {
+  return h(
+    "label",
+    { for: id },
+    label,
+    optional ? " " : null,
+    optional ? h("span", { class: "hp-optional" }, optional) : null,
+  );
+}
+
+/** The line under a field saying what is wrong with it. */
+function fieldError(
+  id: string | null,
+  text: string | undefined,
+): HTMLElement | null {
+  return id
+    ? h(
+        "p",
+        { class: "hp-field-error", id },
+        icon("error"),
+        h("span", {}, text ?? ""),
+      )
+    : null;
+}
+
+/** The line under a field the person may not change, saying who may. */
+function lockedLine(
+  id: string | null,
+  text: string | undefined,
+): HTMLElement | null {
+  return id
+    ? h(
+        "p",
+        { class: "hp-hint hp-locked", id },
+        icon("lock"),
+        h("span", {}, text ?? ""),
+      )
+    : null;
+}
+
+/**
+ * The count of a control's characters against its limit, as the hosted
+ * pages' script keeps it: always under a box of several lines, and inside a
+ * one-line field while it is being typed in or is nearly full. The line that
+ * states the limit gives way to it.
+ */
+function counter(
+  control: HTMLInputElement | HTMLTextAreaElement,
+  max: number,
+  limit: HTMLElement,
+): HTMLElement {
+  const count = h("span", {
+    class: "hp-count",
+    "data-hp-count": control.id,
+    "data-hp-max": String(max),
+    "aria-hidden": "true",
+  });
+  const always = control instanceof HTMLTextAreaElement;
+  const show = (): void => {
+    const length = control.value.length;
+
+    count.textContent = `${length}/${max}`;
+    count.classList.toggle("hp-count--over", length > max);
+    count.hidden = !(
+      always ||
+      document.activeElement === control ||
+      length > max * 0.8
+    );
+  };
+
+  limit.hidden = true;
+
+  for (const name of ["input", "focus", "blur"]) {
+    control.addEventListener(name, show);
+  }
+
+  show();
+
+  return count;
+}
+
 /** A labelled input with its hint, error and anything under it. */
 export function field(options: FieldOptions): Field {
-  const hintId = options.hint ? `${options.id}-hint` : null;
-  const errorId = options.error ? `${options.id}-error` : null;
-  const afterId = options.after ? `${options.id}-after` : null;
-  const describedBy = [hintId, errorId, afterId].filter(Boolean).join(" ");
+  const ids = describedBy(options.id, options);
   const classes = [
     "hp-input",
     options.error && "hp-input--error",
@@ -341,7 +461,7 @@ export function field(options: FieldOptions): Field {
     readonly: options.readonly,
     required: !options.optional && !options.readonly,
     "aria-invalid": options.error ? "true" : undefined,
-    "aria-describedby": describedBy || undefined,
+    "aria-describedby": ids.all,
     ...options.extra,
   });
 
@@ -349,7 +469,7 @@ export function field(options: FieldOptions): Field {
 
   const box = h("div", { class: classes }, input);
 
-  if (options.reveal && !options.edit) {
+  if (options.reveal) {
     const { show, hide } = options.reveal;
     const toggle = h(
       "button",
@@ -372,115 +492,221 @@ export function field(options: FieldOptions): Field {
     box.appendChild(toggle);
   }
 
+  const limit = ids.limit
+    ? h(
+        "p",
+        { class: "hp-hint", id: ids.limit, "data-hp-limit": true },
+        options.count?.limit ?? "",
+      )
+    : null;
+
+  if (limit && options.count) {
+    box.insertBefore(
+      counter(input, options.count.max, limit),
+      input.nextSibling,
+    );
+  }
+
   const element = h(
     "div",
     { class: "hp-field" },
-    h(
-      "label",
-      { for: options.id },
-      options.label,
-      options.optional ? " " : null,
-      options.optional
-        ? h("span", { class: "hp-optional" }, options.optional)
-        : null,
-    ),
-    hintId
-      ? h("p", { class: "hp-hint", id: hintId }, options.hint ?? "")
+    fieldLabel(options.id, options.label, options.optional),
+    ids.hint
+      ? h("p", { class: "hp-hint", id: ids.hint }, options.hint ?? "")
       : null,
-    options.edit ? editable(box, input, options.id, options.edit) : box,
-    errorId
-      ? h(
-          "p",
-          { class: "hp-field-error", id: errorId },
-          icon("error"),
-          h("span", {}, options.error ?? ""),
-        )
+    box,
+    fieldError(ids.error, options.error),
+    ids.after
+      ? h("p", { class: "hp-hint", id: ids.after }, options.after ?? "")
       : null,
-    afterId
-      ? h("p", { class: "hp-hint", id: afterId }, options.after ?? "")
-      : null,
+    limit,
+    lockedLine(ids.locked, options.locked),
     options.under ? h("div", { class: "hp-under" }, options.under) : null,
   );
 
   return { element, input };
 }
 
-/**
- * A field's input shown as its saved value until its pencil opens it, as
- * the hosted pages' kit script draws it: the pencil turns to a cancel that
- * puts the saved value back, and its Save shows while it is open. A field
- * that was refused, or that holds what was typed, opens as it was left.
- */
-function editable(
-  box: HTMLElement,
-  input: HTMLInputElement,
-  id: string,
-  labels: { value: string; edit: string; cancel: string; save: string },
-): HTMLElement {
-  const toggle = h(
-    "button",
-    {
-      type: "button",
-      class: "hp-edit__toggle",
-      "data-hp-edit-toggle": true,
-      "aria-controls": id,
-      "aria-label": labels.edit,
-      "data-hp-cancel": labels.cancel,
-    },
-    icon("pencil"),
-    icon("close"),
-  );
-  const save = button(labels.save, {
-    small: true,
-    attributes: { "data-hp-edit-save": true },
+/** A labelled box for several lines of text, as the hosted pages' `textArea`. */
+export function textArea(options: {
+  id: string;
+  name?: string | undefined;
+  label: string;
+  value?: string | undefined;
+  hint?: string | undefined;
+  error?: string | undefined;
+  optional?: string | undefined;
+  count?: { max: number; limit: string } | undefined;
+  readonly?: boolean | undefined;
+  locked?: string | undefined;
+  extra?: Attributes | undefined;
+}): { element: HTMLElement; input: HTMLTextAreaElement } {
+  const ids = describedBy(options.id, options);
+  const input = h("textarea", {
+    id: options.id,
+    name: options.name,
+    rows: "4",
+    readonly: options.readonly,
+    required: !options.optional && !options.readonly,
+    "aria-invalid": options.error ? "true" : undefined,
+    "aria-describedby": ids.all,
+    ...options.extra,
   });
+
+  input.value = options.value ?? "";
+
+  const classes = [
+    "hp-input hp-input--area",
+    options.error && "hp-input--error",
+    options.readonly && "hp-input--readonly",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const limit = ids.limit
+    ? h(
+        "p",
+        { class: "hp-hint", id: ids.limit, "data-hp-limit": true },
+        options.count?.limit ?? "",
+      )
+    : null;
   const element = h(
     "div",
-    { class: "hp-edit", "data-hp-edit": true, "data-hp-value": labels.value },
-    box,
-    save,
+    { class: "hp-field" },
+    fieldLabel(options.id, options.label, options.optional),
+    ids.hint
+      ? h("p", { class: "hp-hint", id: ids.hint }, options.hint ?? "")
+      : null,
+    h("div", { class: classes }, input),
+    fieldError(ids.error, options.error),
+    limit && options.count
+      ? h(
+          "div",
+          { class: "hp-count-row" },
+          counter(input, options.count.max, limit),
+        )
+      : null,
+    limit,
+    lockedLine(ids.locked, options.locked),
   );
-  const open = (on: boolean): void => {
-    element.classList.toggle("hp-edit--editing", on);
-    input.readOnly = !on;
-    save.hidden = !on;
-    toggle.setAttribute("aria-label", on ? labels.cancel : labels.edit);
-  };
-  const start = (): void => {
-    open(true);
-    input.focus();
-    input.select();
-  };
-  const cancel = (): void => {
-    input.value = labels.value;
-    open(false);
-    toggle.focus();
-  };
 
-  box.appendChild(toggle);
-  open(
-    input.getAttribute("aria-invalid") === "true" ||
-      input.value !== labels.value,
+  return { element, input };
+}
+
+/** A labelled dropdown: the browser's own list in the field's box, as the hosted pages' `selectField`. */
+export function selectField(options: {
+  id: string;
+  name: string;
+  label: string;
+  value?: string | undefined;
+  /** What the box reads before anything is chosen. */
+  placeholder: string;
+  choices: readonly { value: string; label: string }[];
+  hint?: string | undefined;
+  error?: string | undefined;
+  optional?: string | undefined;
+  extra?: Attributes | undefined;
+}): { element: HTMLElement; input: HTMLSelectElement } {
+  const ids = describedBy(options.id, options);
+  const input = h(
+    "select",
+    {
+      id: options.id,
+      name: options.name,
+      required: !options.optional,
+      "aria-invalid": options.error ? "true" : undefined,
+      "aria-describedby": ids.all,
+      ...options.extra,
+    },
+    h("option", { value: "" }, options.placeholder),
+    ...options.choices.map((choice) =>
+      h("option", { value: choice.value }, choice.label),
+    ),
   );
-  toggle.addEventListener("click", () => {
-    if (input.readOnly) {
-      start();
-    } else {
-      cancel();
-    }
-  });
-  input.addEventListener("click", () => {
-    if (input.readOnly) {
-      start();
-    }
-  });
-  input.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !input.readOnly) {
-      cancel();
-    }
-  });
 
-  return element;
+  input.value = options.choices.some((choice) => choice.value === options.value)
+    ? (options.value as string)
+    : "";
+
+  const element = h(
+    "div",
+    { class: "hp-field" },
+    fieldLabel(options.id, options.label, options.optional),
+    ids.hint
+      ? h("p", { class: "hp-hint", id: ids.hint }, options.hint ?? "")
+      : null,
+    h(
+      "div",
+      {
+        class: `hp-input hp-input--select${options.error ? " hp-input--error" : ""}`,
+      },
+      input,
+      icon("chevronDown", "hp-input__chevron"),
+    ),
+    fieldError(ids.error, options.error),
+  );
+
+  return { element, input };
+}
+
+/** Two fields side by side where the form is wide enough, stacked where not. */
+export function pair(first: Node, second: Node): HTMLElement {
+  return h("div", { class: "hp-pair" }, first, second);
+}
+
+/** `[words](https://address)`, as a checkbox's label writes a link. */
+const LABEL_LINK = /\[([^[\]]+)\]\(([^()\s]+)\)/g;
+
+/**
+ * A checkbox's label as runs of words, where some lead somewhere: each
+ * `[words](address)` whose address is an `https` one is a link, and any
+ * other is left as the words it was written with.
+ */
+export function labelParts(
+  label: string,
+): { text: string; href: string | null }[] {
+  const parts: { text: string; href: string | null }[] = [];
+
+  let from = 0;
+
+  for (const match of label.matchAll(LABEL_LINK)) {
+    const [written, words, address] = match as unknown as [
+      string,
+      string,
+      string,
+    ];
+
+    if (!isHttpsAddress(address)) {
+      continue;
+    }
+
+    if (match.index > from) {
+      parts.push({ text: label.slice(from, match.index), href: null });
+    }
+
+    parts.push({ text: words, href: address });
+    from = match.index + written.length;
+  }
+
+  if (from < label.length) {
+    parts.push({ text: label.slice(from), href: null });
+  }
+
+  return parts;
+}
+
+/** A checkbox's label as words alone, for wherever it is named rather than drawn. */
+export function labelText(label: string): string {
+  return labelParts(label)
+    .map((part) => part.text)
+    .join("");
+}
+
+function isHttpsAddress(address: string): boolean {
+  try {
+    return new URL(address).protocol === "https:";
+  } catch {
+    return false;
+  }
 }
 
 /** A one-time code input: monospaced, numeric keyboard unless `alphanumeric`. */
@@ -609,6 +835,79 @@ export function step(number: number, text: string): HTMLElement {
   );
 }
 
+export interface StepIndicatorOptions {
+  /** Every step's name, in order, already in the form's language. */
+  labels: readonly string[];
+  /** The step the reader is on, counted from 1. */
+  current: number;
+  /** The count the end side shows ("Step 2 of 3"). */
+  count: string;
+  /** What a screen reader calls the indicator ("Progress"). */
+  label: string;
+  /** A finished step's name as a screen reader hears it ("Sign in, done"). */
+  done: (label: string) => string;
+}
+
+/**
+ * Where the reader is in a run of steps, as the hosted pages draw it: the
+ * count on the end side (the start side, where the hosted pages put Back,
+ * is empty: the form offers no step to go back to), a bar of one segment
+ * per step (done, current, to come), and the names under it, done ones
+ * ticked. The bar is the list a screen reader reads, so the names under it
+ * are hidden from one rather than read twice.
+ */
+export function stepIndicator(options: StepIndicatorOptions): HTMLElement {
+  const current = Math.min(Math.max(options.current, 1), options.labels.length);
+  const state = (index: number): "done" | "current" | null => {
+    if (index < current - 1) {
+      return "done";
+    }
+
+    return index === current - 1 ? "current" : null;
+  };
+  const segments = options.labels.map((label, index) => {
+    const at = state(index);
+
+    return h(
+      "li",
+      {
+        class: `hp-progress__segment${at ? ` hp-progress__segment--${at}` : ""}`,
+        "aria-current": at === "current" ? "step" : null,
+      },
+      h(
+        "span",
+        { class: "hp-progress__sr" },
+        at === "done" ? options.done(label) : label,
+      ),
+    );
+  });
+  const names = options.labels.map((label, index) => {
+    const at = state(index);
+
+    return h(
+      "span",
+      {
+        class: `hp-progress__label${at ? ` hp-progress__label--${at}` : ""}`,
+      },
+      at === "done" ? icon("tick") : null,
+      label,
+    );
+  });
+
+  return h(
+    "nav",
+    { class: "hp-progress", "aria-label": options.label },
+    h(
+      "div",
+      { class: "hp-progress__top" },
+      h("span"),
+      h("span", { class: "hp-progress__count" }, options.count),
+    ),
+    h("ol", { class: "hp-progress__bar" }, ...segments),
+    h("p", { class: "hp-progress__labels", "aria-hidden": "true" }, ...names),
+  );
+}
+
 /** Related controls kept together. */
 export function group(...children: Child[]): HTMLElement {
   return h("div", { class: "hp-group" }, ...children);
@@ -618,38 +917,241 @@ export function checkbox(
   label: string,
   options: {
     id: string;
-    name: string;
+    /** What the form sends it under; a box without one is shown, never sent. */
+    name?: string | undefined;
     checked?: boolean;
     error?: string | undefined;
+    /** A line under the label. */
+    hint?: string | undefined;
+    /** The word that says the box may be left unticked, after its label. */
+    optional?: string | undefined;
+    required?: boolean | undefined;
+    /**
+     * Draw `[words](https://address)` in the label as a link that opens in a
+     * new tab, so following one never loses what was typed.
+     */
+    links?: boolean | undefined;
+    /** Shown as it stands and not changed: a disabled box. */
+    disabled?: boolean | undefined;
+    /** The line saying who may change a box the person may not. */
+    locked?: string | undefined;
+    extra?: Attributes | undefined;
   },
 ): { element: HTMLElement; input: HTMLInputElement } {
-  const errorId = options.error ? `${options.id}-error` : null;
+  const ids = describedBy(options.id, options);
   const input = h("input", {
     type: "checkbox",
     id: options.id,
     name: options.name,
     value: "true",
+    required: options.required && !options.disabled,
+    disabled: options.disabled,
     "aria-invalid": options.error ? "true" : undefined,
-    "aria-describedby": errorId ?? undefined,
+    "aria-describedby": ids.all,
+    ...options.extra,
   });
+  const words = options.links
+    ? labelParts(label).map((part) =>
+        part.href
+          ? h(
+              "a",
+              {
+                href: part.href,
+                target: "_blank",
+                rel: "noopener noreferrer",
+              },
+              part.text,
+            )
+          : part.text,
+      )
+    : [label];
 
   input.checked = options.checked === true;
 
   const element = h(
     "div",
     { class: `hp-check-wrap${options.error ? " hp-check-wrap--error" : ""}` },
-    h("label", { class: "hp-check" }, input, h("span", {}, label)),
-    errorId
+    h(
+      "label",
+      { class: "hp-check" },
+      input,
+      h(
+        "span",
+        {},
+        ...words,
+        options.optional ? " " : null,
+        options.optional
+          ? h("span", { class: "hp-optional" }, options.optional)
+          : null,
+      ),
+    ),
+    ids.hint
       ? h(
           "p",
-          { class: "hp-field-error", id: errorId },
-          icon("error"),
-          h("span", {}, options.error ?? ""),
+          { class: "hp-hint hp-check__hint", id: ids.hint },
+          options.hint ?? "",
         )
       : null,
+    fieldError(ids.error, options.error),
+    lockedLine(ids.locked, options.locked),
   );
 
   return { element, input };
+}
+
+/** One refused field, as the list of a form's errors names it. */
+export interface ErrorSummaryItem {
+  text: string;
+  /** The control the link moves to. */
+  control: HTMLElement;
+}
+
+/**
+ * The list of a form's refused fields, above it when more than one is: a
+ * link to each, which moves to its field. Takes focus when drawn after a
+ * refusal, as the hosted pages' script puts the reader on it.
+ */
+export function errorSummary(
+  title: string,
+  items: ErrorSummaryItem[],
+): HTMLElement {
+  return h(
+    "div",
+    {
+      class: "hp-alert hp-alert--error hp-errors",
+      role: "alert",
+      tabindex: "-1",
+      "data-hp-errors": true,
+    },
+    icon("error"),
+    h(
+      "div",
+      {},
+      h("p", { class: "hp-alert-title" }, title),
+      h(
+        "ul",
+        {},
+        ...items.map((item) =>
+          h(
+            "li",
+            {},
+            anchor(
+              { href: `#${item.control.id}` },
+              () => item.control.focus(),
+              item.text,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/** What a save bar was drawn after: nothing yet, a save, or a refused save. */
+export type SaveBarState = "clean" | "saved" | "refused";
+
+/**
+ * The foot of a form that saves several fields at once, as the hosted
+ * pages' `saveBar` and their script draw it: a line saying where the changes
+ * stand, and Discard and Save. It counts the controls in `form` whose value
+ * differs from the one saved (`data-hp-saved` on each) and says how many;
+ * Discard and Save show only while something is changed, or while a refused
+ * save is still on screen. The line is a polite live region.
+ */
+export function saveBar(
+  form: HTMLFormElement,
+  options: {
+    state: SaveBarState;
+    /** What the line says as drawn. */
+    note: string;
+    /** What it says once the changes made are undone. */
+    clean: string;
+    /** What it says for one changed field, for two, and so on. */
+    unsaved: (count: number) => string;
+    save: string;
+    discard: string;
+    onDiscard: () => void;
+  },
+): { element: HTMLElement; save: HTMLButtonElement } {
+  const words = h("span", {}, options.note);
+  const mark =
+    options.state === "saved"
+      ? icon("success")
+      : options.state === "refused"
+        ? icon("error")
+        : null;
+  const note = h(
+    "p",
+    { class: "hp-save-bar__note", role: "status" },
+    mark,
+    words,
+  );
+  const discard = button(options.discard, {
+    type: "button",
+    variant: "secondary",
+    small: true,
+    attributes: { "data-hp-discard": true },
+  });
+  const save = button(options.save, { small: true });
+  const element = h(
+    "div",
+    {
+      class: `hp-save-bar hp-save-bar--${options.state}`,
+      "data-hp-save-bar": true,
+    },
+    note,
+    h("span", { class: "hp-save-bar__actions" }, discard, save),
+  );
+  const changed = (): number =>
+    Array.from(
+      form.querySelectorAll<HTMLInputElement>("[data-hp-saved]"),
+    ).filter((control) => {
+      const value =
+        control.type === "checkbox" ? String(control.checked) : control.value;
+
+      return value !== control.getAttribute("data-hp-saved");
+    }).length;
+  const show = (next: SaveBarState | "unsaved", text: string): void => {
+    element.className = `hp-save-bar hp-save-bar--${next}`;
+
+    if (next !== "saved" && next !== "refused") {
+      note.querySelector("svg")?.remove();
+    }
+
+    discard.hidden = next === "clean" || next === "saved";
+    save.hidden = discard.hidden;
+
+    if (words.textContent !== text) {
+      words.textContent = text;
+    }
+  };
+  const update = (): void => {
+    const count = changed();
+
+    if (count > 0) {
+      show("unsaved", options.unsaved(count));
+    } else {
+      show("clean", options.clean);
+    }
+  };
+
+  discard.hidden = options.state !== "refused";
+  save.hidden = discard.hidden;
+
+  // A form drawn again with changes still in it (kept from a save refused
+  // for a field it does not draw) says so, and offers Save, from the start.
+  if (options.state === "clean" && changed() > 0) {
+    update();
+  }
+
+  discard.addEventListener("click", options.onDiscard);
+  form.addEventListener("input", update);
+  form.addEventListener("change", update);
+  form.addEventListener("submit", () => {
+    element.classList.add("hp-save-bar--saving");
+  });
+
+  return { element, save };
 }
 
 /** One way to verify or set up, as a row at the foot of the form. */
@@ -1530,4 +2032,389 @@ export function dropStylesheet(css: string): void {
     held.element.remove();
     STYLESHEETS.delete(css);
   }
+}
+
+/** What a person has typed or saved for the fields a form asks, as the controls hold it. */
+export interface SignupFieldValues {
+  first_name?: string | undefined;
+  last_name?: string | undefined;
+  /** By key: text, a choice's value, a number as typed, a ticked box as `"true"`. */
+  profile?: Readonly<Record<string, string>> | undefined;
+}
+
+export interface SignupFieldsDrawing {
+  /** The list the form asks, in order, already in the form's language. */
+  fields: readonly SignupField[];
+  /** The id a field's control takes, from its key. */
+  id: (key: string) => string;
+  values: SignupFieldValues;
+  /** What each refused field says beside it, by key. */
+  errors: ReadonlyMap<string, string>;
+  /** What the form calls the two names. */
+  nameLabels: { first_name: string; last_name: string };
+  /** The form's own words the controls need. */
+  words: {
+    optional: string;
+    choose: string;
+    limit: (max: number) => string;
+    range: (field: CustomSignupField) => string | undefined;
+  };
+  /** The page's own email and password, drawn where the list places them. */
+  email?: (() => Node | null) | undefined;
+  password?: (() => Node | null) | undefined;
+  /**
+   * On a form that changes answers already given: what is saved, which each
+   * control carries (`data-hp-saved`) for the save bar to count against.
+   */
+  saved?: SignupFieldValues | undefined;
+  /**
+   * On a form that changes answers already given, the line under a field the
+   * person may see and not change: it is drawn read-only, sent under no name.
+   */
+  locked?: string | undefined;
+  /** The longest name the form takes, where a save would refuse past it. */
+  nameMaxLength?: number | undefined;
+  /** Called as the person changes a control, with its name and value. */
+  onValue?: ((name: string, value: string) => void) | undefined;
+  /** The title of the list of refused fields drawn when more than one is. */
+  summaryTitle: string;
+}
+
+/** The fields a form asks, drawn, and each one's control by key. */
+export interface DrawnSignupFields {
+  nodes: Node[];
+  controls: Map<string, HTMLElement>;
+  /** The list of refused fields, when more than one is; it goes first in the form. */
+  summary: HTMLElement | null;
+  /** Each refused field, in the list's order, as the list of them names it. */
+  refused: ErrorSummaryItem[];
+}
+
+/** The name a form sends a field of the Environment's own under. */
+export function answerName(key: string): string {
+  return `profile[${key}]`;
+}
+
+/**
+ * The fields a form asks, as the hosted pages' `renderSignupFields` draws
+ * them: the names where the list holds them, the Environment's own fields
+ * the person may see, and the page's own email and password where the list
+ * places them, in the list's order; the two names share a row where one
+ * follows the other. Each refused field carries its error.
+ */
+export function signupFieldControls(
+  drawing: SignupFieldsDrawing,
+): DrawnSignupFields {
+  const controls = new Map<string, HTMLElement>();
+  const drawn: { key: string; node: Node }[] = [];
+  const refused: ErrorSummaryItem[] = [];
+  const { words } = drawing;
+  const typed = drawing.values.profile ?? {};
+  const savedAttribute = (value: string | undefined): Attributes =>
+    drawing.saved ? { "data-hp-saved": value ?? "" } : {};
+  const follow = (
+    control: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  ): void => {
+    const report = (): void => {
+      drawing.onValue?.(
+        control.name,
+        control instanceof HTMLInputElement && control.type === "checkbox"
+          ? String(control.checked)
+          : control.value,
+      );
+    };
+
+    control.addEventListener("input", report);
+    control.addEventListener("change", report);
+  };
+
+  for (const asked of drawing.fields) {
+    if (asked.key === "email" || asked.key === "password") {
+      const node = drawing[asked.key]?.() ?? null;
+
+      if (node) {
+        drawn.push({ key: asked.key, node });
+      }
+
+      continue;
+    }
+
+    if (asked.type === "built_in") {
+      const key = asked.key;
+      const made = field({
+        id: drawing.id(key),
+        name: key,
+        label: drawing.nameLabels[key],
+        value: drawing.values[key],
+        optional: asked.required ? undefined : words.optional,
+        autocomplete: key === "first_name" ? "given-name" : "family-name",
+        error: drawing.errors.get(key),
+        maxlength: drawing.nameMaxLength,
+        extra: savedAttribute(drawing.saved?.[key]),
+      });
+
+      follow(made.input);
+      controls.set(key, made.input);
+      drawn.push({ key, node: made.element });
+
+      if (drawing.errors.has(key)) {
+        refused.push({ text: drawing.nameLabels[key], control: made.input });
+      }
+
+      continue;
+    }
+
+    if (!asked.person_can_see) {
+      continue;
+    }
+
+    const made =
+      drawing.locked !== undefined && !asked.person_can_edit
+        ? lockedControl(asked, drawing, typed[asked.key] ?? "")
+        : ownControl(
+            asked,
+            drawing,
+            typed[asked.key] ?? "",
+            // A box is saved ticked or not, as its control reads.
+            savedAttribute(
+              asked.type === "checkbox"
+                ? String(drawing.saved?.profile?.[asked.key] === "true")
+                : drawing.saved?.profile?.[asked.key],
+            ),
+          );
+
+    if (made.input.name) {
+      follow(made.input);
+    }
+
+    controls.set(asked.key, made.input);
+    drawn.push({ key: asked.key, node: made.element });
+
+    if (drawing.errors.has(asked.key)) {
+      refused.push({
+        text: asked.type === "checkbox" ? labelText(asked.label) : asked.label,
+        control: made.input,
+      });
+    }
+  }
+
+  const nodes: Node[] = [];
+  const names = new Set(["first_name", "last_name"]);
+
+  for (let index = 0; index < drawn.length; index++) {
+    const current = drawn[index] as { key: string; node: Node };
+    const next = drawn[index + 1];
+
+    if (names.has(current.key) && next && names.has(next.key)) {
+      nodes.push(pair(current.node, next.node));
+      index++;
+
+      continue;
+    }
+
+    nodes.push(current.node);
+  }
+
+  return {
+    nodes,
+    controls,
+    summary:
+      refused.length > 1 ? errorSummary(drawing.summaryTitle, refused) : null,
+    refused,
+  };
+}
+
+/** One field of the Environment's own, as the control its type takes. */
+function ownControl(
+  asked: CustomSignupField,
+  drawing: SignupFieldsDrawing,
+  value: string,
+  extra: Attributes,
+): {
+  element: HTMLElement;
+  input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+} {
+  const { words } = drawing;
+  const id = drawing.id(asked.key);
+  const name = answerName(asked.key);
+  const hint = asked.help_text ?? undefined;
+  const optional = asked.required ? undefined : words.optional;
+  const error = drawing.errors.get(asked.key);
+
+  if (asked.type === "checkbox") {
+    return checkbox(asked.label, {
+      id,
+      name,
+      checked: value === "true",
+      required: asked.required,
+      links: true,
+      hint,
+      optional,
+      error,
+      extra,
+    });
+  }
+
+  if (asked.type === "dropdown") {
+    return selectField({
+      id,
+      name,
+      label: asked.label,
+      value,
+      placeholder: words.choose,
+      choices: asked.choices ?? [],
+      hint,
+      optional,
+      error,
+      extra,
+    });
+  }
+
+  const count =
+    asked.max_length === null
+      ? undefined
+      : { max: asked.max_length, limit: words.limit(asked.max_length) };
+
+  if (asked.type === "long_text") {
+    return textArea({
+      id,
+      name,
+      label: asked.label,
+      value,
+      hint,
+      optional,
+      error,
+      count,
+      extra,
+    });
+  }
+
+  if (asked.type === "number") {
+    return field({
+      id,
+      name,
+      label: asked.label,
+      value,
+      hint,
+      optional,
+      error,
+      inputmode: "decimal",
+      extra,
+      // The range is what the error says, so it is not said twice.
+      after: error ? undefined : words.range(asked),
+    });
+  }
+
+  return field({
+    id,
+    name,
+    label: asked.label,
+    value,
+    hint,
+    optional,
+    error,
+    count,
+    extra,
+  });
+}
+
+/**
+ * A field the person may see and not change: its answer read-only, sent
+ * under no name, with the line saying who may change it. A choice shows as
+ * the words it is offered under.
+ */
+function lockedControl(
+  asked: CustomSignupField,
+  drawing: SignupFieldsDrawing,
+  value: string,
+): {
+  element: HTMLElement;
+  input: HTMLInputElement | HTMLTextAreaElement;
+} {
+  const id = drawing.id(asked.key);
+  const hint = asked.help_text ?? undefined;
+  const locked = drawing.locked;
+
+  if (asked.type === "checkbox") {
+    return checkbox(asked.label, {
+      id,
+      checked: value === "true",
+      links: true,
+      hint,
+      disabled: true,
+      locked,
+    });
+  }
+
+  if (asked.type === "long_text") {
+    return textArea({
+      id,
+      label: asked.label,
+      value,
+      hint,
+      readonly: true,
+      locked,
+    });
+  }
+
+  return field({
+    id,
+    label: asked.label,
+    value:
+      asked.type === "dropdown"
+        ? (asked.choices?.find((choice) => choice.value === value)?.label ??
+          value)
+        : value,
+    hint,
+    readonly: true,
+    locked,
+  });
+}
+
+/**
+ * The answers a form holds for the Environment's own fields the person may
+ * see, as the API takes them: a box as ticked or not, text trimmed, a
+ * number where the text reads as one (and otherwise the text, for the API
+ * to refuse with the field named), and nothing for text left empty.
+ */
+export function signupAnswersOf(
+  fields: readonly SignupField[],
+  form: HTMLFormElement,
+): Record<string, string | number | boolean> {
+  const answers: Record<string, string | number | boolean> = {};
+
+  for (const asked of fields) {
+    if (asked.type === "built_in" || !asked.person_can_see) {
+      continue;
+    }
+
+    const control = form.elements.namedItem(answerName(asked.key));
+
+    if (!(
+      control instanceof HTMLInputElement ||
+      control instanceof HTMLTextAreaElement ||
+      control instanceof HTMLSelectElement
+    )) {
+      continue;
+    }
+
+    if (asked.type === "checkbox") {
+      answers[asked.key] = (control as HTMLInputElement).checked;
+
+      continue;
+    }
+
+    const text = control.value.trim();
+
+    if (text === "") {
+      continue;
+    }
+
+    answers[asked.key] =
+      asked.type === "number" && /^-?\d+(\.\d+)?$/.test(text)
+        ? Number(text)
+        : text.replace(/\r\n/g, "\n");
+  }
+
+  return answers;
 }
