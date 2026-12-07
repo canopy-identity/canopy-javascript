@@ -1,5 +1,12 @@
 # @canopy-io/node
 
+## 0.29.3
+
+### Patch Changes
+
+- 4d31de9: The generated API types carry an Environment's sign-up fields. The Environment's stored branding (the new `EnvironmentStoredBrandingDto`) and its effective branding now include `signup_fields`, the questions the sign-up form asks, in order, each a `SignupFieldResponseDto` with `key`, `type`, `required`, `label`, `help_text`, `person_can_see`, `person_can_edit`, `choices`, `max_length`, `min`, `max`, `pattern` and `pattern_message`. A branding change takes `signup_fields` as a list of `SignupFieldInputDto`. An identity carries the person's answers in `profile`: on its detail, and optionally when it is created or updated. The `identity.created` and `identity.updated` webhook events name the answered or changed fields in `profile_fields`, without the answers. A branding preview and a preview link carry `note` (`self_signup_off`, `no_required_field` or `null`), saying when the page drawn is one a real visitor does not meet. No operation was added or removed.
+- 6d4bed9: The generated API types carry an SSO connection's Hosted Login addresses. A connection's setup values now include `hosted_acs_url` (SAML: where the identity provider posts assertions for a sign-in on Hosted Login) and `hosted_redirect_uri` (OpenID Connect: the redirect URI of a sign-in on Hosted Login), each `null` for the other protocol. They sit beside `acs_url` and `redirect_uri`, which are the addresses of a sign-in on the Direct API. No operation was added or removed.
+
 ## 0.29.2
 
 ### Patch Changes
