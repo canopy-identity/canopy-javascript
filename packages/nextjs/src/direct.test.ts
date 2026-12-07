@@ -52,6 +52,7 @@ const FORWARDED: [route: string, key: boolean][] = [
   ["login/mfa-enroll/totp/verify", true],
   ["login/mfa-enroll/webauthn/options", true],
   ["login/mfa-enroll/webauthn/verify", true],
+  ["login/profile", false],
   ["register", true],
   ["mfa/challenge/totp", false],
   ["mfa/challenge/recovery-code", false],
@@ -724,6 +725,85 @@ describe("a sign-in answer", () => {
 
     expect(await response.json()).toEqual({ data: challenge });
     expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("passes a sign-in held for answers through, then seals the session its answers finish with", async () => {
+    const proxy = canopyProxy();
+    const hold = {
+      requires_mfa_challenge: false,
+      requires_profile_completion: true,
+      expires_in: 600,
+      identity: IDENTITY,
+      recovery_codes: ["aaaa-bbbb"],
+      profile_completion: {
+        completion_token: "completion_1",
+        fields: [
+          {
+            key: "company",
+            type: "short_text",
+            required: true,
+            label: "Company",
+          },
+        ],
+        expires_at: "2030-01-01T00:00:00.000Z",
+      },
+    };
+
+    canopy.directAnswer = (route) =>
+      route === "login/profile"
+        ? canopy.directSession({
+            device_remembered: true,
+            trusted_device_token: "device_1",
+            trusted_device_expires_at: new Date(
+              Date.now() + 30 * 86_400_000,
+            ).toISOString(),
+          })
+        : Promise.resolve(json({ data: hold }));
+
+    const held = await proxy(
+      post("/auth/direct/v1/identity/auth/login", {
+        email: IDENTITY.email,
+        password: "pw",
+      }),
+    );
+
+    expect(held.status).toBe(200);
+    expect(await held.json()).toEqual({ data: hold });
+    expect(held.headers.getSetCookie()).toEqual([]);
+
+    const finished = await proxy(
+      post("/auth/direct/v1/identity/auth/login/profile", {
+        completion_token: "completion_1",
+        profile: { company: "Acme" },
+        publishable_key: "pk_someone_else",
+      }),
+    );
+    const body = (await finished.json()) as { data: Record<string, unknown> };
+
+    expect(finished.status).toBe(200);
+    // The answers go as the page sent them, naming no Environment: the
+    // held sign-in already names it.
+    expect(directCalls().at(-1)?.json).toEqual({
+      completion_token: "completion_1",
+      profile: { company: "Acme" },
+    });
+    expect(body.data["identity"]).toEqual(IDENTITY);
+    expect(body.data["device_remembered"]).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("device_1");
+    expect(
+      await readSession(
+        { getAll: () => sessionCookiesOf(finished) },
+        resolveConfig(),
+      ),
+    ).toMatchObject({ via: "direct", who: IDENTITY });
+
+    const device = setCookies(finished).find(
+      (cookie) => cookie.name === DEVICE_COOKIE,
+    );
+
+    expect((await readDevice(device?.value, resolveConfig()))?.token).toBe(
+      "device_1",
+    );
   });
 });
 

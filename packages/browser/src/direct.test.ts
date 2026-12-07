@@ -5,6 +5,8 @@ import {
   type CanopyDirectClientOptions,
   createCanopyDirectClient,
   SERVER_HELD_SESSION,
+  SIGNUP_FIELDS_INVALID,
+  signupFieldProblems,
 } from "./direct.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import { CROSS_SITE_COOKIE, crossSiteRefusal } from "./site.js";
@@ -2597,6 +2599,23 @@ describe("the account calls", () => {
   });
 
   describe("the identity held", () => {
+    it("changes the answers alone, at the version read, taking one away with null", async () => {
+      const h = await signedInWithProof({
+        me: () => json({ data: { ...PROFILE, version: 5 } }),
+      });
+
+      await h.client.updateProfile({
+        profile: { team: "Ops", bio: null },
+        version: 4,
+      });
+
+      const [sent] = h.calls.slice(h.before);
+
+      expect(sent?.method).toBe("PATCH");
+      expect(sent?.body).toEqual({ profile: { team: "Ops", bio: null } });
+      expect(sent?.headers.get("if-match")).toBe("4");
+    });
+
     it("follows a rename, and tells listeners once, with no request of its own", async () => {
       const h = await signedInWithProof({
         me: () => json({ data: { ...PROFILE, last_name: "King", version: 5 } }),
@@ -4344,5 +4363,159 @@ describe("where the browser is sent", () => {
     expect(h.navigations[0]).toMatch(
       /^http:\/\/localhost:8080\/v1\/identity\/auth\/social\/google\/start\?/,
     );
+  });
+});
+
+describe("sign-up fields", () => {
+  const HOLD = {
+    completion_token: "complete-1",
+    fields: [
+      { key: "first_name", type: "built_in", required: true },
+      {
+        key: "team",
+        type: "short_text",
+        label: "Team",
+        required: true,
+        help_text: null,
+        max_length: null,
+        min: null,
+        max: null,
+        pattern: null,
+        pattern_message: null,
+        choices: null,
+        person_can_see: true,
+        person_can_edit: true,
+      },
+    ],
+    expires_at: "2027-01-15T08:10:00Z",
+  };
+
+  it("sends the answers with a sign-up", async () => {
+    const h = harness({ register: () => json({ data: { message: "ok" } }) });
+
+    await h.client.signUp({
+      email: "a@b.test",
+      password: "long password",
+      firstName: "Ada",
+      profile: { team: "Ops", seats: 4, news: true },
+    });
+
+    expect(h.calls[0]?.body).toMatchObject({
+      email: "a@b.test",
+      first_name: "Ada",
+      profile: { team: "Ops", seats: 4, news: true },
+    });
+  });
+
+  it("reads each refused field from a refusal, and none from any other error", async () => {
+    const h = harness({
+      register: () =>
+        json(
+          {
+            error: {
+              code: SIGNUP_FIELDS_INVALID,
+              message: "Some fields need attention.",
+              data: {
+                fields: [
+                  { key: "team", code: "required" },
+                  { key: "seats", code: "too_high", max: 50 },
+                ],
+              },
+            },
+          },
+          400,
+        ),
+    });
+    const caught = await h.client
+      .signUp({ email: "a@b.test", password: "long password" })
+      .catch((error: unknown) => error);
+
+    expect(signupFieldProblems(caught)).toEqual([
+      { key: "team", code: "required" },
+      { key: "seats", code: "too_high", max: 50 },
+    ]);
+    expect(signupFieldProblems(new Error("other"))).toEqual([]);
+    expect(
+      signupFieldProblems(new CanopyAuthError("auth.invalid_credentials")),
+    ).toEqual([]);
+  });
+
+  it("holds a sign-in that must finish its profile, with no session, and the recovery codes that came with it", async () => {
+    const h = harness({
+      login: () =>
+        json({
+          data: {
+            requires_mfa_challenge: false,
+            expires_in: 0,
+            identity: IDENTITY,
+            requires_profile_completion: true,
+            profile_completion: HOLD,
+            recovery_codes: ["code-1"],
+          },
+        }),
+    });
+
+    const step = await h.client.signInWithPassword({
+      email: IDENTITY.email,
+      password: "x",
+    });
+
+    expect(step).toEqual({
+      status: "profile-completion-required",
+      completionToken: "complete-1",
+      fields: HOLD.fields,
+      expiresAt: "2027-01-15T08:10:00Z",
+      identity: IDENTITY,
+      recoveryCodes: ["code-1"],
+    });
+    expect(h.client.getSnapshot().status).not.toBe("signed-in");
+  });
+
+  it("finishes the held sign-in with the answers, and no publishable key", async () => {
+    const h = harness({
+      "login/profile": () =>
+        json({
+          data: {
+            requires_mfa_challenge: false,
+            access_token: h.token(),
+            expires_in: 900,
+            identity: IDENTITY,
+            device_remembered: true,
+          },
+        }),
+    });
+
+    const done = await h.client.completeProfile({
+      completionToken: "complete-1",
+      firstName: "Ada",
+      profile: { team: "Ops" },
+    });
+
+    expect(done).toMatchObject({ status: "signed-in", deviceRemembered: true });
+    expect(h.calls[0]?.body).toEqual({
+      completion_token: "complete-1",
+      first_name: "Ada",
+      profile: { team: "Ops" },
+    });
+    expect(h.calls[0]?.credentials).toBe("include");
+    expect(h.client.getSnapshot().status).toBe("signed-in");
+  });
+
+  it("sends the answers when accepting an invitation, and changes them with the version", async () => {
+    const h = harness({
+      "accept-invite": () => json({ data: { message: "ok" } }),
+    });
+
+    await h.client.acceptInvitation({
+      token: "invite-1",
+      firstName: "Ada",
+      profile: { team: "Ops" },
+    });
+
+    expect(h.calls[0]?.body).toMatchObject({
+      token: "invite-1",
+      first_name: "Ada",
+      profile: { team: "Ops" },
+    });
   });
 });

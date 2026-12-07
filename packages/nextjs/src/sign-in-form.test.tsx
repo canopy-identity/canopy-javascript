@@ -22,10 +22,31 @@ const IDENTITY = {
   last_name: "Chen",
 };
 
+/** One of the Environment's own sign-up fields. */
+const COMPANY = {
+  key: "company",
+  type: "short_text",
+  required: true,
+  label: "Company",
+  help_text: null,
+  person_can_see: true,
+  person_can_edit: true,
+  choices: null,
+  max_length: null,
+  min: null,
+  max: null,
+  pattern: null,
+  pattern_message: null,
+};
+
 /** Each request the form sent, by its path, from the page to Canopy or to the proxy. */
 let requests: string[];
 /** The body of each request the form sent, by its path. */
 let bodies: Map<string, unknown>;
+/** The Environment's own fields its configuration lists after the built-in ones. */
+let ownFields: unknown[];
+/** A sign-in held until the person answers the fields it lists. */
+let hold: unknown;
 
 function answer(data: unknown): Response {
   return new Response(JSON.stringify({ data }), {
@@ -37,6 +58,8 @@ function answer(data: unknown): Response {
 beforeEach(() => {
   requests = [];
   bodies = new Map();
+  ownFields = [];
+  hold = undefined;
   router.replace.mockClear();
   router.refresh.mockClear();
   vi.stubGlobal(
@@ -87,6 +110,11 @@ beforeEach(() => {
               product_display_name: "Acme",
               languages: ["en"],
               default_language: "en",
+              signup_fields: [
+                { key: "email", type: "built_in", required: true },
+                { key: "password", type: "built_in", required: true },
+                ...ownFields,
+              ],
             }),
           );
         case "/v1/identity/auth/config/text":
@@ -102,8 +130,16 @@ beforeEach(() => {
           return Promise.resolve(answer({ root_class: "hp-root", css: null }));
         case "/auth/direct/v1/identity/auth/login":
           return Promise.resolve(
+            answer(
+              hold ?? { requires_mfa_challenge: false, identity: IDENTITY },
+            ),
+          );
+        case "/auth/direct/v1/identity/auth/login/profile":
+          return Promise.resolve(
             answer({ requires_mfa_challenge: false, identity: IDENTITY }),
           );
+        case "/auth/direct/v1/identity/auth/register":
+          return Promise.resolve(answer({ message: "Check your email" }));
         default:
           return Promise.resolve(new Response(null, { status: 404 }));
       }
@@ -235,6 +271,86 @@ describe("SignInForm", () => {
         organization: "org_1",
       }),
     );
+  });
+
+  it("asks the Environment's own fields at sign-up, and sends the answers through the direct route", async () => {
+    ownFields = [COMPANY];
+    render(<SignInForm {...PROPS} initialScreen="sign-up" />);
+    await settle();
+
+    const field = (name: string) =>
+      document.querySelector<HTMLInputElement>(`input[name="${name}"]`);
+    const company = field("profile[company]");
+
+    expect(company).not.toBeNull();
+    expect(
+      document.querySelector(`label[for="${company?.id}"]`)?.textContent,
+    ).toBe("Company");
+
+    fireEvent.input(field("email") as HTMLInputElement, {
+      target: { value: IDENTITY.email },
+    });
+    fireEvent.input(field("password") as HTMLInputElement, {
+      target: { value: "correct horse" },
+    });
+    fireEvent.input(company as HTMLInputElement, {
+      target: { value: "Acme" },
+    });
+    fireEvent.submit(company?.form as HTMLFormElement);
+    await settle();
+
+    expect(bodies.get("/auth/direct/v1/identity/auth/register")).toEqual(
+      expect.objectContaining({
+        email: IDENTITY.email,
+        profile: { company: "Acme" },
+      }),
+    );
+  });
+
+  it("finishes a sign-in held for answers through the direct route, then goes to returnTo", async () => {
+    const onScreenChange = vi.fn();
+
+    hold = {
+      requires_mfa_challenge: false,
+      requires_profile_completion: true,
+      expires_in: 600,
+      identity: IDENTITY,
+      profile_completion: {
+        completion_token: "completion_1",
+        fields: [COMPANY],
+        expires_at: "2030-01-01T00:00:00.000Z",
+      },
+    };
+    render(
+      <SignInForm
+        {...PROPS}
+        returnTo="/dashboard"
+        onScreenChange={onScreenChange}
+      />,
+    );
+    await settle();
+    await signIn();
+
+    expect(onScreenChange).toHaveBeenLastCalledWith("finish-profile");
+    expect(router.replace).not.toHaveBeenCalled();
+
+    const company = document.querySelector<HTMLInputElement>(
+      'input[name="profile[company]"]',
+    ) as HTMLInputElement;
+
+    fireEvent.input(company, { target: { value: "Acme" } });
+    fireEvent.submit(company.form as HTMLFormElement);
+    await settle();
+
+    expect(requests.at(-1)).toBe(
+      `${location.origin}/auth/direct/v1/identity/auth/login/profile`,
+    );
+    expect(bodies.get("/auth/direct/v1/identity/auth/login/profile")).toEqual({
+      completion_token: "completion_1",
+      profile: { company: "Acme" },
+    });
+    expect(router.replace).toHaveBeenCalledWith("/dashboard");
+    expect(router.refresh).toHaveBeenCalledTimes(1);
   });
 
   it("refuses a direct path on another site", () => {

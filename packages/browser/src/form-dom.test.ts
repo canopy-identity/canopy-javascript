@@ -3,9 +3,13 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   brandMark,
+  checkbox,
   customContent,
   DownloadFile,
   footerLinks,
+  labelParts,
+  saveBar,
+  field,
 } from "./form-dom.js";
 
 afterEach(() => {
@@ -416,5 +420,98 @@ describe("the recovery codes' download", () => {
     expect(stub.revoked).toEqual(["blob:https://app.acme.test/1"]);
     first.remove();
     second.remove();
+  });
+});
+
+describe("a checkbox's label", () => {
+  it("reads `[words](address)` as a link only for an https address", () => {
+    expect(
+      labelParts(
+        "I accept the [terms](https://acme.test/terms), not [this](http://acme.test) or [that](javascript:alert(1))",
+      ),
+    ).toEqual([
+      { text: "I accept the ", href: null },
+      { text: "terms", href: "https://acme.test/terms" },
+      {
+        text: ", not [this](http://acme.test) or [that](javascript:alert(1))",
+        href: null,
+      },
+    ]);
+  });
+
+  it("draws the words as text, never as markup", () => {
+    const { element } = checkbox(
+      "<img src=x onerror=alert(1)> [terms](https://acme.test/t)",
+      {
+        id: "terms",
+        name: "profile[terms]",
+        checked: false,
+        links: true,
+      },
+    );
+
+    expect(element.querySelector("img")).toBeNull();
+    expect(element.querySelector("label")?.textContent).toContain("<img");
+    expect(element.querySelector("a")?.getAttribute("target")).toBe("_blank");
+  });
+});
+
+describe("the save bar", () => {
+  function drawn() {
+    const form = document.createElement("form");
+    const name = field({
+      id: "first_name",
+      name: "first_name",
+      label: "First name",
+      value: "Ada",
+      extra: { "data-hp-saved": "Ada" },
+    });
+
+    form.append(name.element);
+
+    const onDiscard = vi.fn();
+    const bar = saveBar(form, {
+      state: "clean",
+      note: "Saved when you select Save.",
+      clean: "Everything is saved.",
+      unsaved: (count) => `${count} unsaved`,
+      save: "Save",
+      discard: "Discard",
+      onDiscard,
+    });
+
+    form.append(bar.element);
+
+    return { form, input: name.input, bar, onDiscard };
+  }
+
+  it("counts the controls changed from what is saved, and shows its actions only then", () => {
+    const { input, bar } = drawn();
+    const note = () =>
+      bar.element.querySelector(".hp-save-bar__note")?.textContent;
+
+    expect(note()).toBe("Saved when you select Save.");
+    expect(bar.save.hidden).toBe(true);
+
+    input.value = "Augusta";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(note()).toBe("1 unsaved");
+    expect(bar.element.className).toBe("hp-save-bar hp-save-bar--unsaved");
+    expect(bar.save.hidden).toBe(false);
+
+    input.value = "Ada";
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+
+    expect(note()).toBe("Everything is saved.");
+    expect(bar.save.hidden).toBe(true);
+  });
+
+  it("hands Discard to the page", () => {
+    const { bar, onDiscard } = drawn();
+
+    bar.element.querySelector<HTMLButtonElement>("[data-hp-discard]")?.click();
+
+    expect(onDiscard).toHaveBeenCalledTimes(1);
   });
 });

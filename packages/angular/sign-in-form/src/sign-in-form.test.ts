@@ -17,7 +17,12 @@ import {
 } from "vitest";
 
 import { CanopySignInFormComponent } from "./sign-in-form";
-import { BASE, FakeDirectApi, KEY } from "../../src/testing/fake-direct-api";
+import {
+  BASE,
+  COMPANY,
+  FakeDirectApi,
+  KEY,
+} from "../../src/testing/fake-direct-api";
 
 /** Every form mounted, and its handle's `unmount` as a spy. */
 const mounts = vi.hoisted(
@@ -58,6 +63,7 @@ vi.mock("@canopy-io/browser/sign-in-form", async (importOriginal) => {
       [returnUrl]="returnUrl()"
       [organization]="organization()"
       (screenChange)="shown.set($event)"
+      (signedIn)="signedIn.set($event)"
     />
     <p id="shown">{{ shown() }}</p>
   `,
@@ -73,6 +79,7 @@ class Host {
   readonly returnUrl = signal<string | undefined>(undefined);
   readonly organization = signal<string | undefined>(undefined);
   readonly shown = signal<Form.SignInScreen | null>(null);
+  readonly signedIn = signal<Form.SignedInStep | null>(null);
 }
 
 let api: FakeDirectApi;
@@ -304,5 +311,71 @@ describe("CanopySignInFormComponent", () => {
     expect(mounts[0]?.unmount).toHaveBeenCalledTimes(1);
     expect(hostElement.querySelector(".hp-root")).toBeNull();
     expect(stylesheets()).toHaveLength(0);
+  });
+});
+
+/** Type into a field of the form, as a person does. */
+function fill(name: string, value: string): HTMLInputElement {
+  const input = element().querySelector<HTMLInputElement>(
+    `input[name="${name}"]`,
+  );
+
+  if (!input) {
+    throw new Error(`No field named ${name} is drawn.`);
+  }
+
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+
+  return input;
+}
+
+describe("CanopySignInFormComponent and the Environment's sign-up fields", () => {
+  it("asks the Environment's own fields at sign-up, and sends the answers", async () => {
+    const page = host();
+
+    api.ownFields = [COMPANY];
+    page.client.set(api.serverClient());
+    page.initialScreen.set("sign-up");
+    await settle();
+
+    expect(forms()[0]?.dataset["page"]).toBe("register");
+
+    fill("email", "ada@acme.test");
+    fill("password", "correct horse");
+    fill("profile[company]", "Acme").form?.requestSubmit();
+    await settle();
+
+    expect(api.sent.at(-1)).toMatchObject({
+      route: "register",
+      body: { email: "ada@acme.test", profile: { company: "Acme" } },
+    });
+  });
+
+  it("asks what a held sign-in owes on the finish screen, then emits signedIn once", async () => {
+    const page = host();
+
+    api.owed = [COMPANY];
+    page.client.set(api.serverClient());
+    await settle();
+
+    fill("email", "ada@acme.test");
+    fill("password", "correct horse").form?.requestSubmit();
+    await settle();
+
+    expect(forms()[0]?.dataset["page"]).toBe("finish-profile");
+    expect(page.shown()).toBe("finish-profile");
+    expect(page.signedIn()).toBeNull();
+
+    fill("profile[company]", "Acme").form?.requestSubmit();
+    await settle();
+
+    expect(api.sent.at(-1)).toEqual({
+      route: "login/profile",
+      method: "POST",
+      body: { completion_token: "completion-1", profile: { company: "Acme" } },
+      ifMatch: null,
+    });
+    expect(page.signedIn()?.status).toBe("signed-in");
   });
 });

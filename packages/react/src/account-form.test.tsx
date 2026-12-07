@@ -14,7 +14,7 @@ import {
 
 import { AccountForm } from "./account-form.js";
 import { SESSION_ENDED_EVENT } from "./account-form-entry.js";
-import { BASE, FakeDirectApi, KEY } from "./fake-direct-api.js";
+import { BASE, COMPANY, FakeDirectApi, KEY } from "./fake-direct-api.js";
 
 /** Every form mounted, and its handle's `unmount` as a spy. */
 const mounts = vi.hoisted(
@@ -445,5 +445,50 @@ describe("AccountForm", () => {
     for (const each of mounts) {
       expect(each.unmount).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+describe("AccountForm and the Environment's sign-up fields", () => {
+  it("saves an answer from the Profile tab at the version it read, and says it saved", async () => {
+    api.ownFields = [COMPANY];
+    api.answers = { company: "Initech" };
+    render(
+      <AccountForm
+        client={api.accountClient()}
+        id="account"
+        initialScreen="profile"
+      />,
+    );
+    await settle();
+
+    const company = element().querySelector<HTMLInputElement>(
+      'input[name="profile[company]"]',
+    ) as HTMLInputElement;
+
+    expect(company.value).toBe("Initech");
+
+    company.value = "Acme";
+    company.dispatchEvent(new Event("input", { bubbles: true }));
+    company.form?.requestSubmit();
+    await settle();
+
+    expect(api.sent.at(-1)).toEqual({
+      route: "me",
+      method: "PATCH",
+      body: {
+        first_name: "Ada",
+        last_name: "Lovelace",
+        profile: { company: "Acme" },
+      },
+      ifMatch: "1",
+    });
+    expect(element().querySelector(".hp-save-bar")?.className).toContain(
+      "hp-save-bar--saved",
+    );
+    expect(
+      element()
+        .querySelector('input[name="profile[company]"]')
+        ?.getAttribute("data-hp-saved"),
+    ).toBe("Acme");
   });
 });

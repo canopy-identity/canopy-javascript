@@ -11,7 +11,7 @@ import {
   type Mock,
 } from "vitest";
 
-import { BASE, FakeDirectApi, KEY } from "./fake-direct-api.js";
+import { BASE, COMPANY, FakeDirectApi, KEY } from "./fake-direct-api.js";
 import { SignInForm } from "./sign-in-form.js";
 
 /** Every form mounted, and its handle's `unmount` as a spy. */
@@ -374,5 +374,88 @@ describe("SignInForm", () => {
     for (const each of mounts) {
       expect(each.unmount).toHaveBeenCalledTimes(1);
     }
+  });
+});
+
+/** Type into a field of the form, as a person does. */
+function fill(name: string, value: string): HTMLInputElement {
+  const input = element().querySelector<HTMLInputElement>(
+    `input[name="${name}"]`,
+  );
+
+  if (!input) {
+    throw new Error(`No field named ${name} is drawn.`);
+  }
+
+  input.value = value;
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+
+  return input;
+}
+
+describe("SignInForm and the Environment's sign-up fields", () => {
+  it("asks the Environment's own fields at sign-up, and sends the answers", async () => {
+    api.ownFields = [COMPANY];
+    render(
+      <SignInForm
+        client={api.serverClient()}
+        id="sign-in"
+        initialScreen="sign-up"
+      />,
+    );
+    await settle();
+
+    expect(forms()[0]?.dataset["page"]).toBe("register");
+
+    fill("email", "ada@acme.test");
+    fill("password", "correct horse");
+    fill("profile[company]", "Acme").form?.requestSubmit();
+    await settle();
+
+    expect(api.sent.at(-1)).toMatchObject({
+      route: "register",
+      body: {
+        email: "ada@acme.test",
+        profile: { company: "Acme" },
+      },
+    });
+  });
+
+  it("asks what a held sign-in owes on the finish screen, then calls onSignedIn once", async () => {
+    const onSignedIn = vi.fn();
+    const onScreenChange = vi.fn();
+
+    api.owed = [COMPANY];
+    render(
+      <SignInForm
+        client={api.serverClient()}
+        id="sign-in"
+        onSignedIn={onSignedIn}
+        onScreenChange={onScreenChange}
+      />,
+    );
+    await settle();
+
+    fill("email", "ada@acme.test");
+    fill("password", "correct horse").form?.requestSubmit();
+    await settle();
+
+    expect(forms()[0]?.dataset["page"]).toBe("finish-profile");
+    expect(onScreenChange).toHaveBeenLastCalledWith("finish-profile");
+    expect(onSignedIn).not.toHaveBeenCalled();
+
+    fill("profile[company]", "Acme").form?.requestSubmit();
+    await settle();
+
+    expect(api.sent.at(-1)).toEqual({
+      route: "login/profile",
+      method: "POST",
+      body: { completion_token: "completion-1", profile: { company: "Acme" } },
+      ifMatch: null,
+    });
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+    expect(onSignedIn).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "signed-in" }),
+    );
   });
 });

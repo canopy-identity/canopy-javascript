@@ -8,6 +8,8 @@ import type {
   MfaEnrollmentFactor,
   MfaFactor,
   SignInStep,
+  SignupField,
+  SignupFieldProblem,
   SsoRoute,
 } from "./direct.js";
 // What the form shares with the main entry comes through that entry, never
@@ -15,7 +17,11 @@ import type {
 // Direct API client and the errors from `./index.js` is what makes its build
 // load the main entry's copy rather than carry a second one, so an error the
 // form throws is `instanceof` the class an app imports from the main entry.
-import { CanopyAuthError, createCanopyDirectClient } from "./index.js";
+import {
+  CanopyAuthError,
+  createCanopyDirectClient,
+  signupFieldProblems,
+} from "./index.js";
 import {
   alert,
   body,
@@ -30,6 +36,7 @@ import {
   copyBox,
   copyButton,
   customContent,
+  type DrawnSignupFields,
   divider,
   DownloadFile,
   dropStylesheet,
@@ -49,7 +56,10 @@ import {
   paragraph,
   providerMark,
   qrBlock,
+  signupAnswersOf,
+  signupFieldControls,
   step,
+  stepIndicator,
   summary,
   textAnchor,
   textLink,
@@ -62,6 +72,9 @@ import {
   chooseLanguage,
   FALLBACK_WORDS,
   type FormMessage,
+  localizeSignupFields,
+  signupProblemText,
+  signupRangeText,
   Words,
 } from "./form-text.js";
 import { qrSvg } from "./qr.js";
@@ -84,10 +97,14 @@ export type SignInScreen =
   | "mfa-challenge"
   | "mfa-enroll"
   | "mfa-enrollment-codes"
+  | "finish-profile"
   | "accept-invite";
 
 /** A finished sign-in, as `onSignedIn` and the DOM event carry it. */
 export type SignedInStep = SignInStep & { status: "signed-in" };
+
+/** A sign-in held until the person answers the sign-up fields they owe. */
+type ProfileHold = SignInStep & { status: "profile-completion-required" };
 
 /** The event the form's root dispatches when someone has signed in. Bubbles. */
 export const SIGNED_IN_EVENT = "canopy-sign-in:signed-in";
@@ -170,7 +187,12 @@ type State = { alert?: FormMessage | undefined } & (
       ssoNotFound?: boolean;
       ssoRecoveryOpen?: boolean;
     }
-  | { page: "register"; unavailable?: boolean }
+  | {
+      page: "register";
+      unavailable?: boolean;
+      /** The fields the last sign-up was refused for. */
+      problems?: SignupFieldProblem[] | undefined;
+    }
   | {
       page: "verify-first";
       email: string;
@@ -208,7 +230,26 @@ type State = { alert?: FormMessage | undefined } & (
       webauthnFailed?: boolean;
       expired?: boolean;
     }
-  | { page: "mfa-enrollment-codes"; step: SignedInStep; ackError?: boolean }
+  | {
+      page: "mfa-enrollment-codes";
+      /** Signed in, or held for answers: what follows the codes. */
+      step: SignedInStep | ProfileHold;
+      ackError?: boolean;
+      /** Whether this sign-in showed a second-factor or setup screen. */
+      verify: boolean;
+    }
+  | {
+      page: "finish-profile";
+      hold: ProfileHold;
+      /**
+       * Whether this sign-in showed a second-factor or setup screen on the
+       * way here, which the step indicator names between signing in and
+       * this screen.
+       */
+      verify: boolean;
+      /** The fields the last answers were refused for. */
+      problems?: SignupFieldProblem[] | undefined;
+    }
   | {
       page: "accept-invite";
       token: string;
@@ -224,6 +265,8 @@ type State = { alert?: FormMessage | undefined } & (
       /** "Use my password instead": the password form despite a session. */
       preferPassword?: boolean | undefined;
       errorField?: "password" | "confirm_password" | undefined;
+      /** The fields the last acceptance was refused for. */
+      problems?: SignupFieldProblem[] | undefined;
     }
 );
 
@@ -235,6 +278,8 @@ interface Drawn {
   context?: string | undefined;
   mark?: { icon: FormIcon; tone?: "quiet" | "success" } | undefined;
   alert?: FormMessage | undefined;
+  /** The step indicator, above the heading. */
+  progress?: Node | undefined;
   body: (Node | null)[];
   /** What takes focus when the screen is drawn after something the person did. */
   focus?: HTMLElement | undefined;
@@ -354,6 +399,44 @@ function inviteDate(value: string, language: string): string {
   } catch {
     return new Intl.DateTimeFormat("en-GB", options).format(date);
   }
+}
+
+/**
+ * The control a form that asks `fields` opens on: the first that takes
+ * typing, as the hosted pages pick it. `own` holds the page's own email and
+ * password inputs, where they take typing.
+ */
+function openingControl(
+  fields: readonly SignupField[],
+  controls: ReadonlyMap<string, HTMLElement>,
+  own: { email?: HTMLElement | undefined; password?: HTMLElement | undefined },
+): HTMLElement | undefined {
+  for (const asked of fields) {
+    if (asked.key === "email" || asked.key === "password") {
+      const control = own[asked.key];
+
+      if (control) {
+        return control;
+      }
+
+      continue;
+    }
+
+    if (
+      asked.type !== "built_in" &&
+      (asked.type === "checkbox" || !asked.person_can_see)
+    ) {
+      continue;
+    }
+
+    const control = controls.get(asked.key);
+
+    if (control) {
+      return control;
+    }
+  }
+
+  return undefined;
 }
 
 /** Whether `url` is a social or SSO sign-in coming back. */
@@ -827,6 +910,7 @@ class SignInForm {
     this.#card.replaceChildren(
       ...[
         this.#brand(),
+        drawn.progress ?? null,
         head,
         message
           ? h(
@@ -1032,6 +1116,8 @@ class SignInForm {
         return this.#mfaEnroll(state);
       case "mfa-enrollment-codes":
         return this.#recoveryCodes(state);
+      case "finish-profile":
+        return this.#finishProfile(state);
       case "accept-invite":
         return this.#acceptInvite(state);
     }
@@ -1104,6 +1190,111 @@ class SignInForm {
 
   #value(name: string): string | undefined {
     return this.#values.get(name);
+  }
+
+  /**
+   * The sign-up fields a form asks, as the hosted pages draw them: in the
+   * form's language, with what the person typed kept while the screen is
+   * drawn again, and each refused field's error beside it. `stray` says a
+   * refusal named a field this form does not draw.
+   */
+  #askFields(
+    fields: readonly SignupField[],
+    options: {
+      problems?: SignupFieldProblem[] | undefined;
+      nameLabels: { first_name: string; last_name: string };
+      names?: { first_name: string; last_name: string } | undefined;
+      email?: (() => Node | null) | undefined;
+      password?: (() => Node | null) | undefined;
+    },
+  ): DrawnSignupFields & { fields: SignupField[]; stray: boolean } {
+    const words = this.#words as Words;
+    const localized = localizeSignupFields(fields, words);
+    const errors = new Map<string, string>();
+    const profile: Record<string, string> = {};
+
+    for (const problem of options.problems ?? []) {
+      const asked = localized.find(
+        (each) =>
+          each.key === problem.key &&
+          each.key !== "email" &&
+          each.key !== "password" &&
+          (each.type === "built_in" || each.person_can_see),
+      );
+
+      if (asked && !errors.has(asked.key)) {
+        errors.set(asked.key, signupProblemText(words, asked, problem));
+      }
+    }
+
+    for (const [name, value] of this.#values) {
+      const key = /^profile\[(.+)]$/.exec(name)?.[1];
+
+      if (key !== undefined) {
+        profile[key] = value;
+      }
+    }
+
+    const drawn = signupFieldControls({
+      fields: localized,
+      id: (key) =>
+        this.#id(
+          key === "first_name" || key === "last_name" ? key : `field_${key}`,
+        ),
+      values: {
+        first_name: this.#value("first_name") ?? options.names?.first_name,
+        last_name: this.#value("last_name") ?? options.names?.last_name,
+        profile,
+      },
+      errors,
+      nameLabels: options.nameLabels,
+      words: {
+        optional: this.#t("authHosted.common.optional"),
+        choose: this.#t("authHosted.fields.choose"),
+        limit: (max) => this.#t("authHosted.fields.limit", { max }),
+        range: (asked) => signupRangeText(words, asked),
+      },
+      email: options.email,
+      password: options.password,
+      onValue: (name, value) => this.#values.set(name, value),
+      summaryTitle: this.#t("authHosted.fields.summary"),
+    });
+
+    return {
+      ...drawn,
+      fields: localized,
+      stray: (options.problems ?? []).some(
+        (problem) => !errors.has(problem.key),
+      ),
+    };
+  }
+
+  /**
+   * What a form that asks `fields` sends: each name the list holds, and the
+   * answers to the Environment's own fields when it holds any. A name the
+   * list does not hold is never sent, since the API refuses it.
+   */
+  #answers(
+    fields: readonly SignupField[],
+    target: HTMLFormElement,
+  ): {
+    firstName?: string;
+    lastName?: string;
+    profile?: Record<string, string | number | boolean>;
+  } {
+    const asks = (key: string) => fields.some((each) => each.key === key);
+
+    return {
+      ...(asks("first_name")
+        ? { firstName: this.#read(target, "first_name") }
+        : {}),
+      ...(asks("last_name")
+        ? { lastName: this.#read(target, "last_name") }
+        : {}),
+      ...(fields.some((each) => each.type !== "built_in")
+        ? { profile: signupAnswersOf(fields, target) }
+        : {}),
+    };
   }
 
   #reveal() {
@@ -1220,15 +1411,38 @@ class SignInForm {
     return event.submitter;
   }
 
+  /**
+   * Whether the sign-in standing now has shown a second-factor or setup
+   * screen: it is on one, or came from one to the screen it is on. A sign-in
+   * started afresh starts from a screen that carries none, so an earlier
+   * attempt's factor is never counted.
+   */
+  #verifyShown(): boolean {
+    const state = this.#state;
+
+    switch (state?.page) {
+      case "mfa-challenge":
+      case "mfa-enroll":
+        return true;
+      case "mfa-enrollment-codes":
+      case "finish-profile":
+        return state.verify;
+      default:
+        return false;
+    }
+  }
+
   /** The screen a sign-in step leads to, finishing the sign-in when it is done. */
   async #afterStep(
     step: SignInStep,
     email: string | null,
     fromSignUp: boolean,
   ): Promise<State> {
+    const verify = this.#verifyShown();
+
     if (step.status === "signed-in") {
       if (step.recoveryCodes && step.recoveryCodes.length > 0) {
-        return { page: "mfa-enrollment-codes", step };
+        return { page: "mfa-enrollment-codes", step, verify };
       }
 
       this.#signedIn(step);
@@ -1252,6 +1466,16 @@ class SignInForm {
           factors[0] ??
           "totp",
       };
+    }
+
+    if (step.status === "profile-completion-required") {
+      // The codes of a factor enrolled on the way here are shown once, so
+      // before the answers are asked, while the person still has them.
+      if (step.recoveryCodes && step.recoveryCodes.length > 0) {
+        return { page: "mfa-enrollment-codes", step, verify };
+      }
+
+      return { page: "finish-profile", hold: step, verify };
     }
 
     if (step.status === "mfa-enrollment-required") {
@@ -2405,27 +2629,7 @@ class SignInForm {
       };
     }
 
-    const optional = this.#t("authHosted.common.optional");
-    const firstName = this.#field(
-      field({
-        id: this.#id("first_name"),
-        name: "first_name",
-        label: tx("firstNameLabel"),
-        value: this.#value("first_name"),
-        optional,
-        autocomplete: "given-name",
-      }),
-    );
-    const lastName = this.#field(
-      field({
-        id: this.#id("last_name"),
-        name: "last_name",
-        label: tx("lastNameLabel"),
-        value: this.#value("last_name"),
-        optional,
-        autocomplete: "family-name",
-      }),
-    );
+    const list = config.signup_fields;
     const email = this.#field(
       field({
         id: this.#id("email"),
@@ -2448,49 +2652,69 @@ class SignInForm {
       }),
       reveal: this.#reveal(),
     });
+    const asked = this.#askFields(list, {
+      problems: state.problems,
+      nameLabels: {
+        first_name: tx("firstNameLabel"),
+        last_name: tx("lastNameLabel"),
+      },
+      email: () => email.element,
+      password: () => password.element,
+    });
     const providers =
       config.social_providers.length > 0 ? this.#providerButtons(true) : null;
 
     return {
       heading: tx("heading"),
       subtitle: tx("subtitle"),
-      alert: state.alert,
-      focus: email.input,
+      alert: asked.stray
+        ? { tone: "error", text: this.#t("authHosted.common.genericError") }
+        : state.alert,
+      focus:
+        asked.summary ??
+        asked.refused[0]?.control ??
+        openingControl(asked.fields, asked.controls, {
+          email: email.input,
+          password: password.input,
+        }),
       body: [
         providers,
         providers ? body(divider(this.#t("authHosted.login.or"))) : null,
         form(
           [
-            firstName.element,
-            lastName.element,
-            email.element,
-            password.element,
+            asked.summary,
+            ...asked.nodes,
             this.#captchaFor("signup"),
             button(tx("createAccountButton")),
           ],
           (event) => {
             const target = event.currentTarget as HTMLFormElement;
             const address = this.#read(target, "email");
-            const first = this.#read(target, "first_name");
-            const last = this.#read(target, "last_name");
+            const answers = this.#answers(list, target);
 
             this.#act(this.#submitter(event), async () => {
               try {
                 const step = await this.#client.signUp({
                   email: address,
                   password: this.#read(target, "password"),
-                  ...(first ? { firstName: first } : {}),
-                  ...(last ? { lastName: last } : {}),
+                  ...answers,
                   ...this.#withCaptcha(),
                   language: this.#language(),
                 });
 
                 this.#go(await this.#afterStep(step, address, true));
               } catch (caught) {
-                this.#go({ page: "register", alert: this.#refusal(caught) });
+                const problems = signupFieldProblems(caught);
+
+                this.#go(
+                  problems.length > 0
+                    ? { page: "register", problems }
+                    : { page: "register", alert: this.#refusal(caught) },
+                );
               }
             });
           },
+          { "data-hp-fields": true },
         ),
         body(
           footnote(
@@ -3424,7 +3648,20 @@ class SignInForm {
           return;
         }
 
-        this.#signedIn(state.step);
+        const next = state.step;
+
+        if (next.status === "profile-completion-required") {
+          this.#go({
+            page: "finish-profile",
+            hold: { ...next, recoveryCodes: null },
+            verify: state.verify,
+          });
+          this.#draw(true);
+
+          return;
+        }
+
+        this.#signedIn(next);
         this.#go(this.#opening("sign-in"));
         this.#draw(false);
       },
@@ -3439,6 +3676,151 @@ class SignInForm {
       focus: state.ackError ? acknowledged.input : undefined,
       body: [continueForm],
     };
+  }
+
+  // ── Finish your profile ──
+
+  /**
+   * The hosted "Finish your profile" page: every factor has cleared, and
+   * the person owes answers to required sign-up fields. It asks only those,
+   * drawn as the sign-up page draws them, with one way on (Continue) and one
+   * way out (Sign out), which leaves the held sign-in to lapse. A refused
+   * answer, or a profile changed meanwhile, keeps the sign-in held for
+   * another try; a hold that has ended sends the person back to sign in.
+   */
+  #finishProfile(state: State & { page: "finish-profile" }): Drawn {
+    const { hold } = state;
+    const tx = (key: string, vars?: Record<string, string | number>) =>
+      this.#t(`authHosted.profile.${key}`, vars);
+    const email = hold.identity.email;
+    const toSignIn = (alert?: FormMessage) => {
+      this.#values.set("email", email);
+      this.#go({ ...this.#opening("sign-in"), alert });
+    };
+    const asked = this.#askFields(hold.fields, {
+      problems: state.problems,
+      nameLabels: {
+        first_name: this.#t("authHosted.register.firstNameLabel"),
+        last_name: this.#t("authHosted.register.lastNameLabel"),
+      },
+    });
+    const signOut = textLink(this.#t("authHosted.acceptInvite.signOut"), () =>
+      this.#unlessBusy(() => {
+        toSignIn();
+        this.#draw(true);
+      }),
+    );
+
+    return {
+      progress: this.#profileProgress(state.verify),
+      heading: tx("title"),
+      subtitle: tx(hold.fields.length === 1 ? "subtitleOne" : "subtitleMany", {
+        app: (this.#config as DirectAuthConfig).product_display_name,
+      }),
+      alert: asked.stray
+        ? { tone: "error", text: this.#t("authHosted.common.genericError") }
+        : state.alert,
+      focus:
+        asked.summary ??
+        asked.refused[0]?.control ??
+        openingControl(asked.fields, asked.controls, {}),
+      body: [
+        form(
+          [
+            asked.summary,
+            ...asked.nodes,
+            button(this.#t("authHosted.acceptInvite.continue")),
+          ],
+          (event) => {
+            const target = event.currentTarget as HTMLFormElement;
+            const answers = this.#answers(hold.fields, target);
+
+            this.#act(this.#submitter(event), async () => {
+              try {
+                const step = await this.#client.completeProfile({
+                  completionToken: hold.completionToken,
+                  ...answers,
+                });
+
+                this.#go(await this.#afterStep(step, email, false));
+              } catch (caught) {
+                const code = codeOf(caught);
+                const problems = signupFieldProblems(caught);
+
+                if (problems.length > 0) {
+                  this.#go({
+                    page: "finish-profile",
+                    hold,
+                    verify: state.verify,
+                    problems,
+                  });
+
+                  return;
+                }
+
+                // The hold expired, was used, or its person can no longer
+                // sign in: signing in again is the way on.
+                if (code === "auth.profile_completion_invalid") {
+                  toSignIn({
+                    tone: "error",
+                    text: this.#t("authHosted.mfaChallenge.expired"),
+                  });
+
+                  return;
+                }
+
+                if (code === "auth.account_deactivated") {
+                  toSignIn(this.#refusal(caught));
+
+                  return;
+                }
+
+                this.#go({
+                  page: "finish-profile",
+                  hold,
+                  verify: state.verify,
+                  alert:
+                    code === "version_mismatch"
+                      ? { tone: "error", text: tx("changed") }
+                      : this.#refusal(caught),
+                });
+              }
+            });
+          },
+          { "data-hp-fields": true },
+        ),
+        body(
+          whoLine([
+            ...withBold(tx("signedInAs", { email: "%%email%%" }), { email }),
+            " ",
+            signOut,
+          ]),
+        ),
+      ],
+    };
+  }
+
+  /**
+   * The steps this sign-in showed, as the hosted page names them: signing
+   * in, a second factor where one was asked, and this screen, the last.
+   */
+  #profileProgress(verify: boolean): HTMLElement {
+    const labels = [
+      this.#t("authHosted.common.signIn"),
+      ...(verify ? [this.#t("authHosted.mfaEnroll.verifyStep")] : []),
+      this.#t("authHosted.profile.stepLabel"),
+    ];
+
+    return stepIndicator({
+      labels,
+      current: labels.length,
+      count: this.#t("authHosted.steps.count", {
+        n: labels.length,
+        total: labels.length,
+      }),
+      label: this.#t("authHosted.steps.progress"),
+      done: (name) => this.#t("authHosted.steps.done", { step: name }),
+    });
   }
 
   // ── Invitations ──
@@ -3534,7 +3916,12 @@ class SignInForm {
       }).element;
     const accept = (
       event: SubmitEvent,
-      details: { firstName?: string; lastName?: string; password?: string },
+      details: {
+        firstName?: string;
+        lastName?: string;
+        profile?: Record<string, string | number | boolean>;
+        password?: string;
+      },
     ) => {
       this.#act(this.#submitter(event), async () => {
         try {
@@ -3563,15 +3950,19 @@ class SignInForm {
             return;
           }
 
+          const problems = signupFieldProblems(caught);
+
           // A password that came in was the person choosing it: the
-          // password form stays in front of them.
+          // password form stays in front of them. Refused fields say so
+          // beside each.
           this.#go({
             page: "accept-invite",
             token: state.token,
             invite,
             readAs: state.readAs,
             preferPassword: Boolean(details.password),
-            alert: this.#refusal(caught),
+            problems,
+            alert: problems.length > 0 ? undefined : this.#refusal(caught),
             errorField: INVITE_PASSWORD_REFUSALS.has(code)
               ? "password"
               : undefined,
@@ -3744,30 +4135,6 @@ class SignInForm {
       };
     }
 
-    const firstName =
-      intent === "activate"
-        ? this.#field(
-            field({
-              id: this.#id("first_name"),
-              name: "first_name",
-              label: tx("firstNameLabel"),
-              value: this.#value("first_name") ?? invite.first_name,
-              autocomplete: "given-name",
-            }),
-          )
-        : null;
-    const lastName =
-      intent === "activate"
-        ? this.#field(
-            field({
-              id: this.#id("last_name"),
-              name: "last_name",
-              label: tx("lastNameLabel"),
-              value: this.#value("last_name") ?? invite.last_name,
-              autocomplete: "family-name",
-            }),
-          )
-        : null;
     const password = field({
       id: this.#id("password"),
       name: "password",
@@ -3794,24 +4161,64 @@ class SignInForm {
       }),
       reveal,
     });
+    // Where the list places the password, both password fields go there;
+    // a list without one, and a reset, ask them last.
+    let passwordsPlaced = false;
+    // A new person is asked what the invitation's Environment asks at
+    // sign-up, the address shown and not typed; a reset asks a password.
+    const list = intent === "activate" ? (invite.signup_fields ?? []) : [];
+    const asked =
+      intent === "activate"
+        ? this.#askFields(list, {
+            problems: state.problems,
+            nameLabels: {
+              first_name: tx("firstNameLabel"),
+              last_name: tx("lastNameLabel"),
+            },
+            names: {
+              first_name: invite.first_name,
+              last_name: invite.last_name,
+            },
+            email: readOnlyEmail,
+            password: () => {
+              passwordsPlaced = true;
+
+              const both = document.createDocumentFragment();
+
+              both.append(password.element, confirm.element);
+
+              return both;
+            },
+          })
+        : null;
 
     return {
       heading,
       subtitle: isReset ? tx("subtitlePasswordReset") : tx("subtitleActivate"),
       context,
-      alert: state.alert,
+      alert: asked?.stray
+        ? { tone: "error", text: this.#t("authHosted.common.genericError") }
+        : state.alert,
       focus:
         state.errorField === "confirm_password"
           ? confirm.input
-          : (firstName?.input ?? password.input),
+          : state.errorField === "password"
+            ? password.input
+            : (asked?.summary ??
+              asked?.refused[0]?.control ??
+              (asked
+                ? openingControl(asked.fields, asked.controls, {
+                    password: password.input,
+                  })
+                : password.input)),
       body: [
         form(
           [
-            firstName ? summaryBlock : null,
-            firstName?.element,
-            lastName?.element,
-            password.element,
-            confirm.element,
+            asked?.summary,
+            asked ? summaryBlock : null,
+            ...(asked?.nodes ?? []),
+            passwordsPlaced ? null : password.element,
+            passwordsPlaced ? null : confirm.element,
             button(isReset ? tx("resetSubmit") : tx("submit")),
           ],
           (event) => {
@@ -3831,15 +4238,11 @@ class SignInForm {
             }
 
             accept(event, {
-              ...(firstName
-                ? {
-                    firstName: this.#read(target, "first_name"),
-                    lastName: this.#read(target, "last_name"),
-                  }
-                : {}),
+              ...(asked ? this.#answers(list, target) : {}),
               password: chosen,
             });
           },
+          { "data-hp-fields": true },
         ),
       ],
     };

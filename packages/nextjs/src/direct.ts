@@ -112,6 +112,7 @@ const ROUTES: ReadonlyMap<string, Route> = routeTable([
   ["POST login/mfa-enroll/totp/verify", { kind: "sign-in", key: true }],
   ["POST login/mfa-enroll/webauthn/options", { kind: "sign-in", key: true }],
   ["POST login/mfa-enroll/webauthn/verify", { kind: "sign-in", key: true }],
+  ["POST login/profile", { kind: "sign-in" }],
   ["POST register", { kind: "sign-in", key: true }],
   ["POST mfa/challenge/totp", { kind: "sign-in" }],
   ["POST mfa/challenge/recovery-code", { kind: "sign-in" }],
@@ -196,6 +197,10 @@ const CEREMONY_TOKEN_FIELDS = new Set([
   // (`mfa_enrollment.enrollment_token`) and in the account form, sent back
   // with the first code or the new security key.
   "enrollment_token",
+  // A sign-in held for answers to the Environment's sign-up fields
+  // (`profile_completion.completion_token`), sent back with the answers to
+  // `login/profile`.
+  "completion_token",
   // A passkey sign-in's ceremony, from `login/passkey/options` to
   // `login/passkey/verify`.
   "passkey_token",

@@ -176,6 +176,23 @@ export type SignInStep =
       identity: DirectIdentity;
     }
   /**
+   * Every factor has cleared, but the person has not answered a field the
+   * Environment's sign-up fields require: no session yet. Ask them `fields`
+   * (only the ones owed, in the Environment's order) and send the answers
+   * with `completeProfile({ completionToken, … })` before `expiresAt`, which
+   * answers as the sign-in would have. `recoveryCodes` are those of a first
+   * factor enrolled on the way here: they come now, not with the session, so
+   * show them once before asking.
+   */
+  | {
+      status: "profile-completion-required";
+      completionToken: string;
+      fields: SignupField[];
+      expiresAt: string;
+      identity: DirectIdentity;
+      recoveryCodes: string[] | null;
+    }
+  /**
    * The address is not verified yet: a sign-up just sent the email, or a
    * sign-in was refused until it is verified. `email` is the address, when
    * the step knew it.
@@ -252,6 +269,148 @@ export interface DirectAuthConfig {
   product_display_name: string;
   languages: string[];
   default_language: string;
+  /**
+   * What a sign-up asks, in the Environment's order: the built-in `email`
+   * and `password` always, `first_name` and `last_name` where the
+   * Environment asks them, and the Environment's own fields the person may
+   * see. A field kept to administrators is never in it.
+   */
+  signup_fields: SignupField[];
+}
+
+/** The built-in sign-up fields. */
+export type BuiltInSignupFieldKey =
+  "first_name" | "last_name" | "email" | "password";
+
+/** What a field of the Environment's own is. */
+export type SignupFieldType =
+  "short_text" | "long_text" | "dropdown" | "checkbox" | "number";
+
+/** A built-in sign-up field's place in the list. */
+export interface BuiltInSignupField {
+  key: BuiltInSignupFieldKey;
+  type: "built_in";
+  /** Always true for `email` and `password`. */
+  required: boolean;
+}
+
+/** One choice of a dropdown field. */
+export interface SignupFieldChoice {
+  /** What is sent and stored as the answer. */
+  value: string;
+  /** What the person reads. */
+  label: string;
+}
+
+/**
+ * A sign-up field of the Environment's own. Its `label`, `help_text`,
+ * `pattern_message` and choice labels are the field's own wording; an
+ * embedded form's text (`getText`) holds each in the form's language under
+ * `signupFields.<key>.label`, `.helpText`, `.patternMessage` and
+ * `.choices.<value>`.
+ */
+export interface CustomSignupField {
+  key: string;
+  type: SignupFieldType;
+  required: boolean;
+  /**
+   * A checkbox's label may link words to an `https` address, written
+   * `[words](https://address)`.
+   */
+  label: string;
+  help_text: string | null;
+  /** Whether the person is asked the field and sees their answer. */
+  person_can_see: boolean;
+  /** Whether the person may change their answer after signing up. */
+  person_can_edit: boolean;
+  /** A dropdown's choices, in order; `null` on every other type. */
+  choices: SignupFieldChoice[] | null;
+  /** The longest answer a text field takes, or `null` for the type's own limit. */
+  max_length: number | null;
+  /** The lowest a number field takes, or `null` for no lower bound. */
+  min: number | null;
+  /** The highest a number field takes, or `null` for no upper bound. */
+  max: number | null;
+  /** A regular expression a short text answer must match in full, or `null`. */
+  pattern: string | null;
+  /** What the person is told when an answer does not match `pattern`, or `null`. */
+  pattern_message: string | null;
+}
+
+/** One sign-up field: built in, or the Environment's own. */
+export type SignupField = BuiltInSignupField | CustomSignupField;
+
+/**
+ * One answer to a field of the Environment's own: text for short and long
+ * text, a choice's `value` for a dropdown, a number, or a checkbox's tick.
+ */
+export type SignupAnswer = string | number | boolean;
+
+/**
+ * Answers by field key. Send only fields the person is asked; a key the
+ * Environment does not ask them is refused (`not_asked`).
+ */
+export type SignupAnswers = Record<string, SignupAnswer>;
+
+/** Why one field of a submission was refused. */
+export type SignupFieldProblemCode =
+  | "required"
+  | "not_asked"
+  | "not_editable"
+  | "not_a_boolean"
+  | "not_a_number"
+  | "not_text"
+  | "too_low"
+  | "too_high"
+  | "not_a_choice"
+  | "too_long"
+  | "not_one_line"
+  | "pattern";
+
+/**
+ * One refused field, from the `400 auth.signup_fields_invalid` that sign-up,
+ * accepting an invitation, `completeProfile` and `updateProfile` answer with.
+ * `min`, `max` or `max_length` comes with the code that is about it.
+ */
+export interface SignupFieldProblem {
+  /** `first_name`, `last_name`, or the key of a field of the Environment's own. */
+  key: string;
+  code: SignupFieldProblemCode;
+  min?: number;
+  max?: number;
+  max_length?: number;
+  /** Canopy's own English sentence, for a log rather than a person. */
+  message?: string;
+}
+
+/** The refusal code that lists every refused field in `error.data.fields`. */
+export const SIGNUP_FIELDS_INVALID = "auth.signup_fields_invalid";
+
+/**
+ * Every refused field of a `400 auth.signup_fields_invalid`, in the order
+ * the API lists them; empty for any other error.
+ */
+export function signupFieldProblems(error: unknown): SignupFieldProblem[] {
+  if (
+    !(error instanceof CanopyAuthError) ||
+    error.code !== SIGNUP_FIELDS_INVALID
+  ) {
+    return [];
+  }
+
+  const fields = error.data?.["fields"];
+
+  if (!Array.isArray(fields)) {
+    return [];
+  }
+
+  return fields.filter(
+    (field): field is SignupFieldProblem =>
+      typeof field === "object" &&
+      field !== null &&
+      typeof (field as { key?: unknown }).key === "string" &&
+      typeof (field as { code?: unknown }).code === "string",
+  );
 }
 
 /**
@@ -311,6 +470,12 @@ interface LoginAnswer {
     totp?: { otpauth_uri: string; manual_entry_key: string };
   };
   recovery_codes?: string[] | null;
+  requires_profile_completion?: boolean;
+  profile_completion?: {
+    completion_token: string;
+    fields: SignupField[];
+    expires_at: string;
+  };
 }
 
 interface SessionAnswer {
@@ -705,12 +870,20 @@ export class CanopyDirectClient {
   /**
    * Register a new person. The API answers the same whether or not the
    * address already had an account, so the next step is always the email.
+   * Ask what the configuration's `signup_fields` hold and nothing else: a
+   * name or an answer it does not ask is refused, as is a required one left
+   * out, all together in `400 auth.signup_fields_invalid`
+   * (`signupFieldProblems(error)` lists them).
    */
   async signUp(details: {
     email: string;
     password: string;
+    /** Sent only when given; give it only where `signup_fields` holds `first_name`. */
     firstName?: string;
+    /** Sent only when given; give it only where `signup_fields` holds `last_name`. */
     lastName?: string;
+    /** Answers to the Environment's own fields, by key. */
+    profile?: SignupAnswers;
     /** When the configuration requires a CAPTCHA for sign-up: the token `<canopy-captcha flow="signup">` produced. */
     captchaToken?: string;
     /** The language the form is shown in: the new person keeps it, and the email is written in it. */
@@ -723,6 +896,7 @@ export class CanopyDirectClient {
         password: details.password,
         first_name: details.firstName,
         last_name: details.lastName,
+        profile: details.profile,
         captcha_token: details.captchaToken,
         language: details.language,
       },
@@ -938,6 +1112,38 @@ export class CanopyDirectClient {
       "login/mfa-enroll/webauthn/verify",
       { enrollment_token, response, label: enrollment.label },
       null,
+    );
+  }
+
+  /**
+   * Finish a `profile-completion-required` step with the answers to exactly
+   * the fields it listed: `firstName` and `lastName` for the names it holds,
+   * and `profile` for the Environment's own fields, by key. Answers as the
+   * sign-in would have, with `deviceRemembered` when the challenge before it
+   * asked to remember the device. A refused answer
+   * (`400 auth.signup_fields_invalid`, every refused field in
+   * `signupFieldProblems(error)`) or a profile changed meanwhile
+   * (`409 version_mismatch`) leaves the sign-in held: send again with the
+   * same token. A token that has expired, ten minutes after the sign-in, or
+   * was used, is refused with `401 auth.profile_completion_invalid`: the
+   * person signs in again.
+   */
+  completeProfile(completion: {
+    completionToken: string;
+    firstName?: string;
+    lastName?: string;
+    profile?: SignupAnswers;
+  }): Promise<SignInStep> {
+    return this.#signIn(
+      "login/profile",
+      {
+        completion_token: completion.completionToken,
+        first_name: completion.firstName,
+        last_name: completion.lastName,
+        profile: completion.profile,
+      },
+      null,
+      false,
     );
   }
 
@@ -1470,13 +1676,22 @@ export class CanopyDirectClient {
   }
 
   /**
-   * Rename the signed-in person, at the `version` of the profile the form
-   * was filled from. Someone else saving since is refused with a `409`
-   * (`version_mismatch`): read the profile again.
+   * Change the signed-in person's names and their answers to the
+   * Environment's own fields, at the `version` of the profile the form was
+   * filled from. Send at least one of `firstName`, `lastName` and `profile`;
+   * what is left out stays as it is, and so does every answer `profile` does
+   * not name. `null` (or text of nothing but spaces) takes an optional answer
+   * away. Saved all or none: every refused name or answer is in
+   * `signupFieldProblems(error)` of `400 auth.signup_fields_invalid`; an
+   * answer to a field whose `person_can_edit` is false is refused
+   * `not_editable`. Someone else saving since is refused with a `409`
+   * (`version_mismatch`): read the profile again. A name sent while
+   * `name_managed` is refused with `403 auth.name_managed`.
    */
   async updateProfile(update: {
-    firstName: string;
-    lastName: string;
+    firstName?: string;
+    lastName?: string;
+    profile?: Record<string, SignupAnswer | null>;
     version: number;
   }): Promise<AccountProfile> {
     return this.#follow(await this.#account.updateProfile(update));
@@ -1781,18 +1996,23 @@ export class CanopyDirectClient {
   }
 
   /**
-   * Accept an invitation. By its `intent`: `activate` takes the names and a
-   * new password, `password_reset` a new password, `add_to_app` and `grant`
-   * the existing password, or nothing while the invited person is signed in
-   * here, whose session then proves it. Answers with what accepting did,
-   * which the success screen is worded from. A new password outside the
-   * policy's length is refused with `auth.password_length`; an existing
-   * one is checked whatever its length.
+   * Accept an invitation. By its `intent`: `activate` takes a new password
+   * and what the invitation's `signup_fields` ask (the names it holds, and
+   * the answers to the Environment's own fields in `profile`, refused
+   * together in `400 auth.signup_fields_invalid` as at sign-up),
+   * `password_reset` a new password, `add_to_app` and `grant` the existing
+   * password, or nothing while the invited person is signed in here, whose
+   * session then proves it. Answers with what accepting did, which the
+   * success screen is worded from. A new password outside the policy's
+   * length is refused with `auth.password_length`; an existing one is
+   * checked whatever its length.
    */
   async acceptInvitation(acceptance: {
     token: string;
     firstName?: string;
     lastName?: string;
+    /** For `activate`: answers to the Environment's own fields, by key. */
+    profile?: SignupAnswers;
     password?: string;
     /** The language the form is shown in: a new person keeps it, and the emails are written in it. */
     language?: string;
@@ -1804,6 +2024,7 @@ export class CanopyDirectClient {
         token: acceptance.token,
         first_name: acceptance.firstName,
         last_name: acceptance.lastName,
+        profile: acceptance.profile,
         password: acceptance.password,
         language: acceptance.language,
       },
@@ -1965,6 +2186,19 @@ export class CanopyDirectClient {
       };
     }
 
+    if (answer.requires_profile_completion && answer.profile_completion) {
+      const held = answer.profile_completion;
+
+      return {
+        status: "profile-completion-required",
+        completionToken: held.completion_token,
+        fields: held.fields,
+        expiresAt: held.expires_at,
+        identity: answer.identity,
+        recoveryCodes: answer.recovery_codes ?? null,
+      };
+    }
+
     // A new session: a step-up proof earned in the old one no longer stands,
     // nor does one still on its way.
     this.#opened += 1;
@@ -2012,14 +2246,16 @@ export class CanopyDirectClient {
    * now ends that session and no other: in the browser's own session with
    * the answer's own access token as its bearer and the cookie it set, and
    * through the page's server otherwise, which ends the session it now
-   * holds. A second-factor step opened no session, and sends nothing.
+   * holds. A second-factor step, or a sign-in held for answers, opened no
+   * session, and sends nothing.
    * Best effort: a sign-out that fails is not reported, as the late answer
    * is refused either way.
    */
   async #endLate(answer: LoginAnswer): Promise<void> {
     const opened =
       !(answer.requires_mfa_challenge && answer.mfa_challenge) &&
-      !(answer.requires_mfa_enrollment && answer.mfa_enrollment);
+      !(answer.requires_mfa_enrollment && answer.mfa_enrollment) &&
+      !(answer.requires_profile_completion && answer.profile_completion);
 
     if (!opened) {
       return;
