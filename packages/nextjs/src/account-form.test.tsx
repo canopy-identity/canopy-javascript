@@ -29,6 +29,23 @@ const OVERVIEW = [
   "social-links",
 ].map((route) => `/auth/direct/v1/identity/auth/${route}`);
 
+/** One of the Environment's own sign-up fields, which the person may change. */
+const COMPANY = {
+  key: "company",
+  type: "short_text",
+  required: false,
+  label: "Company",
+  help_text: null,
+  person_can_see: true,
+  person_can_edit: true,
+  choices: null,
+  max_length: null,
+  min: null,
+  max: null,
+  pattern: null,
+  pattern_message: null,
+};
+
 /** Each request the form sent, by its origin and path. */
 let requests: string[];
 /** Each request's options, by its path. */
@@ -61,6 +78,10 @@ beforeEach(() => {
       sent.set(url.pathname, init);
 
       const route = url.pathname.split("/v1/identity/auth/")[1] ?? "";
+      const saving = route === "me" && init?.method === "PATCH";
+      const saved = saving
+        ? (JSON.parse(init.body as string) as { profile: object }).profile
+        : { company: "Initech" };
       const data: Record<string, unknown> = {
         config: {
           environment_id: "env_1",
@@ -71,6 +92,11 @@ beforeEach(() => {
           product_display_name: "Acme",
           languages: ["en"],
           default_language: "en",
+          signup_fields: [
+            { key: "email", type: "built_in", required: true },
+            { key: "password", type: "built_in", required: true },
+            COMPANY,
+          ],
         },
         "config/text": {
           language: "en",
@@ -86,7 +112,8 @@ beforeEach(() => {
           has_password: true,
           email_managed_by_sso: false,
           name_managed: false,
-          version: 1,
+          profile: saved,
+          version: saving ? 2 : 1,
           created_at: "2026-01-01T00:00:00Z",
         },
         "me/security": {
@@ -197,6 +224,37 @@ describe("AccountForm", () => {
     expect(requests.filter((path) => path.includes("/auth/direct/"))).toEqual([
       `${location.origin}/auth/direct/v1/identity/auth/me`,
     ]);
+  });
+
+  it("saves an answer to the Environment's own field from the profile, through the proxy at the version it read", async () => {
+    render(<AccountForm {...PROPS} initialScreen="profile" />);
+    await settle();
+
+    const company = document.querySelector<HTMLInputElement>(
+      'input[name="profile[company]"]',
+    ) as HTMLInputElement;
+
+    expect(company.value).toBe("Initech");
+
+    company.value = "Acme";
+    company.dispatchEvent(new Event("input", { bubbles: true }));
+    company.form?.requestSubmit();
+    await settle();
+
+    const save = sent.get("/auth/direct/v1/identity/auth/me");
+
+    expect(save?.method).toBe("PATCH");
+    expect(new Headers(save?.headers).get("if-match")).toBe("1");
+    expect(JSON.parse(save?.body as string)).toEqual({
+      first_name: "Maya",
+      last_name: "Chen",
+      profile: { company: "Acme" },
+    });
+    expect(
+      document
+        .querySelector(".hp-save-bar")
+        ?.classList.contains("hp-save-bar--saved"),
+    ).toBe(true);
   });
 
   it("keeps the form for the same person renamed, and mounts it again for another person", async () => {

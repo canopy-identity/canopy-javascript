@@ -6127,14 +6127,18 @@ export interface components {
         ServiceProviderDetailsResponseDto: {
             /** @enum {string} */
             protocol: "saml" | "oidc";
-            /** @description SAML only: where the identity provider posts assertions. */
+            /** @description SAML only: where the identity provider posts assertions for a sign-in on the Direct API, which the organization admin portal uses. */
             acs_url: string | null;
-            /** @description SAML only: the service provider's entity id (its metadata URL). */
+            /** @description SAML only: where the identity provider posts assertions for a sign-in on Hosted Login. The identity provider's application lists it beside `acs_url`. */
+            hosted_acs_url: string | null;
+            /** @description SAML only: the service provider's entity id (its metadata URL). One per connection, the same on both sign-in paths. */
             entity_id: string | null;
             /** @description SAML only. */
             metadata_url: string | null;
-            /** @description OpenID Connect only: the redirect URI to register. */
+            /** @description OpenID Connect only: the redirect URI of a sign-in on the Direct API, which the organization admin portal uses. */
             redirect_uri: string | null;
+            /** @description OpenID Connect only: the redirect URI of a sign-in on Hosted Login. The identity provider's client lists it beside `redirect_uri`. */
+            hosted_redirect_uri: string | null;
         };
         SamlCertificateExpiryResponseDto: {
             expires_at: string;

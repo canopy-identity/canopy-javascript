@@ -18,7 +18,7 @@ import {
 
 import { CanopyAccountFormComponent } from "./account-form";
 import { SESSION_ENDED_EVENT } from "./index";
-import { FakeDirectApi, KEY } from "../../src/testing/fake-direct-api";
+import { COMPANY, FakeDirectApi, KEY } from "../../src/testing/fake-direct-api";
 
 /** Every form mounted, its handle, and the handle's `unmount` as a spy. */
 const mounts = vi.hoisted(
@@ -325,5 +325,42 @@ describe("CanopyAccountFormComponent", () => {
     expect(mounts[0]?.unmount).toHaveBeenCalledTimes(1);
     expect(hostElement.querySelector(".hp-root")).toBeNull();
     expect(stylesheets()).toHaveLength(0);
+  });
+});
+
+describe("CanopyAccountFormComponent and the Environment's sign-up fields", () => {
+  it("saves an answer from the Profile tab at the version it read, and says it saved", async () => {
+    const page = host();
+
+    api.ownFields = [COMPANY];
+    api.answers = { company: "Initech" };
+    page.client.set(api.accountClient());
+    page.initialScreen.set("profile");
+    await settle();
+
+    const company = element().querySelector<HTMLInputElement>(
+      'input[name="profile[company]"]',
+    ) as HTMLInputElement;
+
+    expect(company.value).toBe("Initech");
+
+    company.value = "Acme";
+    company.dispatchEvent(new Event("input", { bubbles: true }));
+    company.form?.requestSubmit();
+    await settle();
+
+    expect(api.sent.at(-1)).toEqual({
+      route: "me",
+      method: "PATCH",
+      body: {
+        first_name: "Ada",
+        last_name: "Lovelace",
+        profile: { company: "Acme" },
+      },
+      ifMatch: "1",
+    });
+    expect(element().querySelector(".hp-save-bar")?.className).toContain(
+      "hp-save-bar--saved",
+    );
   });
 });

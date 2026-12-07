@@ -4,6 +4,8 @@ import {
   type AccountSecurity,
   type CanopyDirectClient,
   type DirectAuthConfig,
+  type SignupAnswers,
+  type SignupField,
 } from "@canopy-io/browser";
 
 export const KEY = "pk_test_1";
@@ -24,6 +26,7 @@ const PROFILE: AccountProfile = {
   has_password: true,
   email_managed_by_sso: false,
   name_managed: false,
+  profile: {},
   version: 1,
   created_at: "2026-01-01T00:00:00Z",
 };
@@ -77,20 +80,63 @@ const CONFIG: DirectAuthConfig = {
   product_display_name: "Acme",
   languages: ["en", "ar"],
   default_language: "en",
+  signup_fields: [
+    { key: "email", type: "built_in", required: true },
+    { key: "password", type: "built_in", required: true },
+  ],
 };
+
+/** One of the Environment's own sign-up fields: short text, required. */
+export const COMPANY: SignupField = {
+  key: "company",
+  type: "short_text",
+  required: true,
+  label: "Company",
+  help_text: null,
+  person_can_see: true,
+  person_can_edit: true,
+  choices: null,
+  max_length: null,
+  min: null,
+  max: null,
+  pattern: null,
+  pattern_message: null,
+};
+
+/** A request with a body, as the API received it. */
+export interface SentRequest {
+  route: string;
+  method: string;
+  body: unknown;
+  ifMatch: string | null;
+}
 
 /**
  * A stand-in for the Direct API the embedded forms read: the configuration,
  * words and stylesheet, and the signed-in person's own account, answered
  * from memory and counted. The forms' own behaviour is proven in
  * `@canopy-io/browser`; these tests prove each wrapper mounts its form once
- * and sends nothing of its own.
+ * and sends nothing of its own, and that what the forms send reaches the API.
  */
 export class FakeDirectApi {
   /** Each request, as its route and query (`config/text?language=ar`). */
   readonly requests: string[] = [];
+  /** Each request that carried a body, in order. */
+  readonly sent: SentRequest[] = [];
 
-  readonly fetch = (input: string | URL | Request): Promise<Response> => {
+  /** The Environment's own fields its configuration lists after email and password. */
+  ownFields: SignupField[] = [];
+  /** The person's saved answers to them, as the profile carries them. */
+  answers: SignupAnswers = {};
+  /** A sign-in is held until the person answers these, when there are any. */
+  owed: SignupField[] = [];
+  /** The profile's version, one more after each save. */
+  #version = 1;
+
+  readonly fetch = (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ): Promise<Response> => {
     const url = new URL(
       typeof input === "string"
         ? input
@@ -107,8 +153,53 @@ export class FakeDirectApi {
         : route,
     );
 
+    const method = init?.method ?? "GET";
+    const body: unknown =
+      typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+
+    if (body !== undefined) {
+      this.sent.push({
+        route,
+        method,
+        body,
+        ifMatch: new Headers(init?.headers).get("If-Match"),
+      });
+    }
+
+    if (method === "PATCH" && route === "me") {
+      const change = (body as { profile?: SignupAnswers }).profile ?? {};
+
+      this.answers = { ...this.answers, ...change };
+      this.#version += 1;
+    }
+
+    const signedIn = {
+      requires_mfa_challenge: false,
+      expires_in: 900,
+      identity: IDENTITY,
+    };
     const answers: Record<string, unknown> = {
-      config: CONFIG,
+      config: {
+        ...CONFIG,
+        signup_fields: [...CONFIG.signup_fields, ...this.ownFields],
+      },
+      login:
+        this.owed.length > 0
+          ? {
+              requires_mfa_challenge: false,
+              requires_profile_completion: true,
+              expires_in: 600,
+              identity: IDENTITY,
+              recovery_codes: null,
+              profile_completion: {
+                completion_token: "completion-1",
+                fields: this.owed,
+                expires_at: "2030-01-01T00:00:00Z",
+              },
+            }
+          : signedIn,
+      "login/profile": signedIn,
+      register: { message: "Check your email" },
       "config/text": {
         language,
         direction: language === "ar" ? "rtl" : "ltr",
@@ -116,7 +207,7 @@ export class FakeDirectApi {
         refusals: {},
       },
       "config/css": { root_class: "hp-root", css: ".hp-root{}" },
-      me: PROFILE,
+      me: { ...PROFILE, profile: this.answers, version: this.#version },
       "me/security": SECURITY,
     };
     // The collections, answered as the API answers them: not in `data`.
@@ -150,6 +241,21 @@ export class FakeDirectApi {
     return createCanopyDirectClient({
       publishableKey: KEY,
       baseUrl: BASE,
+      fetch: this.fetch,
+    });
+  }
+
+  /**
+   * A client whose session the page's own server holds, with nobody signed
+   * in yet: a sign-in's answer names who signed in, and carries no token.
+   */
+  serverClient(): CanopyDirectClient {
+    return createCanopyDirectClient({
+      publishableKey: KEY,
+      baseUrl: `${location.origin}/auth/direct`,
+      publicBaseUrl: BASE,
+      session: "server",
+      identity: null,
       fetch: this.fetch,
     });
   }

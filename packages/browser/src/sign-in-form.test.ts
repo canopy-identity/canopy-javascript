@@ -17,6 +17,8 @@ import {
   type DirectAuthText,
   type DirectIdentity,
   type SignInStep,
+  type CustomSignupField,
+  type SignupField,
 } from "./direct.js";
 import { CanopyAuthError, CanopyConnectionError } from "./errors.js";
 import { qrMatrix } from "./qr.js";
@@ -86,7 +88,10 @@ const WORDING: Record<string, string> = {
 
 function texts(): Record<string, string> {
   return new Proxy(WORDING, {
-    get: (target, key: string) => target[key] ?? `T(${key})`,
+    // A field's own wording is served only where the Environment wrote it.
+    get: (target, key: string) =>
+      target[key] ??
+      (key.startsWith("signupFields.") ? undefined : `T(${key})`),
     has: () => true,
   });
 }
@@ -109,6 +114,19 @@ function text(
     },
   };
 }
+
+/** What the Environment asks at sign-up unless told otherwise: the API's own default. */
+const SIGNUP_FIELDS: SignupField[] = [
+  { key: "email", type: "built_in", required: true },
+  { key: "password", type: "built_in", required: true },
+];
+
+/** What an invitation asks unless told otherwise: both names, then the email and password. */
+const INVITE_FIELDS: SignupField[] = [
+  { key: "first_name", type: "built_in", required: true },
+  { key: "last_name", type: "built_in", required: false },
+  ...SIGNUP_FIELDS,
+];
 
 function config(overrides: Partial<DirectAuthConfig> = {}): DirectAuthConfig {
   return {
@@ -138,6 +156,7 @@ function config(overrides: Partial<DirectAuthConfig> = {}): DirectAuthConfig {
     product_display_name: "Acme",
     languages: ["en", "ar"],
     default_language: "en",
+    signup_fields: SIGNUP_FIELDS,
     ...overrides,
   };
 }
@@ -209,6 +228,7 @@ function fakeClient(answers: Partial<DirectAuthConfig> = {}) {
     verifyMfaWebAuthn: step(),
     enrollTotp: step(),
     enrollWebAuthn: step(),
+    completeProfile: step(),
     verifyEmail: done(),
     verifyEmailCode: done(),
     resendVerificationEmail: done(),
@@ -269,6 +289,7 @@ function invitation(overrides: Partial<InvitationInfo> = {}): InvitationInfo {
     app_name: "Ledger",
     inviter_email: null,
     requires_sso: false,
+    signup_fields: INVITE_FIELDS,
     ...overrides,
   };
 }
@@ -1776,7 +1797,11 @@ describe("invitations", () => {
       Array.from(root().querySelectorAll("form input")).map((input) =>
         input.getAttribute("name"),
       ),
-    ).toEqual(["first_name", "last_name", "password", "confirm_password"]);
+    ).toEqual(["first_name", "last_name", "", "password", "confirm_password"]);
+    // The email is shown where the list places it, read-only and never sent.
+    expect(
+      root().querySelector<HTMLInputElement>('form input[name=""]'),
+    ).toMatchObject({ value: "maya@acme.test", readOnly: true });
     expect(inputValue("first_name")).toBe("Maya");
     expect(inputValue("last_name")).toBe("Chen");
 
@@ -3009,7 +3034,10 @@ describe("an invitation that makes or resets an account, opened while someone el
   // params.intent === "add_to_app")`); `activate` and `password_reset` draw
   // their set-up form whoever is signed in, and so does the form.
   it.each([
-    ["activate", ["first_name", "last_name", "password", "confirm_password"]],
+    [
+      "activate",
+      ["first_name", "last_name", "", "password", "confirm_password"],
+    ],
     ["password_reset", ["password", "confirm_password"]],
   ] as const)(
     "draws the %s form, with no Sign out and no line about who is signed in",
@@ -3728,12 +3756,13 @@ describe("one restore, shared with the page", () => {
 });
 
 describe("every way in tells the page once", () => {
-  type Order = "before" | "after";
+  type Order = "before" | "after" | "held";
 
   /**
    * A sign-in answering `step`, with the client reporting the new session
    * `order` its promise resolves: before, as the Direct API client does
-   * (it holds the session, then answers), or after.
+   * (it holds the session, then answers), or after. A sign-in `held` for
+   * answers opens no session, so reports none.
    */
   function answering<T>(client: FakeClient, step: T, order: Order) {
     return (): Promise<T> => {
@@ -3741,6 +3770,10 @@ describe("every way in tells the page once", () => {
         client.status = "signed-in";
         client.changed();
       };
+
+      if (order === "held") {
+        return Promise.resolve(step);
+      }
 
       if (order === "before") {
         open();
@@ -3937,4 +3970,585 @@ describe("every way in tells the page once", () => {
       expect((heard.mock.calls[0]?.[0] as CustomEvent).detail).toEqual(step);
     },
   );
+
+  it.each(WAYS)(
+    "$name, held for answers: the finish screen after any recovery codes, then onSignedIn once",
+    async ({ step, config: answers, arrange, act }) => {
+      const client = fakeClient(answers);
+      const onSignedIn = vi.fn();
+      const hold: SignInStep = {
+        status: "profile-completion-required",
+        completionToken: "complete-1",
+        fields: [
+          ownField({
+            key: "company",
+            type: "short_text",
+            label: "Company",
+            required: true,
+          }),
+        ],
+        expiresAt: "2030-01-01T00:00:00Z",
+        identity: IDENTITY,
+        // A factor enrolled on the way in brings its codes with the hold.
+        recoveryCodes: step.status === "signed-in" ? step.recoveryCodes : null,
+      };
+
+      arrange?.(client, "held", hold);
+      await mount(client, { onSignedIn });
+      await act(client, "held", hold);
+      await settle();
+
+      expect(page()).toBe("finish-profile");
+      expect(onSignedIn).not.toHaveBeenCalled();
+
+      fill("profile[company]", "Acme");
+      press("T(authHosted.acceptInvite.continue)");
+      await settle();
+
+      expect(client.completeProfile).toHaveBeenCalledWith({
+        completionToken: "complete-1",
+        profile: { company: "Acme" },
+      });
+      expect(onSignedIn).toHaveBeenCalledTimes(1);
+    },
+  );
+});
+
+/** One of the Environment's own fields, as the list holds it. */
+function ownField(
+  overrides: Partial<CustomSignupField> &
+    Pick<CustomSignupField, "key" | "type" | "label">,
+): CustomSignupField {
+  return {
+    required: false,
+    help_text: null,
+    max_length: null,
+    min: null,
+    max: null,
+    pattern: null,
+    pattern_message: null,
+    choices: null,
+    person_can_see: true,
+    person_can_edit: true,
+    ...overrides,
+  };
+}
+
+/** A list with every kind of field the Environment can ask, and no names. */
+const OWN_FIELDS: SignupField[] = [
+  { key: "email", type: "built_in", required: true },
+  ownField({
+    key: "company",
+    type: "short_text",
+    label: "Company",
+    required: true,
+    max_length: 40,
+  }),
+  ownField({
+    key: "bio",
+    type: "long_text",
+    label: "About you",
+    help_text: "A line or two.",
+  }),
+  ownField({ key: "seats", type: "number", label: "Seats", min: 1, max: 50 }),
+  ownField({
+    key: "team",
+    type: "dropdown",
+    label: "Team",
+    choices: [
+      { value: "ops", label: "Operations" },
+      { value: "eng", label: "Engineering" },
+    ],
+  }),
+  ownField({
+    key: "terms",
+    type: "checkbox",
+    label:
+      "I accept the [terms](https://acme.test/terms) and [this](javascript:alert(1))",
+    required: true,
+  }),
+  { key: "password", type: "built_in", required: true },
+];
+
+describe("sign-up fields", () => {
+  it("draws the sign-up form from the Environment's list, in its order, one control per kind", async () => {
+    await mount(fakeClient({ signup_fields: OWN_FIELDS }), {
+      initialScreen: "sign-up",
+    });
+
+    const named = Array.from(
+      root().querySelectorAll("form input, form textarea, form select"),
+    ).map((control) => control.getAttribute("name"));
+
+    expect(named).toEqual([
+      "email",
+      "profile[company]",
+      "profile[bio]",
+      "profile[seats]",
+      "profile[team]",
+      "profile[terms]",
+      "password",
+    ]);
+    // No name is asked when the list holds none.
+    expect(root().querySelector('[name="first_name"]')).toBeNull();
+    expect(root().querySelector(".hp-input--area textarea")).not.toBeNull();
+    expect(root().querySelector(".hp-input--select select")).not.toBeNull();
+    expect(
+      Array.from(root().querySelectorAll("select option")).map(
+        (option) => option.textContent,
+      ),
+    ).toEqual(["T(authHosted.fields.choose)", "Operations", "Engineering"]);
+    expect(
+      root().querySelector<HTMLInputElement>('[name="profile[seats]"]')
+        ?.inputMode,
+    ).toBe("decimal");
+    expect(root().querySelector(".hp-check-wrap .hp-check")).not.toBeNull();
+    expect(root().querySelector("form")?.hasAttribute("data-hp-fields")).toBe(
+      true,
+    );
+  });
+
+  it("links a checkbox label's https address in a new tab, and draws any other as its words", async () => {
+    await mount(fakeClient({ signup_fields: OWN_FIELDS }), {
+      initialScreen: "sign-up",
+    });
+
+    const label = root().querySelector(".hp-check-wrap label");
+    const links = Array.from(label?.querySelectorAll("a") ?? []);
+
+    expect(links).toHaveLength(1);
+    expect(links[0]?.getAttribute("href")).toBe("https://acme.test/terms");
+    expect(links[0]?.getAttribute("target")).toBe("_blank");
+    expect(links[0]?.getAttribute("rel")).toContain("noopener");
+    expect(label?.textContent).toContain("[this](javascript:alert(1))");
+    expect(label?.innerHTML).not.toContain("<script");
+  });
+
+  it("sends the answers by their types, and never a name the list does not ask", async () => {
+    const client = fakeClient({ signup_fields: OWN_FIELDS });
+
+    await mount(client, { initialScreen: "sign-up" });
+    fill("email", "new@acme.test");
+    fill("profile[company]", " Acme ");
+    fill("profile[seats]", "12");
+    (
+      root().querySelector('input[name="profile[terms]"]') as HTMLInputElement
+    ).checked = true;
+    fill("password", "correct horse");
+    press("T(authHosted.register.createAccountButton)");
+    await settle();
+
+    expect(client.signUp).toHaveBeenCalledWith({
+      email: "new@acme.test",
+      password: "correct horse",
+      profile: { company: "Acme", seats: 12, terms: true },
+      language: "en",
+    });
+  });
+
+  it("shows each refused field's reason beside it, with the list of them above the form", async () => {
+    const client = fakeClient({ signup_fields: OWN_FIELDS });
+
+    client.signUp.mockRejectedValueOnce(
+      new CanopyAuthError(
+        "auth.signup_fields_invalid",
+        undefined,
+        400,
+        undefined,
+        {
+          fields: [
+            { key: "company", code: "required" },
+            { key: "seats", code: "too_high", max: 50 },
+          ],
+        },
+      ),
+    );
+    await mount(client, { initialScreen: "sign-up" });
+    fill("email", "new@acme.test");
+    fill("profile[company]", "x");
+    fill("profile[seats]", "99");
+    (
+      root().querySelector('input[name="profile[terms]"]') as HTMLInputElement
+    ).checked = true;
+    fill("password", "correct horse");
+    press("T(authHosted.register.createAccountButton)");
+    await settle();
+
+    expect(page()).toBe("register");
+    expect(
+      Array.from(root().querySelectorAll(".hp-field-error")).map(
+        (error) => error.textContent,
+      ),
+    ).toEqual([
+      "T(authHosted.fields.required)",
+      "T(authHosted.fields.numberBetween)",
+    ]);
+    expect(
+      root().querySelector(".hp-errors .hp-alert-title")?.textContent,
+    ).toBe("T(authHosted.fields.summary)");
+    expect(
+      Array.from(root().querySelectorAll(".hp-errors li a")).map(
+        (link) => link.textContent,
+      ),
+    ).toEqual(["Company", "Seats"]);
+    // What was typed stays.
+    expect(
+      root().querySelector<HTMLInputElement>('[name="profile[seats]"]')?.value,
+    ).toBe("99");
+  });
+});
+
+describe("a sign-in held to finish the profile", () => {
+  const HOLD: SignInStep = {
+    status: "profile-completion-required",
+    completionToken: "complete-1",
+    fields: [
+      { key: "first_name", type: "built_in", required: true },
+      ownField({
+        key: "company",
+        type: "short_text",
+        label: "Company",
+        required: true,
+      }),
+    ],
+    expiresAt: "2027-01-15T08:10:00Z",
+    identity: IDENTITY,
+    recoveryCodes: null,
+  };
+
+  it("asks for the missing answers, then finishes signing in", async () => {
+    const client = fakeClient();
+    const onSignedIn = vi.fn();
+
+    client.signInWithPassword.mockResolvedValueOnce(HOLD);
+    await mount(client, { onSignedIn });
+    await signInWithPassword();
+
+    expect(page()).toBe("finish-profile");
+    expect(heading()).toBe("T(authHosted.profile.title)");
+    expect(root().querySelector(".hp-sub")?.textContent).toBe(
+      "T(authHosted.profile.subtitleMany)",
+    );
+    expect(root().querySelector(".hp-who")?.textContent).toContain(
+      "T(authHosted.acceptInvite.signOut)",
+    );
+    expect(onSignedIn).not.toHaveBeenCalled();
+
+    fill("first_name", "Ada");
+    fill("profile[company]", "Acme");
+    press("T(authHosted.acceptInvite.continue)");
+    await settle();
+
+    expect(client.completeProfile).toHaveBeenCalledWith({
+      completionToken: "complete-1",
+      firstName: "Ada",
+      profile: { company: "Acme" },
+    });
+    expect(onSignedIn).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the recovery codes that came with the hold before asking", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce({
+      ...HOLD,
+      recoveryCodes: ["aaaa-bbbb"],
+    });
+    await mount(client);
+    await signInWithPassword();
+
+    expect(page()).toBe("mfa-enrollment-codes");
+
+    (
+      root().querySelector('input[name="acknowledged"]') as HTMLInputElement
+    ).checked = true;
+    press("T(authHosted.recoveryCodes.continue)");
+
+    expect(page()).toBe("finish-profile");
+  });
+
+  it("goes back to sign in, saying so, when the hold has ended", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce(HOLD);
+    client.completeProfile.mockRejectedValueOnce(
+      new CanopyAuthError("auth.profile_completion_invalid", undefined, 401),
+    );
+    await mount(client);
+    await signInWithPassword();
+    fill("first_name", "Ada");
+    fill("profile[company]", "Acme");
+    press("T(authHosted.acceptInvite.continue)");
+    await settle();
+
+    expect(page()).toBe("login");
+    expect(root().querySelector(".hp-alert--error")?.textContent).toBe(
+      "T(authHosted.mfaChallenge.expired)",
+    );
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="email"]')?.value,
+    ).toBe(IDENTITY.email);
+  });
+
+  it("says the profile changed, and stays, when it changed meanwhile", async () => {
+    const client = fakeClient();
+
+    client.signInWithPassword.mockResolvedValueOnce(HOLD);
+    client.completeProfile.mockRejectedValueOnce(
+      new CanopyAuthError("version_mismatch", undefined, 409),
+    );
+    await mount(client);
+    await signInWithPassword();
+    fill("first_name", "Ada");
+    fill("profile[company]", "Acme");
+    press("T(authHosted.acceptInvite.continue)");
+    await settle();
+
+    expect(page()).toBe("finish-profile");
+    expect(root().querySelector(".hp-alert--error")?.textContent).toBe(
+      "T(authHosted.profile.changed)",
+    );
+  });
+
+  describe("the step indicator", () => {
+    const TICK =
+      '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4.8 10.4l3.4 3.4 7-7.4"></path></svg>';
+    const MFA_REQUIRED: SignInStep = {
+      status: "mfa-required",
+      challengeToken: "challenge-1",
+      factors: ["totp"],
+      expiresAt: "2030-01-01T00:00:00Z",
+      identity: IDENTITY,
+    };
+
+    /** A client whose form reads the hosted pages' English for the indicator. */
+    function stepsClient() {
+      const client = fakeClient();
+      const wording: Record<string, string> = {
+        ...WORDING,
+        "authHosted.common.signIn": "Sign in",
+        "authHosted.mfaEnroll.verifyStep": "Verify",
+        "authHosted.profile.stepLabel": "Your profile",
+        "authHosted.steps.progress": "Progress",
+        "authHosted.steps.count": "Step {{n}} of {{total}}",
+        "authHosted.steps.done": "{{step}}, done",
+      };
+
+      client.getText.mockResolvedValue({
+        ...text(),
+        texts: new Proxy(wording, {
+          get: (target, key: string) =>
+            target[key] ??
+            (key.startsWith("signupFields.") ? undefined : `T(${key})`),
+          has: () => true,
+        }),
+      });
+
+      return client;
+    }
+
+    function progress(): HTMLElement | null {
+      return root().querySelector(".hp-progress");
+    }
+
+    it("names signing in and this screen after a sign-in with no second factor", async () => {
+      const client = stepsClient();
+
+      client.signInWithPassword.mockResolvedValueOnce(HOLD);
+      await mount(client);
+      await signInWithPassword();
+
+      expect(page()).toBe("finish-profile");
+      expect(progress()?.outerHTML).toBe(
+        '<nav class="hp-progress" aria-label="Progress"><div class="hp-progress__top"><span></span><span class="hp-progress__count">Step 2 of 2</span></div><ol class="hp-progress__bar"><li class="hp-progress__segment hp-progress__segment--done"><span class="hp-progress__sr">Sign in, done</span></li><li class="hp-progress__segment hp-progress__segment--current" aria-current="step"><span class="hp-progress__sr">Your profile</span></li></ol><p class="hp-progress__labels" aria-hidden="true">' +
+          `<span class="hp-progress__label hp-progress__label--done">${TICK}Sign in</span><span class="hp-progress__label hp-progress__label--current">Your profile</span></p></nav>`,
+      );
+      // Above the heading, after the brand, as the hosted shell puts it.
+      expect(progress()?.nextElementSibling?.className).toBe("hp-head");
+      expect(root().querySelector(".hp-back")).toBeNull();
+    });
+
+    it("names the second factor between them after a sign-in that asked one", async () => {
+      const client = stepsClient();
+
+      client.signInWithPassword.mockResolvedValueOnce(MFA_REQUIRED);
+      client.verifyMfaCode.mockResolvedValueOnce(HOLD);
+      await mount(client);
+      await signInWithPassword();
+
+      expect(page()).toBe("mfa-challenge");
+      expect(progress()).toBeNull();
+
+      fill("code", "123456");
+      press("T(authHosted.mfaChallenge.verify)");
+      await settle();
+
+      expect(page()).toBe("finish-profile");
+      expect(progress()?.outerHTML).toBe(
+        '<nav class="hp-progress" aria-label="Progress"><div class="hp-progress__top"><span></span><span class="hp-progress__count">Step 3 of 3</span></div><ol class="hp-progress__bar"><li class="hp-progress__segment hp-progress__segment--done"><span class="hp-progress__sr">Sign in, done</span></li><li class="hp-progress__segment hp-progress__segment--done"><span class="hp-progress__sr">Verify, done</span></li><li class="hp-progress__segment hp-progress__segment--current" aria-current="step"><span class="hp-progress__sr">Your profile</span></li></ol><p class="hp-progress__labels" aria-hidden="true">' +
+          `<span class="hp-progress__label hp-progress__label--done">${TICK}Sign in</span><span class="hp-progress__label hp-progress__label--done">${TICK}Verify</span><span class="hp-progress__label hp-progress__label--current">Your profile</span></p></nav>`,
+      );
+    });
+
+    it("names the second factor after setting one up, past the recovery codes", async () => {
+      const client = stepsClient();
+
+      client.signInWithPassword.mockResolvedValueOnce({
+        status: "mfa-enrollment-required",
+        enrollmentToken: "enroll-1",
+        factors: ["totp"],
+        totp: {
+          otpauthUri: "otpauth://totp/Acme:ada?secret=JBSWY3DPEHPK3PXP",
+          manualEntryKey: "JBSWY3DPEHPK3PXP",
+        },
+        identity: IDENTITY,
+      });
+      client.enrollTotp.mockResolvedValueOnce({
+        ...HOLD,
+        recoveryCodes: ["aaaa-bbbb"],
+      });
+      await mount(client);
+      await signInWithPassword();
+
+      expect(page()).toBe("mfa-enroll");
+      expect(progress()).toBeNull();
+
+      fill("code", "123456");
+      press("T(authHosted.mfaEnroll.verifyAndContinue)");
+      await settle();
+
+      expect(page()).toBe("mfa-enrollment-codes");
+      expect(progress()).toBeNull();
+
+      (
+        root().querySelector('input[name="acknowledged"]') as HTMLInputElement
+      ).checked = true;
+      press("T(authHosted.recoveryCodes.continue)");
+
+      expect(page()).toBe("finish-profile");
+      expect(
+        Array.from(root().querySelectorAll(".hp-progress__label")).map(
+          (label) => [label.className, label.textContent],
+        ),
+      ).toEqual([
+        ["hp-progress__label hp-progress__label--done", "Sign in"],
+        ["hp-progress__label hp-progress__label--done", "Verify"],
+        ["hp-progress__label hp-progress__label--current", "Your profile"],
+      ]);
+      expect(root().querySelector(".hp-progress__count")?.textContent).toBe(
+        "Step 3 of 3",
+      );
+    });
+
+    it("keeps its steps when answers are refused", async () => {
+      const client = stepsClient();
+
+      client.signInWithPassword.mockResolvedValueOnce(MFA_REQUIRED);
+      client.verifyMfaCode.mockResolvedValueOnce(HOLD);
+      client.completeProfile.mockRejectedValueOnce(
+        new CanopyAuthError("version_mismatch", undefined, 409),
+      );
+      await mount(client);
+      await signInWithPassword();
+      fill("code", "123456");
+      press("T(authHosted.mfaChallenge.verify)");
+      await settle();
+      fill("first_name", "Ada");
+      fill("profile[company]", "Acme");
+      press("T(authHosted.acceptInvite.continue)");
+      await settle();
+
+      expect(page()).toBe("finish-profile");
+      expect(root().querySelector(".hp-progress__count")?.textContent).toBe(
+        "Step 3 of 3",
+      );
+    });
+
+    it("counts only this sign-in's steps when the person signs out and signs in again", async () => {
+      const client = stepsClient();
+
+      client.signInWithPassword
+        .mockResolvedValueOnce(MFA_REQUIRED)
+        .mockResolvedValueOnce(HOLD);
+      client.verifyMfaCode.mockResolvedValueOnce(HOLD);
+      await mount(client);
+      await signInWithPassword();
+      fill("code", "123456");
+      press("T(authHosted.mfaChallenge.verify)");
+      await settle();
+
+      expect(root().querySelector(".hp-progress__count")?.textContent).toBe(
+        "Step 3 of 3",
+      );
+
+      follow("T(authHosted.acceptInvite.signOut)");
+
+      expect(page()).toBe("login");
+      expect(progress()).toBeNull();
+
+      await signInWithPassword();
+
+      expect(page()).toBe("finish-profile");
+      expect(root().querySelector(".hp-progress__count")?.textContent).toBe(
+        "Step 2 of 2",
+      );
+      expect(
+        Array.from(root().querySelectorAll(".hp-progress__label")).map(
+          (label) => label.textContent,
+        ),
+      ).toEqual(["Sign in", "Your profile"]);
+    });
+
+    it("is drawn on no other screen", async () => {
+      const client = stepsClient();
+
+      const handle = await mount(client);
+
+      expect(page()).toBe("login");
+      expect(progress()).toBeNull();
+
+      handle.showScreen("sign-up");
+
+      expect(page()).toBe("register");
+      expect(progress()).toBeNull();
+    });
+  });
+});
+
+describe("an invitation's own fields", () => {
+  it("asks them in the activate form, and sends the answers when accepting", async () => {
+    const client = fakeClient();
+
+    client.getInvitation.mockResolvedValueOnce(
+      invitation({
+        signup_fields: [
+          { key: "email", type: "built_in", required: true },
+          ownField({ key: "company", type: "short_text", label: "Company" }),
+          { key: "password", type: "built_in", required: true },
+        ],
+      }),
+    );
+    history.replaceState(null, "", "/accept-invite?token=inv-1");
+    await mount(client);
+
+    expect(
+      Array.from(root().querySelectorAll("form input")).map((input) =>
+        input.getAttribute("name"),
+      ),
+    ).toEqual(["", "profile[company]", "password", "confirm_password"]);
+
+    fill("profile[company]", "Acme");
+    fill("password", "correct horse");
+    fill("confirm_password", "correct horse");
+    press("T(authHosted.acceptInvite.submit)");
+    await settle();
+
+    expect(client.acceptInvitation.mock.calls[0]?.[0]).toMatchObject({
+      token: "inv-1",
+      profile: { company: "Acme" },
+    });
+    expect(client.acceptInvitation.mock.calls[0]?.[0]).not.toHaveProperty(
+      "firstName",
+    );
+  });
 });
