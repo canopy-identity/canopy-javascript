@@ -88,7 +88,7 @@ jobs:
             --color D93F0B --force
 
           body="$(cat <<EOF
-          What Canopy publishes no longer matches a generated file on \`development\`: the spec at https://canopy-io.com/openapi/api.json and \`packages/node/src/generated/types.ts\`, the authorization vectors and \`packages/node/src/generated/conformance.json\`, or the session cases and \`packages/browser/src/generated/session-conformance.json\`. The run log names which. A Canopy deploy changed what it publishes and the SDK has not been regenerated.
+          What Canopy publishes no longer matches a generated file on \`development\`: the spec at https://canopy-io.com/openapi/api.json and \`packages/node/src/generated/types.ts\`, the authorization vectors and \`packages/node/src/generated/conformance.json\`, the session cases and \`packages/browser/src/generated/session-conformance.json\`, or the Direct API sign-in cases and \`packages/browser/src/generated/direct-conformance.json\`. The run log names which. A Canopy deploy changed what it publishes and the SDK has not been regenerated.
 
           To close this:
 
