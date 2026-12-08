@@ -111,6 +111,7 @@ const KNOWN_CAPABILITIES = new Set([
   "cookie_session",
   "body_refresh_token",
   "passkey",
+  "native_form",
 ]);
 
 /**
@@ -118,7 +119,9 @@ const KNOWN_CAPABILITIES = new Set([
  * publishable key and sends its session calls with credentials, so the API's
  * httpOnly cookie carries the refresh token it never reads; and it runs
  * WebAuthn ceremonies through `navigator.credentials`. It keeps no refresh
- * token of its own, so it is not a `body_refresh_token` client.
+ * token of its own, so it is not a `body_refresh_token` client, and it draws
+ * no native form, so it is not a `native_form` client and never reads the
+ * theme a phone form is drawn from.
  */
 const CAPABILITIES = new Set(["cookie_session", "passkey"]);
 
@@ -1467,8 +1470,14 @@ describe("Direct API conformance cases", () => {
     expect(unknown).toEqual([]);
   });
 
-  it("make only calls this replay knows", () => {
-    const unknown = BUNDLE.cases.flatMap((testCase) =>
+  // A skipped case may make a call only a client with the capability it
+  // requires has, such as `get_theme` for a `native_form` client, so only
+  // the cases this replay runs are held to the calls it maps.
+  it("make only calls this replay knows, in the cases it replays", () => {
+    const replayable = BUNDLE.cases.filter(
+      (testCase) => lackingOf(testCase).length === 0,
+    );
+    const unknown = replayable.flatMap((testCase) =>
       testCase.steps
         .filter((step) => step.call && !(step.call.name in CALLS))
         .map((step) => `${testCase.name}: ${step.call?.name ?? ""}`),

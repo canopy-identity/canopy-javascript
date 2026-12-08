@@ -41133,7 +41133,7 @@
                       "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                       "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                       "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                      "authHosted.mfaChallenge.methods.webauthn.detail": "Touch ID, Face ID, or a security key",
+                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
                       "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaChallenge.otherMethods": "Use another method:",
                       "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -41151,13 +41151,19 @@
                       "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                       "authHosted.mfaEnroll.codeLabel": "6-digit code",
                       "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                      "authHosted.mfaEnroll.codeRejectedOpen": "That code is incorrect. We've made a new key: add it to your app and try again.",
                       "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                       "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                       "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                       "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                      "authHosted.mfaEnroll.methods.webauthn.detail": "Touch ID, Face ID, or a security key",
+                      "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
                       "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaEnroll.nameLabel": "Name this method",
+                      "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
+                      "authHosted.mfaEnroll.openApp": "Open authenticator app",
+                      "authHosted.mfaEnroll.openBody": "Add this account to the authenticator app on this device: open it with the button below, or copy the key into it.",
+                      "authHosted.mfaEnroll.openNewCode": "Add the new key to your app, then enter the code it shows.",
+                      "authHosted.mfaEnroll.openStep": "Add",
                       "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                       "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
                       "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
@@ -41168,12 +41174,14 @@
                       "authHosted.mfaEnroll.totpDefaultName": "Authenticator app",
                       "authHosted.mfaEnroll.verifyAndContinue": "Verify and continue",
                       "authHosted.mfaEnroll.verifyStep": "Verify",
-                      "authHosted.mfaEnroll.webauthnBody": "Use a passkey, security key, or device biometrics. Most browsers will prompt you to pick one when you click below.",
+                      "authHosted.mfaEnroll.webauthnBody": "Use a passkey, security key, or device biometrics. Most browsers ask you to pick one when you use the button below.",
+                      "authHosted.mfaEnroll.webauthnBodyDevice": "Use a passkey, security key, or your device's screen lock. Your device will ask you to confirm.",
                       "authHosted.mfaEnroll.webauthnCta": "Add security key",
                       "authHosted.mfaEnroll.webauthnDefaultName": "Security key",
                       "authHosted.mfaEnroll.webauthnError": "Could not add your security key. Try another method or refresh.",
                       "authHosted.mfaEnroll.webauthnSignsIn": "A passkey added here also signs you in on its own next time, with no password.",
                       "authHosted.mfaEnroll.webauthnUnsupported": "This browser can't use security keys or passkeys, and this environment allows no other method. Try another browser or device.",
+                      "authHosted.mfaEnroll.webauthnUnsupportedDevice": "This device can't use security keys or passkeys, and this environment allows no other method. Try another device.",
                       "authHosted.mfaEnroll.webauthnWaiting": "Waiting for your security key",
                       "authHosted.mfaManage.done.return_button": "Return to your application",
                       "authHosted.profile.changed": "Your details changed while this page was open. Check them and select Continue again.",
@@ -41187,6 +41195,7 @@
                       "authHosted.recoveryCodes.continue": "Continue",
                       "authHosted.recoveryCodes.download": "Download",
                       "authHosted.recoveryCodes.listLabel": "Recovery codes",
+                      "authHosted.recoveryCodes.share": "Save or share",
                       "authHosted.recoveryCodes.subtitle": "Use one of these to sign in if you lose access to your two-factor method.",
                       "authHosted.recoveryCodes.title": "Save your recovery codes",
                       "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
@@ -41255,7 +41264,7 @@
                       "authHosted.steps.done": "{{step}}, done",
                       "authHosted.steps.progress": "Progress",
                       "authHosted.verifyEmail.alreadyVerifiedTitle": "Your email is already verified",
-                      "authHosted.verifyEmail.body": "Click the button below to confirm your email address.",
+                      "authHosted.verifyEmail.body": "Use the button below to confirm your email address.",
                       "authHosted.verifyEmail.refused.expired.body": "Verification links work for 24 hours. We can send you a new one.",
                       "authHosted.verifyEmail.refused.expired.title": "This link has expired",
                       "authHosted.verifyEmail.refused.invalid.body": "Open the whole link from the email. If your address still needs verifying, signing in sends you a new one.",
@@ -41532,7 +41541,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Touch ID, Face ID, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -41550,13 +41559,19 @@
                 "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaEnroll.codeLabel": "6-digit code",
                 "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                "authHosted.mfaEnroll.codeRejectedOpen": "That code is incorrect. We've made a new key: add it to your app and try again.",
                 "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                 "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                 "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Touch ID, Face ID, or a security key",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaEnroll.nameLabel": "Name this method",
+                "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
+                "authHosted.mfaEnroll.openApp": "Open authenticator app",
+                "authHosted.mfaEnroll.openBody": "Add this account to the authenticator app on this device: open it with the button below, or copy the key into it.",
+                "authHosted.mfaEnroll.openNewCode": "Add the new key to your app, then enter the code it shows.",
+                "authHosted.mfaEnroll.openStep": "Add",
                 "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                 "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
                 "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
@@ -41567,12 +41582,14 @@
                 "authHosted.mfaEnroll.totpDefaultName": "Authenticator app",
                 "authHosted.mfaEnroll.verifyAndContinue": "Verify and continue",
                 "authHosted.mfaEnroll.verifyStep": "Verify",
-                "authHosted.mfaEnroll.webauthnBody": "Use a passkey, security key, or device biometrics. Most browsers will prompt you to pick one when you click below.",
+                "authHosted.mfaEnroll.webauthnBody": "Use a passkey, security key, or device biometrics. Most browsers ask you to pick one when you use the button below.",
+                "authHosted.mfaEnroll.webauthnBodyDevice": "Use a passkey, security key, or your device's screen lock. Your device will ask you to confirm.",
                 "authHosted.mfaEnroll.webauthnCta": "Add security key",
                 "authHosted.mfaEnroll.webauthnDefaultName": "Security key",
                 "authHosted.mfaEnroll.webauthnError": "Could not add your security key. Try another method or refresh.",
                 "authHosted.mfaEnroll.webauthnSignsIn": "A passkey added here also signs you in on its own next time, with no password.",
                 "authHosted.mfaEnroll.webauthnUnsupported": "This browser can't use security keys or passkeys, and this environment allows no other method. Try another browser or device.",
+                "authHosted.mfaEnroll.webauthnUnsupportedDevice": "This device can't use security keys or passkeys, and this environment allows no other method. Try another device.",
                 "authHosted.mfaEnroll.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaManage.done.return_button": "Return to your application",
                 "authHosted.profile.changed": "Your details changed while this page was open. Check them and select Continue again.",
@@ -41586,6 +41603,7 @@
                 "authHosted.recoveryCodes.continue": "Continue",
                 "authHosted.recoveryCodes.download": "Download",
                 "authHosted.recoveryCodes.listLabel": "Recovery codes",
+                "authHosted.recoveryCodes.share": "Save or share",
                 "authHosted.recoveryCodes.subtitle": "Use one of these to sign in if you lose access to your two-factor method.",
                 "authHosted.recoveryCodes.title": "Save your recovery codes",
                 "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
@@ -41654,7 +41672,7 @@
                 "authHosted.steps.done": "{{step}}, done",
                 "authHosted.steps.progress": "Progress",
                 "authHosted.verifyEmail.alreadyVerifiedTitle": "Your email is already verified",
-                "authHosted.verifyEmail.body": "Click the button below to confirm your email address.",
+                "authHosted.verifyEmail.body": "Use the button below to confirm your email address.",
                 "authHosted.verifyEmail.refused.expired.body": "Verification links work for 24 hours. We can send you a new one.",
                 "authHosted.verifyEmail.refused.expired.title": "This link has expired",
                 "authHosted.verifyEmail.refused.invalid.body": "Open the whole link from the email. If your address still needs verifying, signing in sends you a new one.",
@@ -41958,7 +41976,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Touch ID, Face ID, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -41976,13 +41994,19 @@
                 "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaEnroll.codeLabel": "6-digit code",
                 "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                "authHosted.mfaEnroll.codeRejectedOpen": "That code is incorrect. We've made a new key: add it to your app and try again.",
                 "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                 "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                 "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Touch ID, Face ID, or a security key",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaEnroll.nameLabel": "Name this method",
+                "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
+                "authHosted.mfaEnroll.openApp": "Open authenticator app",
+                "authHosted.mfaEnroll.openBody": "Add this account to the authenticator app on this device: open it with the button below, or copy the key into it.",
+                "authHosted.mfaEnroll.openNewCode": "Add the new key to your app, then enter the code it shows.",
+                "authHosted.mfaEnroll.openStep": "Add",
                 "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                 "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
                 "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
@@ -41993,12 +42017,14 @@
                 "authHosted.mfaEnroll.totpDefaultName": "Authenticator app",
                 "authHosted.mfaEnroll.verifyAndContinue": "Verify and continue",
                 "authHosted.mfaEnroll.verifyStep": "Verify",
-                "authHosted.mfaEnroll.webauthnBody": "Use a passkey, security key, or device biometrics. Most browsers will prompt you to pick one when you click below.",
+                "authHosted.mfaEnroll.webauthnBody": "Use a passkey, security key, or device biometrics. Most browsers ask you to pick one when you use the button below.",
+                "authHosted.mfaEnroll.webauthnBodyDevice": "Use a passkey, security key, or your device's screen lock. Your device will ask you to confirm.",
                 "authHosted.mfaEnroll.webauthnCta": "Add security key",
                 "authHosted.mfaEnroll.webauthnDefaultName": "Security key",
                 "authHosted.mfaEnroll.webauthnError": "Could not add your security key. Try another method or refresh.",
                 "authHosted.mfaEnroll.webauthnSignsIn": "A passkey added here also signs you in on its own next time, with no password.",
                 "authHosted.mfaEnroll.webauthnUnsupported": "This browser can't use security keys or passkeys, and this environment allows no other method. Try another browser or device.",
+                "authHosted.mfaEnroll.webauthnUnsupportedDevice": "This device can't use security keys or passkeys, and this environment allows no other method. Try another device.",
                 "authHosted.mfaEnroll.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaManage.done.return_button": "Return to your application",
                 "authHosted.profile.changed": "Your details changed while this page was open. Check them and select Continue again.",
@@ -42012,6 +42038,7 @@
                 "authHosted.recoveryCodes.continue": "Continue",
                 "authHosted.recoveryCodes.download": "Download",
                 "authHosted.recoveryCodes.listLabel": "Recovery codes",
+                "authHosted.recoveryCodes.share": "Save or share",
                 "authHosted.recoveryCodes.subtitle": "Use one of these to sign in if you lose access to your two-factor method.",
                 "authHosted.recoveryCodes.title": "Save your recovery codes",
                 "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
@@ -42080,7 +42107,7 @@
                 "authHosted.steps.done": "{{step}}, done",
                 "authHosted.steps.progress": "Progress",
                 "authHosted.verifyEmail.alreadyVerifiedTitle": "Your email is already verified",
-                "authHosted.verifyEmail.body": "Click the button below to confirm your email address.",
+                "authHosted.verifyEmail.body": "Use the button below to confirm your email address.",
                 "authHosted.verifyEmail.refused.expired.body": "Verification links work for 24 hours. We can send you a new one.",
                 "authHosted.verifyEmail.refused.expired.title": "This link has expired",
                 "authHosted.verifyEmail.refused.invalid.body": "Open the whole link from the email. If your address still needs verifying, signing in sends you a new one.",
@@ -42382,7 +42409,7 @@
                       "authHosted.mfaChallenge.methods.recovery_code.title": "Utiliser un code de récupération",
                       "authHosted.mfaChallenge.methods.totp.detail": "Un code à 6 chiffres de votre application",
                       "authHosted.mfaChallenge.methods.totp.title": "Utiliser votre application d’authentification",
-                      "authHosted.mfaChallenge.methods.webauthn.detail": "Touch ID, Face ID ou une clé de sécurité",
+                      "authHosted.mfaChallenge.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
                       "authHosted.mfaChallenge.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                       "authHosted.mfaChallenge.otherMethods": "Utiliser une autre méthode :",
                       "authHosted.mfaChallenge.recoveryHint": "Utilisez l’un des codes de récupération enregistrés lors de la configuration de l’authentification à deux facteurs. Chaque code est à usage unique.",
@@ -42400,13 +42427,19 @@
                       "authHosted.mfaChallenge.webauthnWaiting": "En attente de votre clé de sécurité",
                       "authHosted.mfaEnroll.codeLabel": "Code à 6 chiffres",
                       "authHosted.mfaEnroll.codeRejected": "Ce code est incorrect. Un nouveau code QR est affiché : scannez-le et réessayez.",
+                      "authHosted.mfaEnroll.codeRejectedOpen": "Ce code est incorrect. Une nouvelle clé a été créée : ajoutez-la à votre application et réessayez.",
                       "authHosted.mfaEnroll.expired": "Cette configuration a expiré. Reconnectez-vous pour recommencer.",
                       "authHosted.mfaEnroll.manualKey": "Ou saisissez la clé manuellement",
                       "authHosted.mfaEnroll.methods.totp.detail": "Scannez un code QR avec votre application",
                       "authHosted.mfaEnroll.methods.totp.title": "Utiliser une application d’authentification",
-                      "authHosted.mfaEnroll.methods.webauthn.detail": "Touch ID, Face ID ou une clé de sécurité",
+                      "authHosted.mfaEnroll.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
                       "authHosted.mfaEnroll.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                       "authHosted.mfaEnroll.nameLabel": "Nommez cette méthode",
+                      "authHosted.mfaEnroll.noApp": "Aucune application d’authentification ne s’est ouverte. Installez-en une ou copiez la clé dans celle que vous utilisez.",
+                      "authHosted.mfaEnroll.openApp": "Ouvrir l’application d’authentification",
+                      "authHosted.mfaEnroll.openBody": "Ajoutez ce compte à l’application d’authentification de cet appareil : ouvrez-la avec le bouton ci-dessous ou copiez-y la clé.",
+                      "authHosted.mfaEnroll.openNewCode": "Ajoutez la nouvelle clé à votre application, puis saisissez le code généré.",
+                      "authHosted.mfaEnroll.openStep": "Ajouter",
                       "authHosted.mfaEnroll.qrLabel": "Code QR pour votre application d’authentification",
                       "authHosted.mfaEnroll.scanBody": "Ouvrez votre application d’authentification (1Password, Authy, Google Authenticator ou autre) et scannez ce code QR.",
                       "authHosted.mfaEnroll.scanNewCode": "Scannez le nouveau code QR, puis saisissez le code généré.",
@@ -42417,12 +42450,14 @@
                       "authHosted.mfaEnroll.totpDefaultName": "Application d’authentification",
                       "authHosted.mfaEnroll.verifyAndContinue": "Vérifier et continuer",
                       "authHosted.mfaEnroll.verifyStep": "Vérifier",
-                      "authHosted.mfaEnroll.webauthnBody": "Utilisez une clé d’accès, une clé de sécurité ou les données biométriques de votre appareil. La plupart des navigateurs vous proposeront de choisir une méthode lorsque vous cliquerez ci-dessous.",
+                      "authHosted.mfaEnroll.webauthnBody": "Utilisez une clé d’accès, une clé de sécurité ou les données biométriques de votre appareil. La plupart des navigateurs vous proposeront de choisir une méthode lorsque vous utiliserez le bouton ci-dessous.",
+                      "authHosted.mfaEnroll.webauthnBodyDevice": "Utilisez une clé d’accès, une clé de sécurité ou le verrouillage de l’écran de votre appareil. Votre appareil vous demandera de confirmer.",
                       "authHosted.mfaEnroll.webauthnCta": "Ajouter une clé de sécurité",
                       "authHosted.mfaEnroll.webauthnDefaultName": "Clé de sécurité",
                       "authHosted.mfaEnroll.webauthnError": "Impossible d’ajouter votre clé de sécurité. Utilisez une autre méthode ou actualisez la page.",
                       "authHosted.mfaEnroll.webauthnSignsIn": "Une clé d’accès ajoutée ici vous permettra également de vous connecter directement la prochaine fois, sans mot de passe.",
                       "authHosted.mfaEnroll.webauthnUnsupported": "Ce navigateur ne prend pas en charge les clés de sécurité ou les clés d’accès, et cet environnement n’autorise aucune autre méthode. Essayez un autre navigateur ou appareil.",
+                      "authHosted.mfaEnroll.webauthnUnsupportedDevice": "Cet appareil ne prend pas en charge les clés de sécurité ou les clés d’accès, et cet environnement n’autorise aucune autre méthode. Essayez un autre appareil.",
                       "authHosted.mfaEnroll.webauthnWaiting": "En attente de votre clé de sécurité",
                       "authHosted.mfaManage.done.return_button": "Retourner à votre application",
                       "authHosted.profile.changed": "Vos informations ont changé pendant que cette page était ouverte. Vérifiez-les et sélectionnez de nouveau Continuer.",
@@ -42436,6 +42471,7 @@
                       "authHosted.recoveryCodes.continue": "Continuer",
                       "authHosted.recoveryCodes.download": "Télécharger",
                       "authHosted.recoveryCodes.listLabel": "Codes de récupération",
+                      "authHosted.recoveryCodes.share": "Enregistrer ou partager",
                       "authHosted.recoveryCodes.subtitle": "Utilisez l’un de ces codes pour vous connecter si vous perdez l’accès à votre méthode d’authentification à deux facteurs.",
                       "authHosted.recoveryCodes.title": "Enregistrez vos codes de récupération",
                       "authHosted.recoveryCodes.warning": "Ces codes ne seront plus affichés. Chaque code est à usage unique. Conservez-les en lieu sûr, par exemple dans un gestionnaire de mots de passe.",
@@ -42504,7 +42540,7 @@
                       "authHosted.steps.done": "{{step}}, terminé",
                       "authHosted.steps.progress": "Progression",
                       "authHosted.verifyEmail.alreadyVerifiedTitle": "Votre adresse e-mail est déjà vérifiée",
-                      "authHosted.verifyEmail.body": "Cliquez sur le bouton ci-dessous pour confirmer votre adresse e-mail.",
+                      "authHosted.verifyEmail.body": "Utilisez le bouton ci-dessous pour confirmer votre adresse e-mail.",
                       "authHosted.verifyEmail.refused.expired.body": "Les liens de vérification sont valables 24 heures. Nous pouvons vous en envoyer un nouveau.",
                       "authHosted.verifyEmail.refused.expired.title": "Ce lien a expiré",
                       "authHosted.verifyEmail.refused.invalid.body": "Ouvrez le lien complet figurant dans l’e-mail. Si votre adresse doit encore être vérifiée, un nouveau lien vous sera envoyé lors de votre connexion.",
@@ -42781,7 +42817,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Utiliser un code de récupération",
                 "authHosted.mfaChallenge.methods.totp.detail": "Un code à 6 chiffres de votre application",
                 "authHosted.mfaChallenge.methods.totp.title": "Utiliser votre application d’authentification",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Touch ID, Face ID ou une clé de sécurité",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                 "authHosted.mfaChallenge.otherMethods": "Utiliser une autre méthode :",
                 "authHosted.mfaChallenge.recoveryHint": "Utilisez l’un des codes de récupération enregistrés lors de la configuration de l’authentification à deux facteurs. Chaque code est à usage unique.",
@@ -42799,13 +42835,19 @@
                 "authHosted.mfaChallenge.webauthnWaiting": "En attente de votre clé de sécurité",
                 "authHosted.mfaEnroll.codeLabel": "Code à 6 chiffres",
                 "authHosted.mfaEnroll.codeRejected": "Ce code est incorrect. Un nouveau code QR est affiché : scannez-le et réessayez.",
+                "authHosted.mfaEnroll.codeRejectedOpen": "Ce code est incorrect. Une nouvelle clé a été créée : ajoutez-la à votre application et réessayez.",
                 "authHosted.mfaEnroll.expired": "Cette configuration a expiré. Reconnectez-vous pour recommencer.",
                 "authHosted.mfaEnroll.manualKey": "Ou saisissez la clé manuellement",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scannez un code QR avec votre application",
                 "authHosted.mfaEnroll.methods.totp.title": "Utiliser une application d’authentification",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Touch ID, Face ID ou une clé de sécurité",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                 "authHosted.mfaEnroll.nameLabel": "Nommez cette méthode",
+                "authHosted.mfaEnroll.noApp": "Aucune application d’authentification ne s’est ouverte. Installez-en une ou copiez la clé dans celle que vous utilisez.",
+                "authHosted.mfaEnroll.openApp": "Ouvrir l’application d’authentification",
+                "authHosted.mfaEnroll.openBody": "Ajoutez ce compte à l’application d’authentification de cet appareil : ouvrez-la avec le bouton ci-dessous ou copiez-y la clé.",
+                "authHosted.mfaEnroll.openNewCode": "Ajoutez la nouvelle clé à votre application, puis saisissez le code généré.",
+                "authHosted.mfaEnroll.openStep": "Ajouter",
                 "authHosted.mfaEnroll.qrLabel": "Code QR pour votre application d’authentification",
                 "authHosted.mfaEnroll.scanBody": "Ouvrez votre application d’authentification (1Password, Authy, Google Authenticator ou autre) et scannez ce code QR.",
                 "authHosted.mfaEnroll.scanNewCode": "Scannez le nouveau code QR, puis saisissez le code généré.",
@@ -42816,12 +42858,14 @@
                 "authHosted.mfaEnroll.totpDefaultName": "Application d’authentification",
                 "authHosted.mfaEnroll.verifyAndContinue": "Vérifier et continuer",
                 "authHosted.mfaEnroll.verifyStep": "Vérifier",
-                "authHosted.mfaEnroll.webauthnBody": "Utilisez une clé d’accès, une clé de sécurité ou les données biométriques de votre appareil. La plupart des navigateurs vous proposeront de choisir une méthode lorsque vous cliquerez ci-dessous.",
+                "authHosted.mfaEnroll.webauthnBody": "Utilisez une clé d’accès, une clé de sécurité ou les données biométriques de votre appareil. La plupart des navigateurs vous proposeront de choisir une méthode lorsque vous utiliserez le bouton ci-dessous.",
+                "authHosted.mfaEnroll.webauthnBodyDevice": "Utilisez une clé d’accès, une clé de sécurité ou le verrouillage de l’écran de votre appareil. Votre appareil vous demandera de confirmer.",
                 "authHosted.mfaEnroll.webauthnCta": "Ajouter une clé de sécurité",
                 "authHosted.mfaEnroll.webauthnDefaultName": "Clé de sécurité",
                 "authHosted.mfaEnroll.webauthnError": "Impossible d’ajouter votre clé de sécurité. Utilisez une autre méthode ou actualisez la page.",
                 "authHosted.mfaEnroll.webauthnSignsIn": "Une clé d’accès ajoutée ici vous permettra également de vous connecter directement la prochaine fois, sans mot de passe.",
                 "authHosted.mfaEnroll.webauthnUnsupported": "Ce navigateur ne prend pas en charge les clés de sécurité ou les clés d’accès, et cet environnement n’autorise aucune autre méthode. Essayez un autre navigateur ou appareil.",
+                "authHosted.mfaEnroll.webauthnUnsupportedDevice": "Cet appareil ne prend pas en charge les clés de sécurité ou les clés d’accès, et cet environnement n’autorise aucune autre méthode. Essayez un autre appareil.",
                 "authHosted.mfaEnroll.webauthnWaiting": "En attente de votre clé de sécurité",
                 "authHosted.mfaManage.done.return_button": "Retourner à votre application",
                 "authHosted.profile.changed": "Vos informations ont changé pendant que cette page était ouverte. Vérifiez-les et sélectionnez de nouveau Continuer.",
@@ -42835,6 +42879,7 @@
                 "authHosted.recoveryCodes.continue": "Continuer",
                 "authHosted.recoveryCodes.download": "Télécharger",
                 "authHosted.recoveryCodes.listLabel": "Codes de récupération",
+                "authHosted.recoveryCodes.share": "Enregistrer ou partager",
                 "authHosted.recoveryCodes.subtitle": "Utilisez l’un de ces codes pour vous connecter si vous perdez l’accès à votre méthode d’authentification à deux facteurs.",
                 "authHosted.recoveryCodes.title": "Enregistrez vos codes de récupération",
                 "authHosted.recoveryCodes.warning": "Ces codes ne seront plus affichés. Chaque code est à usage unique. Conservez-les en lieu sûr, par exemple dans un gestionnaire de mots de passe.",
@@ -42903,7 +42948,7 @@
                 "authHosted.steps.done": "{{step}}, terminé",
                 "authHosted.steps.progress": "Progression",
                 "authHosted.verifyEmail.alreadyVerifiedTitle": "Votre adresse e-mail est déjà vérifiée",
-                "authHosted.verifyEmail.body": "Cliquez sur le bouton ci-dessous pour confirmer votre adresse e-mail.",
+                "authHosted.verifyEmail.body": "Utilisez le bouton ci-dessous pour confirmer votre adresse e-mail.",
                 "authHosted.verifyEmail.refused.expired.body": "Les liens de vérification sont valables 24 heures. Nous pouvons vous en envoyer un nouveau.",
                 "authHosted.verifyEmail.refused.expired.title": "Ce lien a expiré",
                 "authHosted.verifyEmail.refused.invalid.body": "Ouvrez le lien complet figurant dans l’e-mail. Si votre adresse doit encore être vérifiée, un nouveau lien vous sera envoyé lors de votre connexion.",
@@ -43870,6 +43915,1794 @@
               "status": "signed_out",
               "identity": null,
               "access_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "config-theme-reads",
+      "description": "A form drawn with the platform's own views reads its look as values, sent without credentials and with the publishable key in the query: the colors of both looks, the corners, the card, the fonts, the brand mark and the kit's measures. The answer is held with its ETag, sent back as If-None-Match, and a 304 answer returns the copy held. A client that starts again holds nothing and reads again.",
+      "requires": [
+        "body_refresh_token",
+        "native_form"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_conformance_native"
+                }
+              },
+              "response": {
+                "status": 200,
+                "headers": {
+                  "etag": "etag-1"
+                },
+                "body": {
+                  "data": {
+                    "color_scheme": "light",
+                    "light": {
+                      "background": "#f4f4f5",
+                      "footer": "#3f3f46",
+                      "surface": "#ffffff",
+                      "surface_2": "#f4f4f5",
+                      "surface_3": "#fcfcfc",
+                      "field_background": "#ffffff",
+                      "text": "#18181b",
+                      "text_secondary": "#3f3f46",
+                      "text_muted": "#52525b",
+                      "line": "#e4e4e7",
+                      "field_border": "#8a8a94",
+                      "button": "#0066cc",
+                      "button_text": "#ffffff",
+                      "button_hover": "#297ed4",
+                      "link": "#0066cc",
+                      "focus": "#0066cc",
+                      "tint": "#edf4fb",
+                      "tint_strong": "#cce0f5",
+                      "error": "#b42318",
+                      "danger_button": "#b42318",
+                      "danger_button_text": "#ffffff",
+                      "status": {
+                        "red": {
+                          "accent": "#b42318",
+                          "tint": "#fef3f2",
+                          "line": "#fecdca",
+                          "ink": "#7a1a12"
+                        },
+                        "green": {
+                          "accent": "#067647",
+                          "tint": "#ecfdf3",
+                          "line": "#abefc6",
+                          "ink": "#054f31"
+                        },
+                        "amber": {
+                          "accent": "#93370d",
+                          "tint": "#fffaeb",
+                          "line": "#fedf89",
+                          "ink": "#6b2a0b"
+                        }
+                      }
+                    },
+                    "dark": {
+                      "background": "#09090b",
+                      "footer": "#e4e4e7",
+                      "surface": "#18181b",
+                      "surface_2": "#222225",
+                      "surface_3": "#1b1b1e",
+                      "field_background": "#18181b",
+                      "text": "#f4f4f5",
+                      "text_secondary": "#c8c8c9",
+                      "text_muted": "#aeaeaf",
+                      "line": "#313134",
+                      "field_border": "#868688",
+                      "button": "#0066cc",
+                      "button_text": "#ffffff",
+                      "button_hover": "#297ed4",
+                      "link": "#3385d6",
+                      "focus": "#0066cc",
+                      "tint": "#1a2028",
+                      "tint_strong": "#1d2e40",
+                      "error": "#cb655d",
+                      "danger_button": "#c83a52",
+                      "danger_button_text": "#ffffff",
+                      "status": {
+                        "red": {
+                          "accent": "#f0788d",
+                          "tint": "#322429",
+                          "line": "#54333b",
+                          "ink": "#f7aeba"
+                        },
+                        "green": {
+                          "accent": "#4fc48f",
+                          "tint": "#1f2d29",
+                          "line": "#27483b",
+                          "ink": "#9be3c1"
+                        },
+                        "amber": {
+                          "accent": "#e0913f",
+                          "tint": "#30271f",
+                          "line": "#503a25",
+                          "ink": "#f0c089"
+                        }
+                      }
+                    },
+                    "radius": {
+                      "card": 14,
+                      "mark": 12,
+                      "panel": 10,
+                      "icon": 9,
+                      "control": 8
+                    },
+                    "card": {
+                      "bordered": true,
+                      "border_width": 1,
+                      "shadow": [
+                        {
+                          "x": 0,
+                          "y": 1,
+                          "blur": 2,
+                          "spread": 0,
+                          "color": "#000000",
+                          "opacity": 0.04
+                        },
+                        {
+                          "x": 0,
+                          "y": 10,
+                          "blur": 28,
+                          "spread": -14,
+                          "color": "#000000",
+                          "opacity": 0.18
+                        }
+                      ]
+                    },
+                    "fonts": {
+                      "body": null,
+                      "heading": null
+                    },
+                    "brand": null,
+                    "metrics": {
+                      "text": {
+                        "font_size": 15,
+                        "line_height": 1.5
+                      },
+                      "card": {
+                        "padding_top": 36,
+                        "padding_inline": 32,
+                        "padding_bottom": 32,
+                        "max_width": 400,
+                        "wide_max_width": 680,
+                        "column_gap": 20,
+                        "page_padding_block": 56,
+                        "page_padding_inline": 24
+                      },
+                      "brand": {
+                        "margin_bottom": 24,
+                        "logo_max_height": 48,
+                        "logo_max_width": 200,
+                        "icon_size": 36,
+                        "icon_gap": 12,
+                        "wordmark_font_size": 22,
+                        "wordmark_font_weight": 700,
+                        "wordmark_letter_spacing": -0.02
+                      },
+                      "heading": {
+                        "font_size": 24,
+                        "font_weight": 650,
+                        "line_height": 1.25,
+                        "letter_spacing": -0.015,
+                        "subtitle_gap": 6,
+                        "mark_size": 44,
+                        "mark_icon_size": 22,
+                        "mark_gap": 18,
+                        "context_font_size": 13.5,
+                        "context_gap": 14
+                      },
+                      "spacing": {
+                        "body_gap": 24,
+                        "field_gap": 18,
+                        "alert_gap": 22,
+                        "alert_body_gap": 18
+                      },
+                      "fields": {
+                        "label_font_size": 14,
+                        "label_font_weight": 600,
+                        "label_gap": 6,
+                        "height": 44,
+                        "border_width": 1,
+                        "padding_block": 10,
+                        "padding_inline": 12,
+                        "font_size": 16,
+                        "code_letter_spacing": 0.14,
+                        "focus_ring_width": 1,
+                        "focus_halo_width": 4,
+                        "hint_font_size": 13.5,
+                        "hint_gap": 3,
+                        "error_font_size": 13.5,
+                        "error_font_weight": 500,
+                        "error_gap": 6,
+                        "error_icon_size": 16,
+                        "pair_gap": 12,
+                        "pair_columns": 2
+                      },
+                      "buttons": {
+                        "height": 44,
+                        "padding_block": 10,
+                        "padding_inline": 16,
+                        "font_size": 15,
+                        "font_weight": 600,
+                        "gap": 9,
+                        "icon_size": 18,
+                        "border_width": 1,
+                        "small_height": 36,
+                        "small_padding_block": 6,
+                        "small_padding_inline": 13,
+                        "small_font_size": 14,
+                        "social_gap": 10,
+                        "social_icon_size": 20,
+                        "social_icon_gap": 12,
+                        "actions_gap": 8
+                      },
+                      "links": {
+                        "font_size": 14.5,
+                        "font_weight": 600,
+                        "gap": 12,
+                        "underline_offset": 3,
+                        "underline_thickness": 1,
+                        "divider_font_size": 13.5,
+                        "divider_gap": 12
+                      },
+                      "alerts": {
+                        "padding_block": 12,
+                        "padding_inline": 14,
+                        "font_size": 14.5,
+                        "line_height": 1.45,
+                        "gap": 10,
+                        "icon_size": 18,
+                        "title_font_weight": 600
+                      },
+                      "checkbox": {
+                        "size": 18,
+                        "gap": 10,
+                        "font_size": 14.5
+                      },
+                      "method_rows": {
+                        "gap": 8,
+                        "min_height": 62,
+                        "padding_block": 12,
+                        "padding_inline": 14,
+                        "content_gap": 12,
+                        "icon_size": 36,
+                        "icon_glyph_size": 18,
+                        "title_font_size": 14.5,
+                        "title_font_weight": 650,
+                        "detail_font_size": 13.5
+                      },
+                      "codes": {
+                        "columns": 2,
+                        "font_size": 13,
+                        "row_gap": 10,
+                        "column_gap": 8,
+                        "padding_block": 14,
+                        "padding_inline": 12,
+                        "key_font_size": 14.5,
+                        "key_letter_spacing": 0.06,
+                        "key_padding_block": 10,
+                        "key_padding_inline": 12
+                      },
+                      "qr": {
+                        "background": "#ffffff",
+                        "size": 176,
+                        "gap": 14
+                      },
+                      "tabs": {
+                        "margin_top": 22,
+                        "padding": 4,
+                        "gap": 4,
+                        "min_height": 38,
+                        "font_size": 14.5,
+                        "font_weight": 600
+                      },
+                      "footer": {
+                        "font_size": 13.5,
+                        "row_gap": 6,
+                        "column_gap": 18,
+                        "attribution_size": 18
+                      },
+                      "compact": {
+                        "breakpoint": 480,
+                        "card_shadow": [],
+                        "page_padding_bottom": 28,
+                        "column_gap": 24,
+                        "card_radius": 0,
+                        "card_border_width": 0,
+                        "card_border_bottom_width": 1,
+                        "card_padding_top": 32,
+                        "card_padding_inline": 20,
+                        "card_padding_bottom": 28,
+                        "heading_font_size": 22,
+                        "field_pair_columns": 1,
+                        "codes_columns": 1,
+                        "codes_font_size": 14.5,
+                        "codes_letter_spacing": 0.03,
+                        "codes_padding": 16
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "color_scheme": "light",
+              "light": {
+                "background": "#f4f4f5",
+                "footer": "#3f3f46",
+                "surface": "#ffffff",
+                "surface_2": "#f4f4f5",
+                "surface_3": "#fcfcfc",
+                "field_background": "#ffffff",
+                "text": "#18181b",
+                "text_secondary": "#3f3f46",
+                "text_muted": "#52525b",
+                "line": "#e4e4e7",
+                "field_border": "#8a8a94",
+                "button": "#0066cc",
+                "button_text": "#ffffff",
+                "button_hover": "#297ed4",
+                "link": "#0066cc",
+                "focus": "#0066cc",
+                "tint": "#edf4fb",
+                "tint_strong": "#cce0f5",
+                "error": "#b42318",
+                "danger_button": "#b42318",
+                "danger_button_text": "#ffffff",
+                "status": {
+                  "red": {
+                    "accent": "#b42318",
+                    "tint": "#fef3f2",
+                    "line": "#fecdca",
+                    "ink": "#7a1a12"
+                  },
+                  "green": {
+                    "accent": "#067647",
+                    "tint": "#ecfdf3",
+                    "line": "#abefc6",
+                    "ink": "#054f31"
+                  },
+                  "amber": {
+                    "accent": "#93370d",
+                    "tint": "#fffaeb",
+                    "line": "#fedf89",
+                    "ink": "#6b2a0b"
+                  }
+                }
+              },
+              "dark": {
+                "background": "#09090b",
+                "footer": "#e4e4e7",
+                "surface": "#18181b",
+                "surface_2": "#222225",
+                "surface_3": "#1b1b1e",
+                "field_background": "#18181b",
+                "text": "#f4f4f5",
+                "text_secondary": "#c8c8c9",
+                "text_muted": "#aeaeaf",
+                "line": "#313134",
+                "field_border": "#868688",
+                "button": "#0066cc",
+                "button_text": "#ffffff",
+                "button_hover": "#297ed4",
+                "link": "#3385d6",
+                "focus": "#0066cc",
+                "tint": "#1a2028",
+                "tint_strong": "#1d2e40",
+                "error": "#cb655d",
+                "danger_button": "#c83a52",
+                "danger_button_text": "#ffffff",
+                "status": {
+                  "red": {
+                    "accent": "#f0788d",
+                    "tint": "#322429",
+                    "line": "#54333b",
+                    "ink": "#f7aeba"
+                  },
+                  "green": {
+                    "accent": "#4fc48f",
+                    "tint": "#1f2d29",
+                    "line": "#27483b",
+                    "ink": "#9be3c1"
+                  },
+                  "amber": {
+                    "accent": "#e0913f",
+                    "tint": "#30271f",
+                    "line": "#503a25",
+                    "ink": "#f0c089"
+                  }
+                }
+              },
+              "radius": {
+                "card": 14,
+                "mark": 12,
+                "panel": 10,
+                "icon": 9,
+                "control": 8
+              },
+              "card": {
+                "bordered": true,
+                "border_width": 1,
+                "shadow": [
+                  {
+                    "x": 0,
+                    "y": 1,
+                    "blur": 2,
+                    "spread": 0,
+                    "color": "#000000",
+                    "opacity": 0.04
+                  },
+                  {
+                    "x": 0,
+                    "y": 10,
+                    "blur": 28,
+                    "spread": -14,
+                    "color": "#000000",
+                    "opacity": 0.18
+                  }
+                ]
+              },
+              "fonts": {
+                "body": null,
+                "heading": null
+              },
+              "brand": null,
+              "metrics": {
+                "text": {
+                  "font_size": 15,
+                  "line_height": 1.5
+                },
+                "card": {
+                  "padding_top": 36,
+                  "padding_inline": 32,
+                  "padding_bottom": 32,
+                  "max_width": 400,
+                  "wide_max_width": 680,
+                  "column_gap": 20,
+                  "page_padding_block": 56,
+                  "page_padding_inline": 24
+                },
+                "brand": {
+                  "margin_bottom": 24,
+                  "logo_max_height": 48,
+                  "logo_max_width": 200,
+                  "icon_size": 36,
+                  "icon_gap": 12,
+                  "wordmark_font_size": 22,
+                  "wordmark_font_weight": 700,
+                  "wordmark_letter_spacing": -0.02
+                },
+                "heading": {
+                  "font_size": 24,
+                  "font_weight": 650,
+                  "line_height": 1.25,
+                  "letter_spacing": -0.015,
+                  "subtitle_gap": 6,
+                  "mark_size": 44,
+                  "mark_icon_size": 22,
+                  "mark_gap": 18,
+                  "context_font_size": 13.5,
+                  "context_gap": 14
+                },
+                "spacing": {
+                  "body_gap": 24,
+                  "field_gap": 18,
+                  "alert_gap": 22,
+                  "alert_body_gap": 18
+                },
+                "fields": {
+                  "label_font_size": 14,
+                  "label_font_weight": 600,
+                  "label_gap": 6,
+                  "height": 44,
+                  "border_width": 1,
+                  "padding_block": 10,
+                  "padding_inline": 12,
+                  "font_size": 16,
+                  "code_letter_spacing": 0.14,
+                  "focus_ring_width": 1,
+                  "focus_halo_width": 4,
+                  "hint_font_size": 13.5,
+                  "hint_gap": 3,
+                  "error_font_size": 13.5,
+                  "error_font_weight": 500,
+                  "error_gap": 6,
+                  "error_icon_size": 16,
+                  "pair_gap": 12,
+                  "pair_columns": 2
+                },
+                "buttons": {
+                  "height": 44,
+                  "padding_block": 10,
+                  "padding_inline": 16,
+                  "font_size": 15,
+                  "font_weight": 600,
+                  "gap": 9,
+                  "icon_size": 18,
+                  "border_width": 1,
+                  "small_height": 36,
+                  "small_padding_block": 6,
+                  "small_padding_inline": 13,
+                  "small_font_size": 14,
+                  "social_gap": 10,
+                  "social_icon_size": 20,
+                  "social_icon_gap": 12,
+                  "actions_gap": 8
+                },
+                "links": {
+                  "font_size": 14.5,
+                  "font_weight": 600,
+                  "gap": 12,
+                  "underline_offset": 3,
+                  "underline_thickness": 1,
+                  "divider_font_size": 13.5,
+                  "divider_gap": 12
+                },
+                "alerts": {
+                  "padding_block": 12,
+                  "padding_inline": 14,
+                  "font_size": 14.5,
+                  "line_height": 1.45,
+                  "gap": 10,
+                  "icon_size": 18,
+                  "title_font_weight": 600
+                },
+                "checkbox": {
+                  "size": 18,
+                  "gap": 10,
+                  "font_size": 14.5
+                },
+                "method_rows": {
+                  "gap": 8,
+                  "min_height": 62,
+                  "padding_block": 12,
+                  "padding_inline": 14,
+                  "content_gap": 12,
+                  "icon_size": 36,
+                  "icon_glyph_size": 18,
+                  "title_font_size": 14.5,
+                  "title_font_weight": 650,
+                  "detail_font_size": 13.5
+                },
+                "codes": {
+                  "columns": 2,
+                  "font_size": 13,
+                  "row_gap": 10,
+                  "column_gap": 8,
+                  "padding_block": 14,
+                  "padding_inline": 12,
+                  "key_font_size": 14.5,
+                  "key_letter_spacing": 0.06,
+                  "key_padding_block": 10,
+                  "key_padding_inline": 12
+                },
+                "qr": {
+                  "background": "#ffffff",
+                  "size": 176,
+                  "gap": 14
+                },
+                "tabs": {
+                  "margin_top": 22,
+                  "padding": 4,
+                  "gap": 4,
+                  "min_height": 38,
+                  "font_size": 14.5,
+                  "font_weight": 600
+                },
+                "footer": {
+                  "font_size": 13.5,
+                  "row_gap": 6,
+                  "column_gap": 18,
+                  "attribution_size": 18
+                },
+                "compact": {
+                  "breakpoint": 480,
+                  "card_shadow": [],
+                  "page_padding_bottom": 28,
+                  "column_gap": 24,
+                  "card_radius": 0,
+                  "card_border_width": 0,
+                  "card_border_bottom_width": 1,
+                  "card_padding_top": 32,
+                  "card_padding_inline": 20,
+                  "card_padding_bottom": 28,
+                  "heading_font_size": 22,
+                  "field_pair_columns": 1,
+                  "codes_columns": 1,
+                  "codes_font_size": 14.5,
+                  "codes_letter_spacing": 0.03,
+                  "codes_padding": 16
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_conformance_native"
+                },
+                "headers": {
+                  "If-None-Match": "etag-1"
+                }
+              },
+              "response": {
+                "status": 304,
+                "headers": {
+                  "etag": "etag-1"
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "color_scheme": "light",
+              "light": {
+                "background": "#f4f4f5",
+                "footer": "#3f3f46",
+                "surface": "#ffffff",
+                "surface_2": "#f4f4f5",
+                "surface_3": "#fcfcfc",
+                "field_background": "#ffffff",
+                "text": "#18181b",
+                "text_secondary": "#3f3f46",
+                "text_muted": "#52525b",
+                "line": "#e4e4e7",
+                "field_border": "#8a8a94",
+                "button": "#0066cc",
+                "button_text": "#ffffff",
+                "button_hover": "#297ed4",
+                "link": "#0066cc",
+                "focus": "#0066cc",
+                "tint": "#edf4fb",
+                "tint_strong": "#cce0f5",
+                "error": "#b42318",
+                "danger_button": "#b42318",
+                "danger_button_text": "#ffffff",
+                "status": {
+                  "red": {
+                    "accent": "#b42318",
+                    "tint": "#fef3f2",
+                    "line": "#fecdca",
+                    "ink": "#7a1a12"
+                  },
+                  "green": {
+                    "accent": "#067647",
+                    "tint": "#ecfdf3",
+                    "line": "#abefc6",
+                    "ink": "#054f31"
+                  },
+                  "amber": {
+                    "accent": "#93370d",
+                    "tint": "#fffaeb",
+                    "line": "#fedf89",
+                    "ink": "#6b2a0b"
+                  }
+                }
+              },
+              "dark": {
+                "background": "#09090b",
+                "footer": "#e4e4e7",
+                "surface": "#18181b",
+                "surface_2": "#222225",
+                "surface_3": "#1b1b1e",
+                "field_background": "#18181b",
+                "text": "#f4f4f5",
+                "text_secondary": "#c8c8c9",
+                "text_muted": "#aeaeaf",
+                "line": "#313134",
+                "field_border": "#868688",
+                "button": "#0066cc",
+                "button_text": "#ffffff",
+                "button_hover": "#297ed4",
+                "link": "#3385d6",
+                "focus": "#0066cc",
+                "tint": "#1a2028",
+                "tint_strong": "#1d2e40",
+                "error": "#cb655d",
+                "danger_button": "#c83a52",
+                "danger_button_text": "#ffffff",
+                "status": {
+                  "red": {
+                    "accent": "#f0788d",
+                    "tint": "#322429",
+                    "line": "#54333b",
+                    "ink": "#f7aeba"
+                  },
+                  "green": {
+                    "accent": "#4fc48f",
+                    "tint": "#1f2d29",
+                    "line": "#27483b",
+                    "ink": "#9be3c1"
+                  },
+                  "amber": {
+                    "accent": "#e0913f",
+                    "tint": "#30271f",
+                    "line": "#503a25",
+                    "ink": "#f0c089"
+                  }
+                }
+              },
+              "radius": {
+                "card": 14,
+                "mark": 12,
+                "panel": 10,
+                "icon": 9,
+                "control": 8
+              },
+              "card": {
+                "bordered": true,
+                "border_width": 1,
+                "shadow": [
+                  {
+                    "x": 0,
+                    "y": 1,
+                    "blur": 2,
+                    "spread": 0,
+                    "color": "#000000",
+                    "opacity": 0.04
+                  },
+                  {
+                    "x": 0,
+                    "y": 10,
+                    "blur": 28,
+                    "spread": -14,
+                    "color": "#000000",
+                    "opacity": 0.18
+                  }
+                ]
+              },
+              "fonts": {
+                "body": null,
+                "heading": null
+              },
+              "brand": null,
+              "metrics": {
+                "text": {
+                  "font_size": 15,
+                  "line_height": 1.5
+                },
+                "card": {
+                  "padding_top": 36,
+                  "padding_inline": 32,
+                  "padding_bottom": 32,
+                  "max_width": 400,
+                  "wide_max_width": 680,
+                  "column_gap": 20,
+                  "page_padding_block": 56,
+                  "page_padding_inline": 24
+                },
+                "brand": {
+                  "margin_bottom": 24,
+                  "logo_max_height": 48,
+                  "logo_max_width": 200,
+                  "icon_size": 36,
+                  "icon_gap": 12,
+                  "wordmark_font_size": 22,
+                  "wordmark_font_weight": 700,
+                  "wordmark_letter_spacing": -0.02
+                },
+                "heading": {
+                  "font_size": 24,
+                  "font_weight": 650,
+                  "line_height": 1.25,
+                  "letter_spacing": -0.015,
+                  "subtitle_gap": 6,
+                  "mark_size": 44,
+                  "mark_icon_size": 22,
+                  "mark_gap": 18,
+                  "context_font_size": 13.5,
+                  "context_gap": 14
+                },
+                "spacing": {
+                  "body_gap": 24,
+                  "field_gap": 18,
+                  "alert_gap": 22,
+                  "alert_body_gap": 18
+                },
+                "fields": {
+                  "label_font_size": 14,
+                  "label_font_weight": 600,
+                  "label_gap": 6,
+                  "height": 44,
+                  "border_width": 1,
+                  "padding_block": 10,
+                  "padding_inline": 12,
+                  "font_size": 16,
+                  "code_letter_spacing": 0.14,
+                  "focus_ring_width": 1,
+                  "focus_halo_width": 4,
+                  "hint_font_size": 13.5,
+                  "hint_gap": 3,
+                  "error_font_size": 13.5,
+                  "error_font_weight": 500,
+                  "error_gap": 6,
+                  "error_icon_size": 16,
+                  "pair_gap": 12,
+                  "pair_columns": 2
+                },
+                "buttons": {
+                  "height": 44,
+                  "padding_block": 10,
+                  "padding_inline": 16,
+                  "font_size": 15,
+                  "font_weight": 600,
+                  "gap": 9,
+                  "icon_size": 18,
+                  "border_width": 1,
+                  "small_height": 36,
+                  "small_padding_block": 6,
+                  "small_padding_inline": 13,
+                  "small_font_size": 14,
+                  "social_gap": 10,
+                  "social_icon_size": 20,
+                  "social_icon_gap": 12,
+                  "actions_gap": 8
+                },
+                "links": {
+                  "font_size": 14.5,
+                  "font_weight": 600,
+                  "gap": 12,
+                  "underline_offset": 3,
+                  "underline_thickness": 1,
+                  "divider_font_size": 13.5,
+                  "divider_gap": 12
+                },
+                "alerts": {
+                  "padding_block": 12,
+                  "padding_inline": 14,
+                  "font_size": 14.5,
+                  "line_height": 1.45,
+                  "gap": 10,
+                  "icon_size": 18,
+                  "title_font_weight": 600
+                },
+                "checkbox": {
+                  "size": 18,
+                  "gap": 10,
+                  "font_size": 14.5
+                },
+                "method_rows": {
+                  "gap": 8,
+                  "min_height": 62,
+                  "padding_block": 12,
+                  "padding_inline": 14,
+                  "content_gap": 12,
+                  "icon_size": 36,
+                  "icon_glyph_size": 18,
+                  "title_font_size": 14.5,
+                  "title_font_weight": 650,
+                  "detail_font_size": 13.5
+                },
+                "codes": {
+                  "columns": 2,
+                  "font_size": 13,
+                  "row_gap": 10,
+                  "column_gap": 8,
+                  "padding_block": 14,
+                  "padding_inline": 12,
+                  "key_font_size": 14.5,
+                  "key_letter_spacing": 0.06,
+                  "key_padding_block": 10,
+                  "key_padding_inline": 12
+                },
+                "qr": {
+                  "background": "#ffffff",
+                  "size": 176,
+                  "gap": 14
+                },
+                "tabs": {
+                  "margin_top": 22,
+                  "padding": 4,
+                  "gap": 4,
+                  "min_height": 38,
+                  "font_size": 14.5,
+                  "font_weight": 600
+                },
+                "footer": {
+                  "font_size": 13.5,
+                  "row_gap": 6,
+                  "column_gap": 18,
+                  "attribution_size": 18
+                },
+                "compact": {
+                  "breakpoint": 480,
+                  "card_shadow": [],
+                  "page_padding_bottom": 28,
+                  "column_gap": 24,
+                  "card_radius": 0,
+                  "card_border_width": 0,
+                  "card_border_bottom_width": 1,
+                  "card_padding_top": 32,
+                  "card_padding_inline": 20,
+                  "card_padding_bottom": 28,
+                  "heading_font_size": 22,
+                  "field_pair_columns": 1,
+                  "codes_columns": 1,
+                  "codes_font_size": 14.5,
+                  "codes_letter_spacing": 0.03,
+                  "codes_padding": 16
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "reload": true
+        },
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_conformance_native"
+                }
+              },
+              "response": {
+                "status": 200,
+                "headers": {
+                  "etag": "etag-1"
+                },
+                "body": {
+                  "data": {
+                    "color_scheme": "light",
+                    "light": {
+                      "background": "#f4f4f5",
+                      "footer": "#3f3f46",
+                      "surface": "#ffffff",
+                      "surface_2": "#f4f4f5",
+                      "surface_3": "#fcfcfc",
+                      "field_background": "#ffffff",
+                      "text": "#18181b",
+                      "text_secondary": "#3f3f46",
+                      "text_muted": "#52525b",
+                      "line": "#e4e4e7",
+                      "field_border": "#8a8a94",
+                      "button": "#0066cc",
+                      "button_text": "#ffffff",
+                      "button_hover": "#297ed4",
+                      "link": "#0066cc",
+                      "focus": "#0066cc",
+                      "tint": "#edf4fb",
+                      "tint_strong": "#cce0f5",
+                      "error": "#b42318",
+                      "danger_button": "#b42318",
+                      "danger_button_text": "#ffffff",
+                      "status": {
+                        "red": {
+                          "accent": "#b42318",
+                          "tint": "#fef3f2",
+                          "line": "#fecdca",
+                          "ink": "#7a1a12"
+                        },
+                        "green": {
+                          "accent": "#067647",
+                          "tint": "#ecfdf3",
+                          "line": "#abefc6",
+                          "ink": "#054f31"
+                        },
+                        "amber": {
+                          "accent": "#93370d",
+                          "tint": "#fffaeb",
+                          "line": "#fedf89",
+                          "ink": "#6b2a0b"
+                        }
+                      }
+                    },
+                    "dark": {
+                      "background": "#09090b",
+                      "footer": "#e4e4e7",
+                      "surface": "#18181b",
+                      "surface_2": "#222225",
+                      "surface_3": "#1b1b1e",
+                      "field_background": "#18181b",
+                      "text": "#f4f4f5",
+                      "text_secondary": "#c8c8c9",
+                      "text_muted": "#aeaeaf",
+                      "line": "#313134",
+                      "field_border": "#868688",
+                      "button": "#0066cc",
+                      "button_text": "#ffffff",
+                      "button_hover": "#297ed4",
+                      "link": "#3385d6",
+                      "focus": "#0066cc",
+                      "tint": "#1a2028",
+                      "tint_strong": "#1d2e40",
+                      "error": "#cb655d",
+                      "danger_button": "#c83a52",
+                      "danger_button_text": "#ffffff",
+                      "status": {
+                        "red": {
+                          "accent": "#f0788d",
+                          "tint": "#322429",
+                          "line": "#54333b",
+                          "ink": "#f7aeba"
+                        },
+                        "green": {
+                          "accent": "#4fc48f",
+                          "tint": "#1f2d29",
+                          "line": "#27483b",
+                          "ink": "#9be3c1"
+                        },
+                        "amber": {
+                          "accent": "#e0913f",
+                          "tint": "#30271f",
+                          "line": "#503a25",
+                          "ink": "#f0c089"
+                        }
+                      }
+                    },
+                    "radius": {
+                      "card": 14,
+                      "mark": 12,
+                      "panel": 10,
+                      "icon": 9,
+                      "control": 8
+                    },
+                    "card": {
+                      "bordered": true,
+                      "border_width": 1,
+                      "shadow": [
+                        {
+                          "x": 0,
+                          "y": 1,
+                          "blur": 2,
+                          "spread": 0,
+                          "color": "#000000",
+                          "opacity": 0.04
+                        },
+                        {
+                          "x": 0,
+                          "y": 10,
+                          "blur": 28,
+                          "spread": -14,
+                          "color": "#000000",
+                          "opacity": 0.18
+                        }
+                      ]
+                    },
+                    "fonts": {
+                      "body": null,
+                      "heading": null
+                    },
+                    "brand": null,
+                    "metrics": {
+                      "text": {
+                        "font_size": 15,
+                        "line_height": 1.5
+                      },
+                      "card": {
+                        "padding_top": 36,
+                        "padding_inline": 32,
+                        "padding_bottom": 32,
+                        "max_width": 400,
+                        "wide_max_width": 680,
+                        "column_gap": 20,
+                        "page_padding_block": 56,
+                        "page_padding_inline": 24
+                      },
+                      "brand": {
+                        "margin_bottom": 24,
+                        "logo_max_height": 48,
+                        "logo_max_width": 200,
+                        "icon_size": 36,
+                        "icon_gap": 12,
+                        "wordmark_font_size": 22,
+                        "wordmark_font_weight": 700,
+                        "wordmark_letter_spacing": -0.02
+                      },
+                      "heading": {
+                        "font_size": 24,
+                        "font_weight": 650,
+                        "line_height": 1.25,
+                        "letter_spacing": -0.015,
+                        "subtitle_gap": 6,
+                        "mark_size": 44,
+                        "mark_icon_size": 22,
+                        "mark_gap": 18,
+                        "context_font_size": 13.5,
+                        "context_gap": 14
+                      },
+                      "spacing": {
+                        "body_gap": 24,
+                        "field_gap": 18,
+                        "alert_gap": 22,
+                        "alert_body_gap": 18
+                      },
+                      "fields": {
+                        "label_font_size": 14,
+                        "label_font_weight": 600,
+                        "label_gap": 6,
+                        "height": 44,
+                        "border_width": 1,
+                        "padding_block": 10,
+                        "padding_inline": 12,
+                        "font_size": 16,
+                        "code_letter_spacing": 0.14,
+                        "focus_ring_width": 1,
+                        "focus_halo_width": 4,
+                        "hint_font_size": 13.5,
+                        "hint_gap": 3,
+                        "error_font_size": 13.5,
+                        "error_font_weight": 500,
+                        "error_gap": 6,
+                        "error_icon_size": 16,
+                        "pair_gap": 12,
+                        "pair_columns": 2
+                      },
+                      "buttons": {
+                        "height": 44,
+                        "padding_block": 10,
+                        "padding_inline": 16,
+                        "font_size": 15,
+                        "font_weight": 600,
+                        "gap": 9,
+                        "icon_size": 18,
+                        "border_width": 1,
+                        "small_height": 36,
+                        "small_padding_block": 6,
+                        "small_padding_inline": 13,
+                        "small_font_size": 14,
+                        "social_gap": 10,
+                        "social_icon_size": 20,
+                        "social_icon_gap": 12,
+                        "actions_gap": 8
+                      },
+                      "links": {
+                        "font_size": 14.5,
+                        "font_weight": 600,
+                        "gap": 12,
+                        "underline_offset": 3,
+                        "underline_thickness": 1,
+                        "divider_font_size": 13.5,
+                        "divider_gap": 12
+                      },
+                      "alerts": {
+                        "padding_block": 12,
+                        "padding_inline": 14,
+                        "font_size": 14.5,
+                        "line_height": 1.45,
+                        "gap": 10,
+                        "icon_size": 18,
+                        "title_font_weight": 600
+                      },
+                      "checkbox": {
+                        "size": 18,
+                        "gap": 10,
+                        "font_size": 14.5
+                      },
+                      "method_rows": {
+                        "gap": 8,
+                        "min_height": 62,
+                        "padding_block": 12,
+                        "padding_inline": 14,
+                        "content_gap": 12,
+                        "icon_size": 36,
+                        "icon_glyph_size": 18,
+                        "title_font_size": 14.5,
+                        "title_font_weight": 650,
+                        "detail_font_size": 13.5
+                      },
+                      "codes": {
+                        "columns": 2,
+                        "font_size": 13,
+                        "row_gap": 10,
+                        "column_gap": 8,
+                        "padding_block": 14,
+                        "padding_inline": 12,
+                        "key_font_size": 14.5,
+                        "key_letter_spacing": 0.06,
+                        "key_padding_block": 10,
+                        "key_padding_inline": 12
+                      },
+                      "qr": {
+                        "background": "#ffffff",
+                        "size": 176,
+                        "gap": 14
+                      },
+                      "tabs": {
+                        "margin_top": 22,
+                        "padding": 4,
+                        "gap": 4,
+                        "min_height": 38,
+                        "font_size": 14.5,
+                        "font_weight": 600
+                      },
+                      "footer": {
+                        "font_size": 13.5,
+                        "row_gap": 6,
+                        "column_gap": 18,
+                        "attribution_size": 18
+                      },
+                      "compact": {
+                        "breakpoint": 480,
+                        "card_shadow": [],
+                        "page_padding_bottom": 28,
+                        "column_gap": 24,
+                        "card_radius": 0,
+                        "card_border_width": 0,
+                        "card_border_bottom_width": 1,
+                        "card_padding_top": 32,
+                        "card_padding_inline": 20,
+                        "card_padding_bottom": 28,
+                        "heading_font_size": 22,
+                        "field_pair_columns": 1,
+                        "codes_columns": 1,
+                        "codes_font_size": 14.5,
+                        "codes_letter_spacing": 0.03,
+                        "codes_padding": 16
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "color_scheme": "light",
+              "light": {
+                "background": "#f4f4f5",
+                "footer": "#3f3f46",
+                "surface": "#ffffff",
+                "surface_2": "#f4f4f5",
+                "surface_3": "#fcfcfc",
+                "field_background": "#ffffff",
+                "text": "#18181b",
+                "text_secondary": "#3f3f46",
+                "text_muted": "#52525b",
+                "line": "#e4e4e7",
+                "field_border": "#8a8a94",
+                "button": "#0066cc",
+                "button_text": "#ffffff",
+                "button_hover": "#297ed4",
+                "link": "#0066cc",
+                "focus": "#0066cc",
+                "tint": "#edf4fb",
+                "tint_strong": "#cce0f5",
+                "error": "#b42318",
+                "danger_button": "#b42318",
+                "danger_button_text": "#ffffff",
+                "status": {
+                  "red": {
+                    "accent": "#b42318",
+                    "tint": "#fef3f2",
+                    "line": "#fecdca",
+                    "ink": "#7a1a12"
+                  },
+                  "green": {
+                    "accent": "#067647",
+                    "tint": "#ecfdf3",
+                    "line": "#abefc6",
+                    "ink": "#054f31"
+                  },
+                  "amber": {
+                    "accent": "#93370d",
+                    "tint": "#fffaeb",
+                    "line": "#fedf89",
+                    "ink": "#6b2a0b"
+                  }
+                }
+              },
+              "dark": {
+                "background": "#09090b",
+                "footer": "#e4e4e7",
+                "surface": "#18181b",
+                "surface_2": "#222225",
+                "surface_3": "#1b1b1e",
+                "field_background": "#18181b",
+                "text": "#f4f4f5",
+                "text_secondary": "#c8c8c9",
+                "text_muted": "#aeaeaf",
+                "line": "#313134",
+                "field_border": "#868688",
+                "button": "#0066cc",
+                "button_text": "#ffffff",
+                "button_hover": "#297ed4",
+                "link": "#3385d6",
+                "focus": "#0066cc",
+                "tint": "#1a2028",
+                "tint_strong": "#1d2e40",
+                "error": "#cb655d",
+                "danger_button": "#c83a52",
+                "danger_button_text": "#ffffff",
+                "status": {
+                  "red": {
+                    "accent": "#f0788d",
+                    "tint": "#322429",
+                    "line": "#54333b",
+                    "ink": "#f7aeba"
+                  },
+                  "green": {
+                    "accent": "#4fc48f",
+                    "tint": "#1f2d29",
+                    "line": "#27483b",
+                    "ink": "#9be3c1"
+                  },
+                  "amber": {
+                    "accent": "#e0913f",
+                    "tint": "#30271f",
+                    "line": "#503a25",
+                    "ink": "#f0c089"
+                  }
+                }
+              },
+              "radius": {
+                "card": 14,
+                "mark": 12,
+                "panel": 10,
+                "icon": 9,
+                "control": 8
+              },
+              "card": {
+                "bordered": true,
+                "border_width": 1,
+                "shadow": [
+                  {
+                    "x": 0,
+                    "y": 1,
+                    "blur": 2,
+                    "spread": 0,
+                    "color": "#000000",
+                    "opacity": 0.04
+                  },
+                  {
+                    "x": 0,
+                    "y": 10,
+                    "blur": 28,
+                    "spread": -14,
+                    "color": "#000000",
+                    "opacity": 0.18
+                  }
+                ]
+              },
+              "fonts": {
+                "body": null,
+                "heading": null
+              },
+              "brand": null,
+              "metrics": {
+                "text": {
+                  "font_size": 15,
+                  "line_height": 1.5
+                },
+                "card": {
+                  "padding_top": 36,
+                  "padding_inline": 32,
+                  "padding_bottom": 32,
+                  "max_width": 400,
+                  "wide_max_width": 680,
+                  "column_gap": 20,
+                  "page_padding_block": 56,
+                  "page_padding_inline": 24
+                },
+                "brand": {
+                  "margin_bottom": 24,
+                  "logo_max_height": 48,
+                  "logo_max_width": 200,
+                  "icon_size": 36,
+                  "icon_gap": 12,
+                  "wordmark_font_size": 22,
+                  "wordmark_font_weight": 700,
+                  "wordmark_letter_spacing": -0.02
+                },
+                "heading": {
+                  "font_size": 24,
+                  "font_weight": 650,
+                  "line_height": 1.25,
+                  "letter_spacing": -0.015,
+                  "subtitle_gap": 6,
+                  "mark_size": 44,
+                  "mark_icon_size": 22,
+                  "mark_gap": 18,
+                  "context_font_size": 13.5,
+                  "context_gap": 14
+                },
+                "spacing": {
+                  "body_gap": 24,
+                  "field_gap": 18,
+                  "alert_gap": 22,
+                  "alert_body_gap": 18
+                },
+                "fields": {
+                  "label_font_size": 14,
+                  "label_font_weight": 600,
+                  "label_gap": 6,
+                  "height": 44,
+                  "border_width": 1,
+                  "padding_block": 10,
+                  "padding_inline": 12,
+                  "font_size": 16,
+                  "code_letter_spacing": 0.14,
+                  "focus_ring_width": 1,
+                  "focus_halo_width": 4,
+                  "hint_font_size": 13.5,
+                  "hint_gap": 3,
+                  "error_font_size": 13.5,
+                  "error_font_weight": 500,
+                  "error_gap": 6,
+                  "error_icon_size": 16,
+                  "pair_gap": 12,
+                  "pair_columns": 2
+                },
+                "buttons": {
+                  "height": 44,
+                  "padding_block": 10,
+                  "padding_inline": 16,
+                  "font_size": 15,
+                  "font_weight": 600,
+                  "gap": 9,
+                  "icon_size": 18,
+                  "border_width": 1,
+                  "small_height": 36,
+                  "small_padding_block": 6,
+                  "small_padding_inline": 13,
+                  "small_font_size": 14,
+                  "social_gap": 10,
+                  "social_icon_size": 20,
+                  "social_icon_gap": 12,
+                  "actions_gap": 8
+                },
+                "links": {
+                  "font_size": 14.5,
+                  "font_weight": 600,
+                  "gap": 12,
+                  "underline_offset": 3,
+                  "underline_thickness": 1,
+                  "divider_font_size": 13.5,
+                  "divider_gap": 12
+                },
+                "alerts": {
+                  "padding_block": 12,
+                  "padding_inline": 14,
+                  "font_size": 14.5,
+                  "line_height": 1.45,
+                  "gap": 10,
+                  "icon_size": 18,
+                  "title_font_weight": 600
+                },
+                "checkbox": {
+                  "size": 18,
+                  "gap": 10,
+                  "font_size": 14.5
+                },
+                "method_rows": {
+                  "gap": 8,
+                  "min_height": 62,
+                  "padding_block": 12,
+                  "padding_inline": 14,
+                  "content_gap": 12,
+                  "icon_size": 36,
+                  "icon_glyph_size": 18,
+                  "title_font_size": 14.5,
+                  "title_font_weight": 650,
+                  "detail_font_size": 13.5
+                },
+                "codes": {
+                  "columns": 2,
+                  "font_size": 13,
+                  "row_gap": 10,
+                  "column_gap": 8,
+                  "padding_block": 14,
+                  "padding_inline": 12,
+                  "key_font_size": 14.5,
+                  "key_letter_spacing": 0.06,
+                  "key_padding_block": 10,
+                  "key_padding_inline": 12
+                },
+                "qr": {
+                  "background": "#ffffff",
+                  "size": 176,
+                  "gap": 14
+                },
+                "tabs": {
+                  "margin_top": 22,
+                  "padding": 4,
+                  "gap": 4,
+                  "min_height": 38,
+                  "font_size": 14.5,
+                  "font_weight": 600
+                },
+                "footer": {
+                  "font_size": 13.5,
+                  "row_gap": 6,
+                  "column_gap": 18,
+                  "attribution_size": 18
+                },
+                "compact": {
+                  "breakpoint": 480,
+                  "card_shadow": [],
+                  "page_padding_bottom": 28,
+                  "column_gap": 24,
+                  "card_radius": 0,
+                  "card_border_width": 0,
+                  "card_border_bottom_width": 1,
+                  "card_padding_top": 32,
+                  "card_padding_inline": 20,
+                  "card_padding_bottom": 28,
+                  "heading_font_size": 22,
+                  "field_pair_columns": 1,
+                  "codes_columns": 1,
+                  "codes_font_size": 14.5,
+                  "codes_letter_spacing": 0.03,
+                  "codes_padding": 16
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "config-theme-unknown-publishable-key",
+      "description": "A publishable key that names no Environment: the form's look is refused with 400 auth.invalid_publishable_key, and nothing is held, so the next call asks again.",
+      "requires": [
+        "native_form"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_unknown_key"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_unknown_key"
+                }
+              },
+              "response": {
+                "status": 400,
+                "body": {
+                  "error": {
+                    "statusCode": 400,
+                    "code": "auth.invalid_publishable_key",
+                    "message": "Invalid publishable key.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/config/theme?publishable_key=pk_unknown_key",
+                    "method": "GET",
+                    "correlation_id": "00000000-0000-4000-8000-000000000001"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": {
+              "kind": "refused",
+              "code": "auth.invalid_publishable_key",
+              "status": 400
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_unknown_key"
+                }
+              },
+              "response": {
+                "status": 400,
+                "body": {
+                  "error": {
+                    "statusCode": 400,
+                    "code": "auth.invalid_publishable_key",
+                    "message": "Invalid publishable key.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/config/theme?publishable_key=pk_unknown_key",
+                    "method": "GET",
+                    "correlation_id": "00000000-0000-4000-8000-000000000002"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": {
+              "kind": "refused",
+              "code": "auth.invalid_publishable_key",
+              "status": 400
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "config-theme-custom-domain-key-mismatch",
+      "description": "On a custom auth domain that serves another Environment than the publishable key names, the form's look is refused with 401 auth.domain_host_key_mismatch.",
+      "requires": [
+        "body_refresh_token",
+        "native_form"
+      ],
+      "client": {
+        "base_url": "https://auth.direct-conformance.example.com",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_conformance_native"
+                }
+              },
+              "response": {
+                "status": 401,
+                "body": {
+                  "error": {
+                    "statusCode": 401,
+                    "code": "auth.domain_host_key_mismatch",
+                    "message": "The publishable key does not match the environment this domain serves.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/config/theme?publishable_key=pk_conformance_native",
+                    "method": "GET",
+                    "correlation_id": "00000000-0000-4000-8000-000000000001"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "error": {
+              "kind": "refused",
+              "code": "auth.domain_host_key_mismatch",
+              "status": 401
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "config-theme-rate-limited",
+      "description": "Too many reads of the form's look from one caller are refused with 429 request.rate_limited and a Retry-After naming the route's own window, and the call fails with the refusal and its retry_after_seconds. The test API runs without rate limits, so this answer is written by hand in the shape the API gives.",
+      "requires": [
+        "body_refresh_token",
+        "native_form"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "get_theme"
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "GET",
+                "path": "/v1/identity/auth/config/theme",
+                "query": {
+                  "publishable_key": "pk_conformance_native"
+                }
+              },
+              "response": {
+                "status": 429,
+                "headers": {
+                  "retry-after": "60"
+                },
+                "body": {
+                  "error": {
+                    "statusCode": 429,
+                    "code": "request.rate_limited",
+                    "message": "ThrottlerException: Too Many Requests",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/config/theme?publishable_key=pk_conformance_native",
+                    "method": "GET",
+                    "correlation_id": "00000000-0000-4000-8000-000000000001"
+                  }
+                }
+              },
+              "recorded": false
+            }
+          ],
+          "expect": {
+            "error": {
+              "kind": "refused",
+              "code": "request.rate_limited",
+              "status": 429,
+              "retry_after_seconds": 60
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
             }
           }
         }
