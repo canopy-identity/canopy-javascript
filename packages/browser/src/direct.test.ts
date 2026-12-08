@@ -2116,7 +2116,14 @@ describe("the account calls", () => {
       name: "revokeAllSessions",
       call: (c) => c.revokeAllSessions(),
       answers: { "sessions/revoke-all": noContent },
-      sends: [{ route: "sessions/revoke-all", method: "POST", body: {} }],
+      sends: [
+        {
+          route: "sessions/revoke-all",
+          method: "POST",
+          body: {},
+          credentials: "include",
+        },
+      ],
     },
     {
       name: "listMfaFactors",

@@ -173,6 +173,20 @@ function isRule(value: unknown): value is JsonObject {
   );
 }
 
+/**
+ * A header as the case compares it: exactly, except `Content-Type`, which is
+ * compared by its media type alone, so a parameter the platform adds passes.
+ */
+function sentHeader(headers: Headers, name: string): string | undefined {
+  const value = headers.get(name) ?? undefined;
+
+  if (value === undefined || name.toLowerCase() !== "content-type") {
+    return value;
+  }
+
+  return value.split(";")[0]?.trim();
+}
+
 function isCeremony(entry: Entry): entry is Ceremony {
   return "authenticator" in entry;
 }
@@ -834,10 +848,13 @@ class Replay {
 
   /**
    * Match one sent value as a whole, capturing what the matcher asks to:
-   * an object may hold no key the matcher does not name.
+   * an object may hold no key the matcher does not name. A rule stands only
+   * where a sent request or navigation is matched; elsewhere (the options a
+   * client hands the authenticator) an object is a literal, whatever its
+   * keys.
    */
-  match(actual: unknown, matcher: Json, where: string): void {
-    if (isRule(matcher)) {
+  match(actual: unknown, matcher: Json, where: string, rules = true): void {
+    if (rules && isRule(matcher)) {
       if (matcher["absent"] === true) {
         if (actual !== undefined) {
           this.problems.push(
@@ -848,7 +865,14 @@ class Replay {
         return;
       }
 
-      if (typeof actual !== "string" || actual === "") {
+      // A rule stands in place of a string, number or boolean, and reads
+      // the value as its text.
+      const text =
+        typeof actual === "number" || typeof actual === "boolean"
+          ? String(actual)
+          : actual;
+
+      if (typeof text !== "string" || text === "") {
         this.problems.push(`${where}: not sent`);
 
         return;
@@ -856,14 +880,14 @@ class Replay {
 
       const pattern = matcher["pattern"];
 
-      if (typeof pattern === "string" && !new RegExp(pattern).test(actual)) {
-        this.problems.push(`${where}: ${actual} does not match ${pattern}`);
+      if (typeof pattern === "string" && !new RegExp(pattern).test(text)) {
+        this.problems.push(`${where}: ${text} does not match ${pattern}`);
       }
 
       const capture = matcher["capture"];
 
       if (typeof capture === "string") {
-        this.#captured.set(capture, actual);
+        this.#captured.set(capture, text);
       }
 
       return;
@@ -887,7 +911,7 @@ class Replay {
       }
 
       for (const [key, inner] of Object.entries(matcher)) {
-        this.match(actual[key], inner, `${where}.${key}`);
+        this.match(actual[key], inner, `${where}.${key}`, rules);
       }
 
       return;
@@ -903,7 +927,7 @@ class Replay {
       }
 
       matcher.forEach((inner, index) =>
-        this.match(actual[index], inner, `${where}[${index}]`),
+        this.match(actual[index], inner, `${where}[${index}]`, rules),
       );
 
       return;
@@ -1032,8 +1056,13 @@ class Replay {
       publicKey?: unknown;
     };
 
-    this.match(rest, {}, `${where} call`);
-    this.match(optionsJson(publicKey), expected.options, `${where} options`);
+    this.match(rest, {}, `${where} call`, false);
+    this.match(
+      optionsJson(publicKey),
+      expected.options,
+      `${where} options`,
+      false,
+    );
 
     const result = expected.result;
 
@@ -1052,13 +1081,17 @@ class Replay {
     );
   }
 
-  #answer(answer: Answer): Promise<Response> {
+  #answer(answer: Answer, withCredentials: boolean): Promise<Response> {
     if ("network_error" in answer) {
       return Promise.reject(new TypeError("fetch failed"));
     }
 
     // The browser keeps what the answer sets, and the client never sees it.
-    for (const [name, cookie] of Object.entries(answer.cookies ?? {})) {
+    // It applies an answer's cookies only to a request sent with
+    // credentials: one sent without them changes nothing in the jar.
+    const cookies = withCredentials ? (answer.cookies ?? {}) : {};
+
+    for (const [name, cookie] of Object.entries(cookies)) {
       if (cookie["cleared"] === true) {
         this.#jar.delete(name);
       } else {
@@ -1134,11 +1167,7 @@ class Replay {
     }
 
     for (const [name, inner] of Object.entries(expected.headers ?? {})) {
-      this.match(
-        headers.get(name) ?? undefined,
-        inner,
-        `${where} header ${name}`,
-      );
+      this.match(sentHeader(headers, name), inner, `${where} header ${name}`);
     }
 
     const withCredentials = init?.credentials === "include";
@@ -1177,7 +1206,7 @@ class Replay {
       this.match(JSON.parse(sent), expected.json, `${where} json`);
     }
 
-    return this.#answer(entry.response);
+    return this.#answer(entry.response, withCredentials);
   }
 }
 

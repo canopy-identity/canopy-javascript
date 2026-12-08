@@ -1756,12 +1756,17 @@ export class CanopyDirectClient {
   }
 
   /**
-   * End every session, this one with them. The session ends here too, as a
-   * refused refresh ends it: memory is cleared and `onSessionEnd` is called
-   * with the code `session_revoked`.
+   * End every session, this one with them. The call is sent with
+   * credentials, so the browser applies the answer's cleared refresh
+   * cookie. The session ends here too, as a refused refresh ends it: memory
+   * is cleared and `onSessionEnd` is called with the code `session_revoked`.
    */
   async revokeAllSessions(): Promise<void> {
-    await this.#self("sessions/revoke-all", { method: "POST", body: {} });
+    await this.#self("sessions/revoke-all", {
+      method: "POST",
+      body: {},
+      cookie: true,
+    });
 
     const ended = new CanopyAuthError(
       "session_revoked",
