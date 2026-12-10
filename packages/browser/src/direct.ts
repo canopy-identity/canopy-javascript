@@ -240,6 +240,12 @@ export interface DirectAuthConfig {
   password_login_enabled: boolean;
   email_otp_login_enabled: boolean;
   passkey_login_enabled: boolean;
+  /**
+   * Whether a phone app holding this publishable key can run a passkey
+   * ceremony in this Environment. Always `false` for the `web` key a browser
+   * holds, whose passkeys `passkey_login_enabled` governs.
+   */
+  native_passkeys_available: boolean;
   sso_login_enabled: boolean;
   social_providers: { slug: string; kind: string; display_name: string }[];
   allow_self_signup: boolean;

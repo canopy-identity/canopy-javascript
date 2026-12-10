@@ -112,18 +112,21 @@ const KNOWN_CAPABILITIES = new Set([
   "body_refresh_token",
   "passkey",
   "native_form",
+  "web_form",
 ]);
 
 /**
  * What `CanopyDirectClient` can do: it runs in a browser with a `web`
  * publishable key and sends its session calls with credentials, so the API's
  * httpOnly cookie carries the refresh token it never reads; and it runs
- * WebAuthn ceremonies through `navigator.credentials`. It keeps no refresh
- * token of its own, so it is not a `body_refresh_token` client, and it draws
- * no native form, so it is not a `native_form` client and never reads the
- * theme a phone form is drawn from.
+ * WebAuthn ceremonies through `navigator.credentials`. Its sign-in form is
+ * drawn in a web page and styled with the stylesheet Canopy serves, so it is
+ * a `web_form` client. It keeps no refresh token or remembered device of its
+ * own, so it is not a `body_refresh_token` client, and it draws no native
+ * form, so it is not a `native_form` client and never reads the theme a
+ * phone form is drawn from.
  */
-const CAPABILITIES = new Set(["cookie_session", "passkey"]);
+const CAPABILITIES = new Set(["cookie_session", "passkey", "web_form"]);
 
 /** The replay clock's start: a whole second. */
 const START = 1_800_000_000_000;
@@ -630,6 +633,10 @@ const CALLS: Record<string, CallDefinition> = {
   revoke_all_sessions: {
     args: [],
     run: (client) => client.revokeAllSessions(),
+  },
+  revoke_all_trusted_devices: {
+    args: [],
+    run: (client) => client.revokeAllTrustedDevices(),
   },
   get_invitation: {
     args: ["token"],
@@ -1378,8 +1385,10 @@ function checkEffects(
     // The access token is compared by the claims the client read from it:
     // a token encodes its claims, so two tokens differ exactly when they do.
     access_token: claims,
-    // The refresh token is in the jar, never in the client.
+    // The refresh token is in the jar, never in the client, and so is the
+    // remembered device's cookie.
     refresh_token: null,
+    trusted_device_token: null,
   };
   const expected: Record<string, unknown> = {};
 
