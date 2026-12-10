@@ -58,6 +58,7 @@ const CONFIG: DirectAuthConfig = {
   password_login_enabled: true,
   email_otp_login_enabled: false,
   passkey_login_enabled: false,
+  native_passkeys_available: false,
   sso_login_enabled: false,
   social_providers: [],
   allow_self_signup: true,
