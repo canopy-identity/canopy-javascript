@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, development]
   pull_request:
 
 # Read-only: the job checks out, builds and tests; it writes nothing back.
@@ -17,6 +17,14 @@ jobs:
   verify:
     name: Lint, typecheck, spec drift, test, build
     runs-on: ubuntu-latest
+    env:
+      # Where the generated files are checked against. A pull request into
+      # development, and a push to it, read https://staging.canopy-io.com,
+      # which Canopy publishes from its own development branch, so SDK work
+      # can follow an API change that has merged there but not been released.
+      # Everything else, a release pull request into main included, reads
+      # production: an SDK is released only against what production serves.
+      CANOPY_PUBLISHED_ORIGIN: ${{ (github.base_ref == 'development' || github.ref == 'refs/heads/development') && 'https://staging.canopy-io.com' || 'https://canopy-io.com' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -39,10 +47,17 @@ jobs:
       - run: npm run build
       - run: npm run lint
       - run: npm run typecheck
-      # Fails when the committed types no longer match the published spec.
-      # Skips (exit 0, loudly) when the spec cannot be reached, so a network
-      # blip does not read as "the API changed".
-      - run: npm run generate:check
+      # Fails when the committed types, vectors or cases no longer match what
+      # Canopy publishes at CANOPY_PUBLISHED_ORIGIN above. Skips (exit 0,
+      # loudly) when a source cannot be reached, so a network blip does not
+      # read as "the API changed".
+      - name: Generated files match what Canopy publishes
+        run: npm run generate:check
+        env:
+          CANOPY_SPEC_URL: ${{ env.CANOPY_PUBLISHED_ORIGIN }}/openapi/api.json
+          CANOPY_CONFORMANCE_URL: ${{ env.CANOPY_PUBLISHED_ORIGIN }}/conformance/authorization.json
+          CANOPY_SESSION_CONFORMANCE_URL: ${{ env.CANOPY_PUBLISHED_ORIGIN }}/conformance/session.json
+          CANOPY_DIRECT_CONFORMANCE_URL: ${{ env.CANOPY_PUBLISHED_ORIGIN }}/conformance/direct.json
       - run: npm run test
       # Bundles small apps against the built packages with esbuild and Rollup,
       # and fails when an app holds a form it never imported, or a hosted-only

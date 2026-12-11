@@ -38,6 +38,8 @@ The same step fetches Canopy's authorization conformance vectors into `packages/
 
 `npm run generate:check` fails when the committed types, vectors or cases no longer match what Canopy publishes. A stale cases file means Canopy changed what a sign-in client must do: make the client answer the new cases before releasing. A stale vectors file means Canopy changed an authorization rule: make `LocalAuthorizer` answer the new vectors before releasing. When the API's surface changes, `EXPECTED_OPERATION_COUNT` in `packages/node/src/coverage.test.ts` moves with it, deliberately, with the reason in the changeset.
 
+CI checks against the address that matches the branch. A pull request into `development`, and a push to it, read `https://staging.canopy-io.com`, which Canopy publishes from its own `development` branch on every merge, so a change that follows an API change can merge here before Canopy releases it. A pull request into `main`, a push to `main` and the weekly spec drift check read `https://canopy-io.com`, so a release passes only once production serves what it was generated from. To run the staging check locally, point all four variables at `https://staging.canopy-io.com` (for example `CANOPY_SPEC_URL=https://staging.canopy-io.com/openapi/api.json`).
+
 ## After a Canopy deploy
 
 A Canopy deploy that changes the public API surface makes the committed types

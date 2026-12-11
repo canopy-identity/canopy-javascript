@@ -63,8 +63,16 @@ describe("keeping the generated types current", () => {
     expect(scripts("packages/node/package.json")["generate:check"]).toBe(
       "tsx scripts/generate-types.ts --check",
     );
-    expect(read(".github/workflows/ci.yml")).toContain(
-      "- run: npm run generate:check",
+    const ci = read(".github/workflows/ci.yml");
+
+    expect(ci).toContain("run: npm run generate:check");
+    // A pull request into development checks against staging; everything
+    // else, a release included, against production.
+    expect(ci).toContain(
+      "CANOPY_SPEC_URL: ${{ env.CANOPY_PUBLISHED_ORIGIN }}/openapi/api.json",
+    );
+    expect(ci).toContain(
+      "github.base_ref == 'development' || github.ref == 'refs/heads/development') && 'https://staging.canopy-io.com' || 'https://canopy-io.com'",
     );
     expect(scripts("package.json")["verify"]).toContain(
       "npm run generate:check",
