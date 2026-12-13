@@ -23,7 +23,13 @@ const SRC = resolve(import.meta.dirname);
  * Operations in the published spec, as of the committed types. Bump this
  * deliberately when the API's surface changes, and say why in the changeset.
  */
-// 303 as of hosted page customization: the branding fonts, text keys,
+// 337 as of AI agents: an agent's record, Environments, credentials, owners,
+// suspensions, roles and grants (`/api/v1/agents`), wrapped as `agents`
+// except its owners and summary, and an organization's view of the agents
+// working in it (`/api/v1/organizations/:id/agents`, suspend and resume
+// included, and a member's agents), unwrapped like the organization's
+// other administration routes. Coverage rises; the floor stays.
+// Before that, 305; 303 as of hosted page customization: the branding fonts, text keys,
 // preview pages and preview (`/api/v1/branding/fonts`, `text-keys`,
 // `preview-pages`, `preview`). Unwrapped like the rest of branding, so the
 // floor does not move.
@@ -86,7 +92,7 @@ const SRC = resolve(import.meta.dirname);
 // Before that, 134 when a developer's backend could open an organization's
 // directory sync, and 143 before `GET /api/v1/identities/:id/accessible-nodes`
 // answered where an identity may act with a permission, for list queries.
-const EXPECTED_OPERATION_COUNT = 305;
+const EXPECTED_OPERATION_COUNT = 337;
 
 /**
  * Operations reachable through a typed resource method. Only ever goes up;

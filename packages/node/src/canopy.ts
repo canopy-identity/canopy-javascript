@@ -1,4 +1,5 @@
 import { CanopyClient, type CanopyClientOptions } from "./client.js";
+import { Agents } from "./resources/agents.js";
 import { Assignments } from "./resources/assignments.js";
 import { Identities } from "./resources/identities.js";
 import { Organizations } from "./resources/organizations.js";
@@ -32,6 +33,7 @@ export class Canopy {
   readonly roles: Roles;
   readonly assignments: Assignments;
   readonly organizations: Organizations;
+  readonly agents: Agents;
 
   constructor(options: CanopyClientOptions) {
     this.client = new CanopyClient(options);
@@ -40,5 +42,6 @@ export class Canopy {
     this.roles = new Roles(this.client);
     this.assignments = new Assignments(this.client);
     this.organizations = new Organizations(this.client);
+    this.agents = new Agents(this.client);
   }
 }

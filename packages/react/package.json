@@ -77,7 +77,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@canopy-io/browser": "^0.8.0"
+    "@canopy-io/browser": "0.8.0"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"
