@@ -277,7 +277,12 @@ type State = { alert?: FormMessage | undefined } & (
       codeRejected?: boolean;
       expired?: boolean;
     }
-  | { page: "add-webauthn"; passkey: boolean; failed?: boolean }
+  | {
+      page: "add-webauthn";
+      passkey: boolean;
+      failed?: boolean;
+      label?: string;
+    }
   | {
       page: "codes";
       codes: string[];
@@ -3277,7 +3282,8 @@ class AccountForm {
       name: "label",
       label: tx("label_field"),
       hint: tx("label_hint"),
-      value: state.label,
+      // Named as sign-in's setup names it until the person changes it.
+      value: state.label ?? this.#t("authHosted.mfaEnroll.totpDefaultName"),
       maxlength: 80,
     });
     const code = codeField({
@@ -3439,6 +3445,13 @@ class AccountForm {
       name: "label",
       label: copy("label_field"),
       hint: this.#m("addFactor.webauthn.label_hint"),
+      // A security key is named as sign-in's setup names it; a passkey's
+      // name starts empty, for the person to say which device holds it.
+      value:
+        state.label ??
+        (passkey
+          ? undefined
+          : this.#t("authHosted.mfaEnroll.webauthnDefaultName")),
       maxlength: 80,
     });
     const trigger = button(copy("cta"), { type: "button" });
@@ -3468,7 +3481,7 @@ class AccountForm {
               throw caught;
             }
 
-            this.#go({ ...state, failed: true, alert: undefined });
+            this.#go({ ...state, label: name, failed: true, alert: undefined });
 
             return;
           }
