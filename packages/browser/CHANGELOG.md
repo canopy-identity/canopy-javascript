@@ -1,5 +1,14 @@
 # @canopy-io/browser
 
+## 0.8.1
+
+### Patch Changes
+
+- fbc8846: The account form names a new authenticator app **Authenticator app** and a new security key **Security key** in **Name this method**, in the language shown, as setting one up during sign-in does, so the person may keep the name or change it. A passkey's name still starts empty. A name typed for a security key stays in the field when the browser's prompt does not add it. Nothing a caller writes changes.
+- 9799644: `DirectAuthConfig`, what `getConfig()` returns, names `native_passkeys_available`, which the configuration read now carries: whether a phone app holding the publishable key can run a passkey ceremony. It is always `false` for the `web` key a browser holds; `passkey_login_enabled` still governs passkeys in the browser. The Direct API client now also replays Canopy's published cases for a form drawn in a web page (`web_form`: the stylesheet read) and for forgetting every remembered device (`revokeAllTrustedDevices()`, accepted and refused), and passes them as it is. Nothing a caller writes changes.
+- 517a1a3: The Direct API client (`createCanopyDirectClient`) is now tested against every case Canopy publishes for a browser sign-in form at `https://canopy-io.com/conformance/direct.json`: password, emailed code, passkey and single sign-on sign-ins, second factors and their enrolment, profile completion, sign-up and email verification, password resets, invitations, organization switches, refreshes, sign-out and the public configuration reads. Each case checks the requests the client sends and what it reports from the API's recorded answers. The cases found one gap, signing out everywhere sent without credentials, which this release fixes; nothing a caller writes or receives changes.
+- 94d2e3d: Signing out everywhere with the Direct API client (`revokeAllSessions()`) now clears the browser's refresh cookie. The API answers the call by clearing that cookie, but the client sent the call without credentials, and a browser ignores the cookies of an answer to such a request, so after signing out everywhere the browser kept a refresh cookie that no longer worked. The call is now sent with credentials, as sign-out and refresh are: the browser applies the cleared cookie, and nothing is left to restore a session from. The session still ends in the client as before (memory is cleared and `onSessionEnd` is called with `session_revoked`), and nothing a caller writes or receives changes.
+
 ## 0.8.0
 
 ### Minor Changes
