@@ -24,7 +24,8 @@ Requires NestJS 10 or 11 and Node 18 or later. `@canopy-io/node` comes with it.
 - **Three scopes.** `node` is the default and the strict question; `app_wide` asks only whether the identity holds the permission anywhere in the Environment; `org` asks the node question at the organization the caller's token is acting in.
 - **`CanopyTokenGuard`** verifies a Canopy-issued bearer token locally against the published signing keys and attaches the claims, for applications with no auth layer in front. Additive — skip it if you already run Passport or your own JWT middleware.
 - **`@AllowServiceTokens()`** admits a machine client's `client_credentials` token on the routes built for machines, authorized from the client's own grants; every other route keeps refusing it.
-- **`@AllowDelegatedTokens()`** admits a machine client acting for a person after a token exchange, authorized only where the person and the client both hold the permission.
+- **`@AllowAgentTokens()`** admits an AI agent's own token on the routes built for agents, authorized from the agent's own grants; every other route keeps refusing it.
+- **`@AllowDelegatedTokens()`** admits an AI agent acting for a person, authorized only where the person and the agent both hold the permission.
 - **`@InjectCanopy()`** hands you the full `@canopy-io/node` client for everything the guard does not cover.
 - **Fails closed, with the status telling you which failure it was.** `403` for a denial, `503` for an undecidable one, `500` for a broken integration.
 - **A bounded check.** Its own evaluation timeout and retry count, separate from the client-wide ones, with the wait between attempts capped.
@@ -243,20 +244,32 @@ from the verified claims, never from anything the caller sends. The token's
 request.canopyToken?.sub` serves both kinds. A machine client pinned to an
 organization carries its `org_id`, so `scope: "org"` works the same way.
 
-A machine client acting for a person presents a `delegated` token (see
-`exchangeToken` in `@canopy-io/node`), which answers `401` except on a route or
-controller carrying `@AllowDelegatedTokens()`. It is held to
-`verify.serviceAudience` too. There `CanopyGuard` evaluates the person
-(`resolveIdentity` still reads `sub`) and the client in `act.sub`, and allows
-only when both hold the permission:
+An AI agent signs in as itself (`type: "agent"`) and obtains tokens to act
+for a signed-in person (`type: "delegated"`, see `CanopyAgent` in
+`@canopy-io/node`). Each answers `401` except on a route or controller that
+admits it: `@AllowAgentTokens()` for the agent's own token,
+`@AllowDelegatedTokens()` for the agent acting for a person. Both name the
+Environment that issued them in `aud`, and are accepted only for the
+Environment `verify.environmentId` names. On an agent's own token
+`CanopyGuard` authorizes the agent from its own grants; on a delegated one it
+evaluates the person (`resolveIdentity` still reads `sub`) and the agent in
+`act.sub`, and allows only when both hold the permission:
 
 ```ts
 @UseGuards(CanopyTokenGuard, CanopyGuard)
+@AllowAgentTokens()
 @AllowDelegatedTokens()
-@RequirePermission("deals.read", { scope: "org" })
+@RequirePermission("tickets.triage", { scope: "org" })
 @Get()
 list() {}
 ```
+
+The agent's grants are read from `GET /api/v1/agents/:id/grants`, so the API
+key needs the `rbac.view_assignments` scope, and held for at most a minute. A
+suspended agent's tokens still verify; its grants come back empty, so the
+guard refuses it from the next read, at once when the `agent.suspended`
+webhook reaches `applyEvent`. Inside an organization that suspended the agent
+a check refuses with `staff_entry_refused`.
 
 A rejected token is a 401 whatever the detail, with the specific code left on
 `error.cause` for your logs rather than handed to the caller — who has no use
@@ -383,8 +396,8 @@ Every `403` above reaches them, with the reason that says which it was:
 - no identity resolves: `identity_missing`, with an empty `identity_id`
 - a `node` check with no node: `node_missing`
 - an `org` check with no organization: `org_missing`
-- Canopy has never heard of the identity: `identity_unknown`; of the client acting for it on a delegated token: `acting_client_not_granted`
-- a refusal on the grants and the hierarchy: `permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`, `acting_client_not_granted`, `denied` with the deny that refused in `deny_id`, the same id the API names for it, or `staff_entry_refused` with the organization that refuses staff in `organization_id`, the id the API's `403` carries in `error.data.organization_id`
+- Canopy has never heard of the identity: `identity_unknown`; of the agent acting for it on a delegated token: `acting_agent_not_granted`
+- a refusal on the grants and the hierarchy: `permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`, `acting_agent_not_granted`, `denied` with the deny that refused in `deny_id`, the same id the API names for it, or `staff_entry_refused` with the organization that refuses staff in `organization_id`, the id the API's `403` carries in `error.data.organization_id`
 
 The query carries what was known at that point: the permission and the scope always, the identity and the node once they resolved. `deny_id` is null on every refusal but `denied`, and `organization_id` on every refusal but `staff_entry_refused`.
 

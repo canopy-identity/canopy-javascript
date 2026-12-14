@@ -134,6 +134,7 @@ function config(overrides: Partial<DirectAuthConfig> = {}): DirectAuthConfig {
     password_login_enabled: true,
     email_otp_login_enabled: true,
     passkey_login_enabled: false,
+    native_passkeys_available: false,
     sso_login_enabled: true,
     social_providers: [],
     allow_self_signup: true,

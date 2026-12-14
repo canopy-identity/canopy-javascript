@@ -43,6 +43,13 @@ import type { ResponseBody } from "./schema.js";
 const DEFAULT_TTL_MS = 60_000;
 
 /**
+ * The longest an AI agent's grants are held, whatever `ttlMs` says. A suspend
+ * revokes no token the agent already holds, so what stops it on your API is
+ * its grants read coming back empty: a minute is the longest that may take.
+ */
+export const AGENT_TTL_MS = 60_000;
+
+/**
  * The longest a held answer may be kept: five minutes. `ttlMs` is the delay
  * between an access change and it taking effect, and Canopy promises that
  * delay is short, so a longer value is refused rather than honoured.
@@ -105,21 +112,27 @@ const CHANGES_PAGE_SIZE = 200;
  *   must not pass.
  * - `denied`: a deny refuses the permission, at the node or above it, or,
  *   for `app_wide`, over every grant in effect. No grant beneath a deny
- *   undoes it. In the API's order: an identity's deny refuses on a node
- *   before any grant is read; a machine client's refuses only where a grant
- *   in effect would otherwise allow, so a client granted nothing there is
- *   refused as not granted. `app_wide` reads the grants first for both.
- * - `acting_client_not_granted`: the identity holds the permission, but the
- *   machine client acting for it (`acting_client_id`) does not. A delegated
- *   token reaches only what both hold.
+ *   undoes it. In the API's order: an identity's or an AI agent's deny
+ *   refuses on a node before any grant is read; a machine client's refuses
+ *   only where a grant in effect would otherwise allow, so a client granted
+ *   nothing there is refused as not granted. `app_wide` reads the grants
+ *   first for all three.
+ * - `acting_agent_not_granted`: the identity holds the permission, but the
+ *   AI agent acting for it (`acting_agent_id`) does not, or its roles are
+ *   not in effect (suspended as a whole or in the Environment, or not a
+ *   member of it). A delegated token reaches only what both hold.
  * - `staff_entry_refused`: the node is inside an organization that refuses
  *   staff, and only a grant at the Environment root would have allowed the
  *   check. Inside such an organization only grants at the organization or
- *   beneath it count, for every identity, members included. Weighed after
- *   denies and before windows, and the reason only when it decided: where
- *   the grants without the root's would refuse anyway, their reason is the
- *   answer (`expired`, `outside_grants`, and so on). Never for a machine
- *   client, and never on an `app_wide` check.
+ *   beneath it count, for every identity, members included, and for every
+ *   AI agent. Weighed after denies and before windows, and the reason only
+ *   when it decided: where the grants without the root's would refuse
+ *   anyway, their reason is the answer (`expired`, `outside_grants`, and so
+ *   on). Never for a machine client, and never on an `app_wide` check. An
+ *   agent suspended in an organization is refused there for this reason
+ *   too: its grants read names the organization beside those refusing
+ *   staff and carries no grant inside it, so the two cannot be told apart
+ *   locally. Canopy's `evaluate` names the suspension.
  *
  * Three more are never answered by `evaluate`. They are what a guard reports
  * to the decision hooks when it refuses a request before there is a question
@@ -138,7 +151,7 @@ export type LocalDenialReason =
   | "not_yet_effective"
   | "node_missing"
   | "denied"
-  | "acting_client_not_granted"
+  | "acting_agent_not_granted"
   | "staff_entry_refused"
   | "identity_missing"
   | "org_missing"
@@ -239,10 +252,12 @@ export interface LocalAuthorizerOptions {
 /**
  * Which kind of principal a subject id names. An identity is a person; a
  * `service` is a machine OAuth client acting for itself, whose id is its
- * `client_id` (the `sub` of its token). Both ids are UUIDs, so the kind is
- * stated rather than guessed: it decides where the grants are read from.
+ * `client_id` (the `sub` of its token); an `agent` is an AI agent signed in
+ * as itself, by its id (the `sub` of its token). Every id is a UUID, so the
+ * kind is stated rather than guessed: it decides where the grants are read
+ * from.
  */
-export type PrincipalType = "identity" | "service";
+export type PrincipalType = "identity" | "service" | "agent";
 
 /** Names the subject's kind on the calls that take a bare id. */
 export interface SubjectOptions {
@@ -251,21 +266,22 @@ export interface SubjectOptions {
 }
 
 export interface LocalAuthorizationQuery {
-  /** The subject: an identity's id, or a machine client's `client_id`. */
+  /** The subject: an identity's id, a machine client's `client_id`, or an AI agent's id. */
   identity_id: string;
   /**
    * What `identity_id` names. Defaults to `identity`; set `service` for a
-   * machine client, whose grants are read from its own endpoint. Read it off
-   * the verified token's `type` claim, never off the request.
+   * machine client and `agent` for an AI agent, each read from its own
+   * grants endpoint. Read it off the verified token's `type` claim, never
+   * off the request (`principalOf()` does).
    */
   principal_type?: PrincipalType;
   /**
-   * The machine client acting for the identity, from a verified `delegated`
-   * token's `act.sub` (its `client_id`; see `delegation()`). When set, the
-   * check allows only when the identity and the client both hold the
-   * permission there. Read it off the verified token, never off the request.
+   * The AI agent acting for the identity, from a verified `delegated`
+   * token's `act.sub` (see `delegation()`). When set, the check allows only
+   * when the identity and the agent both hold the permission there. Read it
+   * off the verified token, never off the request.
    */
-  acting_client_id?: string;
+  acting_agent_id?: string;
   permission: string;
   /** Defaults to `node`, which is the strict question. */
   scope?: "node" | "app_wide";
@@ -445,10 +461,15 @@ function understood<T extends { model_version: number }>(
 }
 
 /** Where a subject's grant roots are read: one endpoint per principal kind, the same page shape. */
-const GRANTS_PATH = (type: PrincipalType, id: string): string =>
-  type === "service"
-    ? `/api/v1/oauth-clients/${encodeURIComponent(id)}/grants`
-    : `/api/v1/identities/${encodeURIComponent(id)}/grants`;
+const GRANTS_PATH = (type: PrincipalType, id: string): string => {
+  const collection = {
+    identity: "identities",
+    service: "oauth-clients",
+    agent: "agents",
+  }[type];
+
+  return `/api/v1/${collection}/${encodeURIComponent(id)}/grants`;
+};
 
 /** The cache key: the kind and the id, so two kinds sharing an id never collide. */
 const subjectKey = (type: PrincipalType, id: string): string => `${type}:${id}`;
@@ -1190,21 +1211,22 @@ export class LocalAuthorizer {
   private async decide(query: LocalAuthorizationQuery): Promise<LocalDecision> {
     const decision = await this.decideFor(query);
 
-    if (!decision.allowed || query.acting_client_id === undefined) {
+    if (!decision.allowed || query.acting_agent_id === undefined) {
       return decision;
     }
 
-    // Named but empty: there is no client to ask, so nothing it holds counts.
-    if (query.acting_client_id === "") {
-      return refusal("acting_client_not_granted");
+    // Named but empty: there is no agent to ask, so nothing it holds counts.
+    if (query.acting_agent_id === "") {
+      return refusal("acting_agent_not_granted");
     }
 
-    // A delegated token: the person allows, so the client acting for them
-    // must allow too. Its own refusal is reported as its own, unless a deny
-    // refuses it where it is granted, which names itself and the deny.
+    // A delegated token: the person allows, so the agent acting for them
+    // must allow too, by its own rules. A deny that binds it and an
+    // organization refusing its role at the root name themselves; any other
+    // refusal is the agent not holding it there.
     const its = await this.decideFor({
-      identity_id: query.acting_client_id,
-      principal_type: "service",
+      identity_id: query.acting_agent_id,
+      principal_type: "agent",
       permission: query.permission,
       ...(query.scope ? { scope: query.scope } : {}),
       ...(query.node_id ? { node_id: query.node_id } : {}),
@@ -1214,7 +1236,9 @@ export class LocalAuthorizer {
       return its;
     }
 
-    return its.reason === "denied" ? its : refusal("acting_client_not_granted");
+    return its.reason === "denied" || its.reason === "staff_entry_refused"
+      ? its
+      : refusal("acting_agent_not_granted");
   }
 
   private async decideFor(
@@ -1245,13 +1269,13 @@ export class LocalAuthorizer {
         : refusal("denied", firstDeny(denied));
     }
 
-    // The API asks the two kinds in a different order on a node. An identity
-    // is refused by a deny at the node or above it before any grant is read,
+    // The API asks in two orders on a node. An identity or an AI agent is
+    // refused by a deny at the node or above it before any grant is read,
     // so a deny answers even where nothing is granted. A machine client is
     // refused by a deny only once a grant in effect on the lineage would
     // allow, so a client granted nothing there is refused as not granted,
-    // naming no deny. Only an identity is refused as staff, after its
-    // denies and before its windows.
+    // naming no deny. Only an identity or an agent is refused as staff,
+    // after its denies and before its windows.
     const grantsFirst = query.principal_type === "service";
 
     if (held.length === 0 && (grantsFirst || !denied)) {
@@ -1399,7 +1423,9 @@ export class LocalAuthorizer {
    * the shape an assignment webhook wants: the event names the identity
    * whose authority moved, and nothing else needs to pay a refetch for it.
    * An event naming a machine client (`oauth_client_id`, with `identity_id`
-   * null) passes that client's `client_id` with `principalType: "service"`.
+   * null) passes that client's `client_id` with `principalType: "service"`;
+   * one naming an AI agent (`agent_id`, or `agent.suspended` and
+   * `agent.resumed`) passes the agent's id with `principalType: "agent"`.
    *
    * With no argument, everything goes: grants and the hierarchy tree. Not
    * needed in normal operation, where entries expire on their own; useful in
@@ -1442,7 +1468,8 @@ export class LocalAuthorizer {
    *
    * A change naming whose access moved (an assignment, an Environment or
    * organization membership, an identity's status, a deny on one person,
-   * a machine client disabled or deleted) drops those subjects' grants and
+   * a machine client disabled or deleted, an AI agent suspended or resumed)
+   * drops those subjects' grants and
    * keeps everyone else's and the hierarchy warm. A change whose reach it
    * cannot name (a role, a permission, a node, the hierarchy schema, an
    * organization created or deleted, an organization refusing or admitting
@@ -1688,8 +1715,9 @@ export class LocalAuthorizer {
         path,
       ).denies;
 
-      // No organization refuses a machine client.
-      if (type === "identity") {
+      // No organization refuses a machine client. An AI agent's read names
+      // the organizations refusing staff and those it is suspended in.
+      if (type !== "service") {
         for (const organization of page.refused_organizations) {
           refused.add(organization.node_id);
         }
@@ -1726,11 +1754,18 @@ export class LocalAuthorizer {
       if (held) {
         this.stats.grantNotModified += 1;
 
-        return this.keepGrants(key, held.holdings, held.etag, stillCurrent);
+        return this.keepGrants(
+          type,
+          key,
+          held.holdings,
+          held.etag,
+          stillCurrent,
+        );
       }
 
       // A `304` to a request that carried no validator has nothing to keep.
       return this.keepGrants(
+        type,
         key,
         { roots: new Map(), denies, refused },
         null,
@@ -1782,6 +1817,7 @@ export class LocalAuthorizer {
     }
 
     return this.keepGrants(
+      type,
       key,
       { roots, denies, refused },
       first.etag,
@@ -1792,9 +1828,10 @@ export class LocalAuthorizer {
   /**
    * Hold a subject's grants until the TTL, or until the nearest window edge
    * still ahead when that comes sooner, so a grant takes effect or ends on
-   * time.
+   * time. An AI agent's are held no longer than {@link AGENT_TTL_MS}.
    */
   private keepGrants(
+    type: PrincipalType,
     key: string,
     holdings: Holdings,
     etag: string | null,
@@ -1808,7 +1845,13 @@ export class LocalAuthorizer {
       this.grants.set(key, {
         holdings,
         etag,
-        expiresAt: Math.min(now + this.ttlMs, nextWindowEdge(holdings, now)),
+        expiresAt: Math.min(
+          now +
+            (type === "agent"
+              ? Math.min(this.ttlMs, AGENT_TTL_MS)
+              : this.ttlMs),
+          nextWindowEdge(holdings, now),
+        ),
       });
     }
 

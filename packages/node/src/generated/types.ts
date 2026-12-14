@@ -97,7 +97,7 @@ export interface paths {
         put?: never;
         /**
          * Evaluate authorization
-         * @description Evaluates whether a target identity (`identity_id`) holds a `permission`, returning a boolean decision plus the `scope_evaluated`, `effective_node_id`, `granting_roles`, and any `denial_reason`. With `scope: node` the engine walks the node's hierarchy lineage so a permission granted on an ancestor is inherited at `node_id`; `scope: app_wide` answers the coarse 'anywhere in the Application' question (returns `effective_node_id: null`) and must never be used for resource-scoped enforcement. Scoped API keys must carry the evaluate scope or the call returns `403`. Rate-limited to 1000 requests/minute.
+         * @description Evaluates whether a target identity (`identity_id`) or AI agent (`agent_id`) holds a `permission`, returning a boolean decision plus who was evaluated (`principal_type`), the `scope_evaluated`, `effective_node_id`, `granting_roles`, and any `denial_reason`. Send exactly one of `identity_id` and `agent_id`: both or neither is refused with `400`. To check a token an AI agent obtained for a person, send the person as `identity_id` and the agent as `acting_agent_id`: the check passes only when both hold the permission there. The person is decided first, and when refused their answer stands (`refused_by: identity`, `acting_agent_allowed: null`); otherwise the agent is decided by its own rules, and when it refuses the answer is `allowed: false` with `acting_agent_allowed: false`, `refused_by: agent` and the agent's reason (`ACTING_AGENT_NOT_GRANTED`, `AGENT_INACTIVE`, `AGENT_NOT_ENV_MEMBER`, `AGENT_SUSPENDED_IN_ENVIRONMENT`, `AGENT_SUSPENDED_IN_ORGANIZATION`, `STAFF_ENTRY_REFUSED`, or `DENIED` with its `deny_id`). An id that is no agent of the Account is answered as an agent that cannot act, never with `404`. `acting_agent_id` without `identity_id` or beside `agent_id` is refused with `400`. An agent's roles count only while the agent is active (`AGENT_INACTIVE` otherwise), a member of the Environment (`AGENT_NOT_ENV_MEMBER`) not suspended there (`AGENT_SUSPENDED_IN_ENVIRONMENT`), and nowhere inside an organization it is suspended in (`AGENT_SUSPENDED_IN_ORGANIZATION`, naming the organization in `effective_node_id`), and a deny on a role it holds refuses it as it refuses a person, as does an organization that refuses staff (`STAFF_ENTRY_REFUSED`: the agent's role at the Environment root grants nothing inside it). With `scope: node` the engine walks the node's hierarchy lineage so a permission granted on an ancestor is inherited at `node_id`; `scope: app_wide` answers the coarse 'anywhere in the Application' question (returns `effective_node_id: null`) and must never be used for resource-scoped enforcement. Scoped API keys must carry the evaluate scope or the call returns `403`. Rate-limited to 1000 requests/minute.
          */
         post: operations["ApiPermissionsController_evaluate"];
         delete?: never;
@@ -117,7 +117,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk evaluate authorization
-         * @description Evaluates up to 100 permission checks in a single request (more is refused with `400`), returning a `{ items }` array of decisions in the same order as the input `checks`, each with the same shape as the single evaluate endpoint. Every check is resolved independently against its own `identity_id`, `permission`, and `scope` (`node` lineage walk or `app_wide`). Scoped API keys must carry the evaluate scope (`403` otherwise). Rate-limited to 500 requests/minute.
+         * @description Evaluates up to 100 permission checks in a single request (more is refused with `400`), returning a `{ items }` array of decisions in the same order as the input `checks`, each with the same shape as the single evaluate endpoint. Every check is resolved independently against its own `identity_id` or `agent_id` (exactly one of the two), `permission`, and `scope` (`node` lineage walk or `app_wide`), and a check may name the AI agent acting for its identity (`acting_agent_id`) exactly as on the single evaluate endpoint. Scoped API keys must carry the evaluate scope (`403` otherwise). Rate-limited to 500 requests/minute.
          */
         post: operations["ApiPermissionsController_evaluateBulk"];
         delete?: never;
@@ -137,7 +137,7 @@ export interface paths {
         put?: never;
         /**
          * Explain a node-scoped authorization decision
-         * @description Returns a full authorization trace explaining why an identity is or isn't granted a `permission` at a `node_id`. In addition to the verdict (copied verbatim from the evaluate engine), the response includes the resolved `lineage` from the node up its ancestors, each node's role assignments, and which assignments actually grant the permission — useful for debugging inherited access. An assignment that does not count is listed with its `not_in_effect_reason`, `staff_entry_refused` for one at the Environment root read inside an organization that refuses staff. Returns `404` when the identity or node cannot be found; scoped API keys must carry the evaluate scope (`403`). The trace names who holds which roles, so an admin's token also needs `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 200 requests/minute.
+         * @description Returns a full authorization trace explaining why an identity (`identity_id`) or an AI agent (`agent_id`, in its place: exactly one of the two) is or isn't granted a `permission` at a `node_id`. An agent's assignments are listed with `agent_inactive` while the agent is not active or not an active member of the Environment, and with `agent_suspended_in_organization` on a lineage through an organization the agent is suspended in. With `identity_id` and `acting_agent_id` together it explains a person an AI agent acts for: the trace is the person's own, `acting_agent` holds the agent's verdict and its own lineage of assignments, and `refused_by` says which of the two refuses the check (`identity`, `agent`, or `null` when both allow it); `acting_agent_id` without `identity_id` or beside `agent_id` is refused with `400`. In addition to the verdict (copied verbatim from the evaluate engine), the response includes the resolved `lineage` from the node up its ancestors, each node's role assignments, and which assignments actually grant the permission, useful for debugging inherited access. An assignment that does not count is listed with its `not_in_effect_reason`, `staff_entry_refused` for one at the Environment root read inside an organization that refuses staff. Returns `404` when the identity or node cannot be found; scoped API keys must carry the evaluate scope (`403`). The trace names who holds which roles, so an admin's token also needs `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 200 requests/minute.
          */
         post: operations["ApiPermissionsController_explain"];
         delete?: never;
@@ -883,7 +883,7 @@ export interface paths {
         };
         /**
          * List who holds a permission at a node
-         * @description Who holds `permission` at the node now, directly or by inheritance: one row per assignment on the node's lineage that grants it, with the identity, the role, the node it was granted at (`granted_at`), `access_type` (`direct` at the node itself) and the window. A person holding it through two roles appears twice. The rules are `evaluate`'s: an active identity in the Environment, an enabled role carrying the key, the assignment's window open, and inside an organization an active membership there; every identity listed is one `evaluate` allows at the node. Supports filtering by `q`, `role_id` and `access_type`, sorting by `name`, `role` or `access_type` (name by default), and paging. Gated by `hierarchy.view` on the node and `identity.view`, since it names the Environment's people (an admin in a production Environment also needs `production_identities.access`). Returns `404` when the node is not found in this Environment.
+         * @description Who holds `permission` at the node now, directly or by inheritance: one row per assignment on the node's lineage that grants it, with its holder, the role, the node it was granted at (`granted_at`), `access_type` (`direct` at the node itself) and the window. A holder is a person or an AI agent: `holder_type` says which, and exactly one of `identity` and `agent` is set on a row. A holder with it through two roles appears twice. The rules are `evaluate`'s: an active identity in the Environment, or an active agent that is an active member of it, an enabled role carrying the key, the assignment's window open, and for a person inside an organization an active membership there; every holder listed is one `evaluate` allows at the node. `q` searches a person's name and email and an agent's name. Supports filtering by `q`, `role_id` and `access_type`, sorting by `name`, `role` or `access_type` (name by default), and paging. Gated by `hierarchy.view` on the node and `identity.view`, since it names the Environment's people (an admin in a production Environment also needs `production_identities.access`). Returns `404` when the node is not found in this Environment.
          */
         get: operations["ApiNodesController_listHolders"];
         put?: never;
@@ -923,7 +923,7 @@ export interface paths {
         };
         /**
          * What the caller administers in an organization
-         * @description The authority read a customer's admin screen renders from: whether the caller holds `canopy:organization.manage` at the organization node (`administers_organization`), the topmost nodes where they hold `canopy:access.manage` inside it (`access_roots`, each with its name, type and the path of names from the organization down to it; the organization node itself when they administer the organization), the same for `canopy:structure.manage` (`structure_roots`, which may create, rename, move and delete what is beneath them; empty without a hierarchy), the organization node in `roles_roots` when they may shape the organization's own roles (`canopy:roles.manage` there, or administering the organization), and whether the Environment's schema allows nodes beneath an organization (`has_hierarchy`). Computed from assignments at or beneath the organization node only, so a role held above every organization does not count. The developer's key answers as administering the whole organization. Refused with `403` for a caller holding nothing inside the organization.
+         * @description The authority read a customer's admin screen renders from: whether the caller holds `canopy:organization.manage` at the organization node (`administers_organization`), the topmost nodes where they hold `canopy:access.manage` inside it (`access_roots`, each with its name, type and the path of names from the organization down to it; the organization node itself when they administer the organization), the same for `canopy:structure.manage` (`structure_roots`, which may create, rename, move and delete what is beneath them; empty without a hierarchy), the organization node in `roles_roots` when they may shape the organization's own roles (`canopy:roles.manage` there, or administering the organization), whether the Environment's schema allows nodes beneath an organization (`has_hierarchy`), and whether the caller may read the organization's AI agents (`reads_agents`) and suspend and resume them there (`suspends_agents`), answered by the same check the agent routes make. Computed from assignments at or beneath the organization node only, so a role held above every organization does not count. The developer's key answers as administering the whole organization. Refused with `403` for a caller holding nothing inside the organization.
          */
         get: operations["ApiOrganizationAccessController_me"];
         put?: never;
@@ -983,7 +983,7 @@ export interface paths {
         };
         /**
          * List who holds a permission at a node in the organization
-         * @description Who holds the permission at the node now, directly or inherited from a node above it: one row per assignment that grants it, with the identity, the role, where it was granted (`granted_at`), `access_type` and the window. The rules are `evaluate`'s, so a disabled role, a closed window or an ended membership in the organization grants nothing and is left out. Supports filtering by `q`, `role_id` and `access_type`, sorting by `name`, `role` or `access_type`, and paging. Requires the same as the node access listing.
+         * @description Who holds the permission at the node now, directly or inherited from a node above it: one row per assignment that grants it, with its holder (a person in `identity` or an AI agent in `agent`, as `holder_type` says), the role, where it was granted (`granted_at`), `access_type` and the window. The rules are `evaluate`'s, so a disabled role, a closed window, an ended membership in the organization or an agent that is not active in the Environment grants nothing and is left out. Supports filtering by `q`, `role_id` and `access_type`, sorting by `name`, `role` or `access_type`, and paging. Requires the same as the node access listing.
          */
         get: operations["ApiOrganizationAccessController_listHolders"];
         put?: never;
@@ -1321,7 +1321,7 @@ export interface paths {
         head?: never;
         /**
          * Update an organization's authentication policy
-         * @description Sets the organization's own authentication policy. A field set to `null` inherits the Environment again. The policy can only tighten the Environment's settings: `mfa_required` can be true where the Environment leaves MFA optional, `mfa_factor_allowlist` must be a subset of the Environment's, `mfa_after_sso` can be `require` where the Environment exempts, and `require_sso` refuses password and code logins for members. Turning `require_sso` on needs an active SSO connection bound to the organization and a verified domain, since members are sent to single sign-on and found by their email's domain; without both it returns `409` (`organization.sso_requirement_not_ready`). `staff_entry` is the organization's own decision: `refused` turns away the Environment's staff (a role at the Environment root), records each attempt, ends the sessions staff have inside at their next refresh, and refuses every permission check inside the organization that only a role at the Environment root would allow (`STAFF_ENTRY_REFUSED`), for every identity, members included; a change of it also emits `organization.staff_entry.changed`. Returns `400` (`organization.policy_loosens`) when a value would loosen the Environment, `409` when `If-Match` does not match the policy version. Requires the `hierarchy.manage` permission at the organization and emits `organization.policy.updated`.
+         * @description Sets the organization's own authentication policy. A field set to `null` inherits the Environment again. The policy can only tighten the Environment's settings: `mfa_required` can be true where the Environment leaves MFA optional, `mfa_factor_allowlist` must be a subset of the Environment's, `mfa_after_sso` can be `require` where the Environment exempts, and `require_sso` refuses password and code logins for members. Turning `require_sso` on needs an active SSO connection bound to the organization and a verified domain, since members are sent to single sign-on and found by their email's domain; without both it returns `409` (`organization.sso_requirement_not_ready`). `staff_entry` is the organization's own decision: `refused` turns away the Environment's staff (a role at the Environment root), records each attempt, ends the sessions staff have inside at their next refresh, and refuses every permission check inside the organization that only a role at the Environment root would allow (`STAFF_ENTRY_REFUSED`), for every identity, members included, and for every AI agent; a change of it also emits `organization.staff_entry.changed`. Returns `400` (`organization.policy_loosens`) when a value would loosen the Environment, `409` when `If-Match` does not match the policy version. Requires the `hierarchy.manage` permission at the organization and emits `organization.policy.updated`.
          */
         patch: operations["ApiOrganizationsController_updatePolicy"];
         trace?: never;
@@ -1514,6 +1514,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/{id}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the agents in an organization
+         * @description Returns a page of the AI agents that reach into the organization: each holding a role in effect there (an active role, its window open, granted at the organization, beneath it, or above it unless the organization's policy refuses the Environment's staff), or suspended in it. Each carries its `description`, where it stands here (`organization_status`: `active`; `suspended_here` while only the organization's own administrators have suspended it here; `stopped_by_provider` while the developer has stopped it as a whole, in this Environment or on their side of a suspend here, whether or not the administrators have too), when it last acted here (`last_active_at`: the latest token it obtained to act for a person signed in to the organization, null when none within the audit log's retention), whether it is stopped here now (`stopped`) and at which level (`stopped_at`: `agent` when suspended as a whole, `environment` when suspended in this Environment, `organization` when suspended in this organization by either side), and the suspends standing in this organization, both sides'. `q` searches names, `status` keeps one `organization_status`, and `sort_by` orders by `name` (the default, A to Z) or `last_active` (agents that never acted here last, in either `order`), then by id. Never an agent's owners, credentials, other organizations or Environments. Allowed to the developer, holding both `hierarchy.view` at the organization and `agent.view` (an API key names both scopes, which only an account key can; a Console user holds the covering capabilities), and to the organization's own administrator (`canopy:organization.manage` there). A person's name in `suspended_by.label` is null in a production Environment for a reader who may not see its people, and such a reader's `last_active_at` leaves out the tokens obtained for a person.
+         */
+        get: operations["ApiOrganizationsController_listAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{id}/agents/{agentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an agent in an organization
+         * @description Returns one AI agent that reaches into the organization, as the organization's agent list shows it: its `description`, `organization_status`, `last_active_at`, the level it is stopped at and the suspends standing here. Never its owners, credentials, other organizations or Environments. An agent that does not reach into the organization answers `404`, as one that does not exist. Allowed as the organization's agent list is: the developer, holding `hierarchy.view` at the organization and `agent.view`, and the organization's own administrator.
+         */
+        get: operations["ApiOrganizationsController_getAgent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{id}/agents/{agentId}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's roles in an organization
+         * @description Returns a page of the roles an AI agent holds that are in effect in the organization (an active role, its window open), by role name, then assignment id: each with the role's `id`, `name` and `description`, the window (`effective_from`, `effective_to`) and where it applies. A role granted at the organization or at a node inside it is `direct` and names that node in `node`; one granted above the organization is `inherited`, applies everywhere inside it, and names no node (`node` is null), as the structure above an organization is the developer's. A grant from above is left out where the organization's policy refuses the Environment's staff, since it grants nothing there. Whether the agent itself is stopped here is the agent's `organization_status`. Read only. An agent that does not reach into the organization answers `404`. Allowed as the organization's agent list is: the developer, holding `hierarchy.view` at the organization and `agent.view`, and the organization's own administrator. Paged with `page` and `take`, in a fixed order.
+         */
+        get: operations["ApiOrganizationsController_listAgentAssignments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{id}/agents/{agentId}/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's activity
+         * @description Returns a page of an AI agent's activity in the organization, newest first: the audit entries naming the agent that are stamped with this organization, and no other: its exchanges for a member signed in to it, and refusals of them; its suspends and resumes here; the roles it holds here. Its sign-ins for itself and exchanges for a person signed in elsewhere are not listed. `kind`, `from`, `to` and `search` narrow as on the agent's own activity. Each entry says what happened and when, its `outcome` and a refusal's `reason`, the member (`person`) and who made a change (`actor`: the organization's administrator by name, the developer as `developer`, named only to a reader on the developer's authority); never an Environment, Application or other organization's id, an address or a raw record. For an agent that reaches into the organization, as its agent list reads it; any other answers `404`. Allowed as the organization's agent list is: the developer, holding `hierarchy.view` at the organization and `agent.view`, and the organization's own administrator. A reader without `production_identities.access` gets no entry carrying a person in a production Environment. Cursor-paginated as `{ items, pagination: { next_cursor } }` with `limit` 1 to 200 (default 50).
+         */
+        get: operations["ApiOrganizationsController_listAgentActivity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{id}/agents/{agentId}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the people an agent acted for
+         * @description Returns a page of the organization's members an AI agent acted for while they were signed in to it: one row per person with `first_at`, `last_at` and `count`, the person's `email` (null once erased or removed), and the organization's Environment as `environment_id`, `environment_name` and `application_name`. Sorts by `last_at` (the default, newest first), `first_at` or `count`, then by person; `search` (up to 200 characters) narrows to the members whose first name, last name or email contains it, ignoring case, and never matches an erased or removed person. `retention_days` beside the page is the period the figures cover, the Account's audit retention, null when rows are kept without limit. For an agent that reaches into the organization; any other answers `404`. Allowed as the organization's agent list is: the developer, holding `hierarchy.view` at the organization and `agent.view`, and the organization's own administrator; an administrator's token also needs `production_identities.access` in a production Environment.
+         */
+        get: operations["ApiOrganizationsController_listAgentPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{id}/agents/{agentId}/suspension": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Suspend an agent in this organization
+         * @description Suspends an AI agent of this Environment in the organization. The side is the authority that admitted the caller: `developer` for the developer, who must hold both `hierarchy.manage` at the organization and `agent.manage`, the key the agent's own suspend route requires (an API key names both scopes, which only an account key can; a Console user holds the covering capabilities), `organization_admin` for the organization's own administrator (`canopy:organization.manage` there). While either side's suspend stands, the agent is refused at the organization and every node beneath it (`AGENT_SUSPENDED_IN_ORGANIZATION`), cannot exchange a token for a person signed in to it, and its grants read lists the organization in `refused_organizations`. Its roles stay. Idempotent: the caller's side's suspend already standing is answered as it is, with nothing written.
+         */
+        put: operations["ApiOrganizationsController_suspendAgent"];
+        post?: never;
+        /**
+         * Lift this side's suspend of an agent in this organization
+         * @description Lifts the caller's side's suspend of an AI agent in the organization: the developer's for the developer (holding both `hierarchy.manage` at the organization and `agent.manage`), the organization administrator's for the administrator. Each side lifts only its own: with only the other side's suspend standing this is refused with `403` (`agent.organization_suspension.other_side`, the message saying whose it is) whatever the caller holds, and with both standing the agent stays stopped until the other is lifted too. Responds `204 No Content`.
+         */
+        delete: operations["ApiOrganizationsController_resumeAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/{id}/members/{identityId}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the agents that acted for a person
+         * @description Returns a page of the AI agents that acted for this member while they were signed in to the organization: one row per agent with its `name` and current `status` (a deleted agent keeps the name its entries carry, `deleted: true`), `organization_status`, where it stands in the organization now as the organization's agent list says (`active`, `suspended_here` or `stopped_by_provider`; null for an agent deleted or no longer reaching into the organization), `first_at`, `last_at` and `count`. Sorts by `last_at` (the default, newest first), `first_at` or `count`. `retention_days` beside the page is the period the figures cover, the Account's audit retention, null when rows are kept without limit. Allowed as the organization's agent list is: the developer, holding `hierarchy.view` at the organization and `agent.view`, and the organization's own administrator; an administrator's token also needs `production_identities.access` in a production Environment. `404` when the person is not an active member.
+         */
+        get: operations["ApiOrganizationsController_listMemberAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/{id}/members": {
         parameters: {
             query?: never;
@@ -1523,7 +1667,7 @@ export interface paths {
         };
         /**
          * List an organization's members
-         * @description Lists the organization's members: each row is the membership (its `status`, `source` and `joined_at`), the member's identity, and `roles`, every role assignment the member holds in the organization, at its node and beneath, with the node and the effective window. Active members by default; `status=deactivated` lists those who left and `status=all` both. Paginated; `q` searches name and email, `role_id` keeps members holding that role anywhere in the organization. Requires the `rbac.view_assignments` permission at the organization.
+         * @description Lists the organization's members: each row is the membership (its `status`, `source` and `joined_at`), the member's identity, `roles`, every role assignment the member holds in the organization, at its node and beneath, with the node and the effective window, and `mfa_enrolled`, whether the member holds a second factor, counted as `GET /api/v1/identities/{id}/auth-state` counts it. Active members by default; `status=deactivated` lists those who left and `status=all` both. Paginated; `q` searches name and email, `role_id` keeps members holding that role anywhere in the organization. Requires the `rbac.view_assignments` permission at the organization.
          */
         get: operations["ApiOrganizationsController_listMembers"];
         put?: never;
@@ -1545,7 +1689,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get one member of an organization
+         * @description Returns one membership of the organization, by the member's identity id: the row the member list shows (the identity, the membership's `status`, `source` and `joined_at`, every role the member holds in the organization and `mfa_enrolled`), a former member's included, and how they can sign in: `password_set`, whether they have a password; `social_links`, the social provider accounts they sign in with; `sso_linked`, whether their identity holds a federated subject on an SSO connection; `sso_linked_to_organization`, whether that connection is the one bound to this organization (another connection is never named); `last_sso_login_at`, when they last signed in through single sign-on, null when never; and `passkey_count`, how many passkeys they registered. `404` when the identity has never been a member of the organization. Requires the `rbac.view_assignments` permission at the organization, as the member list does, or the organization's own administrator (`canopy:organization.manage` there, or `canopy:access.manage` at it).
+         */
+        get: operations["ApiOrganizationsController_getMember"];
         put?: never;
         post?: never;
         /**
@@ -2671,7 +2819,7 @@ export interface paths {
         };
         /**
          * Poll the permission-relevant change feed
-         * @description Forward, cursor-paginated catch-up feed of permission- and identity-relevant changes (role assignments, roles, permissions, hierarchy, membership, identity lifecycle, session revocation) — the pull complement to webhooks. Events are returned oldest-first as `{ id, event, data }`, byte-identical to the webhook delivery body so the same handler can process pushed and replayed events. Store `pagination.next_cursor` and pass it back as `?cursor=` to resume; an empty page echoes your cursor so you can keep polling. Account scope comes from the API-key / JWT principal; an env-pinned key only ever sees its own Application/Environment. Replay reaches only as far back as audit rows are retained.
+         * @description Forward, cursor-paginated catch-up feed of permission- and identity-relevant changes (role assignments, roles, permissions, hierarchy, membership, identity lifecycle, session revocation) — the pull complement to webhooks. Events are returned oldest-first as `{ id, event, data }`, byte-identical to the webhook delivery body so the same handler can process pushed and replayed events. Store `pagination.next_cursor` and pass it back as `?cursor=` to resume; an empty page echoes your cursor so you can keep polling. Every read is for one Environment: an Environment key's own, the one an account key names in `X-Canopy-Environment`, or the Application's default Environment for an administrator's token. It serves what that Environment's webhook subscription receives: the changes recorded in the Environment, and the Account-level changes that name it (an identity deactivated or erased at the Account, a whole AI agent suspended or resumed), merged in one order. Each event reads as that Environment's delivery: its `environment_id` and `application_id`, and no `metadata.environment_ids`, so it never names another Environment. Replay reaches only as far back as audit rows are retained.
          */
         get: operations["ApiChangesController_query"];
         put?: never;
@@ -3228,7 +3376,7 @@ export interface paths {
         get?: never;
         /**
          * Switch the Environment's organizations container on or off
-         * @description Switches the organizations container of the request's Environment on or off with `{ enabled }`. The container is independent of the access model: a flat Environment holds one membership role per identity per organization, a hierarchy Environment hangs its tree beneath each organization. Enabling needs a plan that includes organizations (`403 plan_feature_unavailable` otherwise, asked before the checks that follow), and reserves the tier directly under the root for organizations, so it returns `409` while nodes already sit there (revert to flat first) and `400` while a hierarchy schema is not rooted at `organization`. Disabling returns `409` while organizations remain (delete them first) or while a hierarchy schema is configured (revert to flat first). A no-op when the setting is unchanged. Emits `environment.organizations_enabled` or `environment.organizations_disabled`.
+         * @description Switches the organizations container of the request's Environment on or off with `{ enabled }`. The container is independent of the access model: a flat Environment holds one membership role per identity per organization, a hierarchy Environment hangs its tree beneath each organization. Enabling needs a plan that includes organizations (`403 plan_feature_unavailable` otherwise, asked before the checks that follow), and reserves the tier directly under the root for organizations, so it returns `409` while nodes already sit there (revert to flat first) and `400` while a hierarchy schema is not rooted at `organization`. Disabling returns `409` while organizations remain (delete them first) or while a hierarchy schema is configured (revert to flat first); it also turns `organizations_create_on_signup` and `organizations_membership_required` off in the same write, since neither works without organizations, and `environment.organizations_disabled` names in `settings_turned_off` the ones that were on. A no-op when the setting is unchanged. Emits `environment.organizations_enabled` or `environment.organizations_disabled`.
          */
         put: operations["ApiAccessModelController_setOrganizations"];
         post?: never;
@@ -4169,7 +4317,7 @@ export interface paths {
         head?: never;
         /**
          * Update OAuth client
-         * @description Updates an OAuth client's mutable fields (`name`, `redirect_uris`, `post_logout_redirect_uris`, `backchannel_logout_uri`, `scopes`, `is_active`, `invite_redirect_url`, `initiate_login_uri`, and for a web client `branding`, the settings it carries over its Environment's branding; for a machine client `allowed_audiences` and `token_exchange`, which adds or removes the token-exchange grant in its `grant_types`), scoped to the current Environment. `id` in the path is the client's `client_id`, not the `id` field of a client response, which answers `404` here. A `scopes` value outside `openid`, `profile`, `email`, `org` and `permissions` is refused with `400` (`oauth.client_scope_unknown`). Returns the updated client, or `404` when the client is not found in this Environment. Send `If-Match` with the client's `version` to refuse a stale write (`409 version_mismatch`). Setting a `branding` value answers `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization, `400` (`oauth.machine_client_branding_invalid`) on a machine client, `400` (`oauth.client_page_template_invalid`) for `page_template` or `page_template_sources`, and `400` (`oauth.client_signup_fields_invalid`) for `signup_fields` or the wording of a sign-up field, all of which belong to the Environment; returning one to the Environment's with `null` is always allowed. The secret is not rotated here.
+         * @description Updates an OAuth client's mutable fields (`name`, `redirect_uris`, `post_logout_redirect_uris`, `backchannel_logout_uri`, `scopes`, `is_active`, `invite_redirect_url`, `initiate_login_uri`, and for a web client `branding`, the settings it carries over its Environment's branding; for a machine client `allowed_audiences`), scoped to the current Environment. `id` in the path is the client's `client_id`, not the `id` field of a client response, which answers `404` here. A `scopes` value outside `openid`, `profile`, `email`, `org` and `permissions` is refused with `400` (`oauth.client_scope_unknown`). Returns the updated client, or `404` when the client is not found in this Environment. Send `If-Match` with the client's `version` to refuse a stale write (`409 version_mismatch`). Setting a `branding` value answers `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization, `400` (`oauth.machine_client_branding_invalid`) on a machine client, `400` (`oauth.client_page_template_invalid`) for `page_template` or `page_template_sources`, and `400` (`oauth.client_signup_fields_invalid`) for `signup_fields` or the wording of a sign-up field, all of which belong to the Environment; returning one to the Environment's with `null` is always allowed. The secret is not rotated here.
          */
         patch: operations["ApiOAuthClientsController_update"];
         trace?: never;
@@ -4251,7 +4399,7 @@ export interface paths {
         };
         /**
          * Get where a machine client holds each permission
-         * @description Returns one page of where the machine client holds each permission: `(permission, node_id)` pairs at the nodes its active roles were granted at, not expanded through descendants, with `model_version` beside the page so an SDK can cache and evaluate locally. `id` is the client's `client_id`, the `sub` of its tokens. A deactivated client answers an empty page. `include=windows` returns every assignment with its window instead of only those in effect now. `refused_organizations` is always empty: an organization refusing staff refuses people, not the developer's machine clients.
+         * @description Returns one page of where the machine client holds each permission: `(permission, node_id)` pairs at the nodes its active roles were granted at, not expanded through descendants, with `model_version` beside the page so an SDK can cache and evaluate locally. `id` is the client's `client_id`, the `sub` of its tokens. A deactivated client answers an empty page. `include=windows` returns every assignment with its window instead of only those in effect now. `refused_organizations` is always empty: an organization refusing staff refuses people and AI agents, not the developer's machine clients.
          */
         get: operations["ApiOAuthClientsController_getGrants"];
         put?: never;
@@ -4486,6 +4634,354 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List agents
+         * @description Returns a page of the Account's agents, each with its owners and the Environments it works in. `q` searches names; `status`, `environment_id` and `has_owner` narrow the list, and `has_owner=false` finds the agents nobody answers for. Sorts by `name` (the default, A to Z) or `created`. Account-level: requires the `agent.view` scope, which only an account API key or an administrator holds.
+         */
+        get: operations["ApiAgentsController_list"];
+        put?: never;
+        /**
+         * Create an agent
+         * @description Creates an agent on the Account. `name` is trimmed and must be unique within the Account whatever its case. `owner_user_ids` names the owners, each an active member of the Account: exactly those become the owners, and an empty list means none. With it omitted, a user creating the agent becomes its one owner, and an agent created with an API key has none. With `environment_id`, the agent is added to that Environment in the same request. Refused with `409` when another agent of the Account has the name. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        post: operations["ApiAgentsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count agents
+         * @description Returns how many agents the Account has: `total`, `active`, `suspended`, and `without_owner` for those with no owner. Account-level: requires the `agent.view` scope, which only an account API key or an administrator holds.
+         */
+        get: operations["ApiAgentsController_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an agent
+         * @description Returns one agent by `id`, with its owners, the Environments it works in and who created it. `created_by.label` is the creating user's name or the creating key's name, and null once that user or key is gone. Account-level: requires the `agent.view` scope, which only an account API key or an administrator holds.
+         */
+        get: operations["ApiAgentsController_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an agent
+         * @description Deletes an agent by `id`, with its owners list, its Environment memberships and every role assignment it holds. It cannot be undone. Responds `204 No Content`. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        delete: operations["ApiAgentsController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an agent
+         * @description Changes an agent's `name`, `description` or both; a field left out stays as it is, and a `description` of `null` clears it. Send the agent's `version` as `If-Match` to refuse an update made over a newer change (`409`, `version_mismatch`). Refused with `409` when another agent of the Account has the new name. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        patch: operations["ApiAgentsController_update"];
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/owners": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an owner to an agent
+         * @description Adds a user to an agent's owners. The user must be an active member of the Account. Refused with `409` when the user is already an owner. Returns the agent as it now stands. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        post: operations["ApiAgentsController_addOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/owners/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an owner from an agent
+         * @description Removes a user from an agent's owners. An agent may be left with no owner. Returns `404` when the user is not an owner of the agent. Responds `204 No Content`. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        delete: operations["ApiAgentsController_removeOwner"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/environment-memberships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add an agent to an Environment
+         * @description Adds an agent to an Environment of the Account. Refused with `409` when the agent is already in the Environment. Returns the agent as it now stands. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        post: operations["ApiAgentsController_addEnvironmentMembership"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/environment-memberships/{envId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an agent from an Environment
+         * @description Removes an agent from an Environment, and with it every role assignment the agent holds there: an agent holds roles only in an Environment it is a member of. Returns `404` when the agent is not in the Environment. Responds `204 No Content`. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        delete: operations["ApiAgentsController_removeEnvironmentMembership"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's credentials
+         * @description Returns a page of the credentials an agent signs in with, oldest first, in every Environment or, with `environment_id`, in one. A credential is a `key` (a public key the agent holds the private half of) or a `secret`; a read never returns the secret or the key itself, only `secret_preview` and the key's `algorithm` and `fingerprint`. Account-level: requires the `agent.view` scope, which only an account API key or an administrator holds.
+         */
+        get: operations["ApiAgentsController_listCredentials"];
+        put?: never;
+        /**
+         * Add a credential to an agent
+         * @description Adds a credential to an agent in an Environment it is a member of. A `key` takes `public_key`, a PEM public key that is RSA of 2048 to 8192 bits (signed with `RS256`) or EC on P-256 (`ES256`); a private key is refused and never stored. A `secret` takes no `public_key`: Canopy creates the secret and returns it in `secret` in this response only, so store it now. `expires_at`, when sent, must be in the future. An agent holds at most 5 credentials in one Environment, expired ones included, and the sixth is refused with `409`. The agent signs in with the credential at `POST /oauth/token` with the `client_credentials` grant. Supports `Idempotency-Key` for safe retries: a retry carrying the same key within 24 hours replays this response, the same `secret` included, and is the one exception to the secret being returned once. Limited to 20 requests a minute per caller. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        post: operations["ApiAgentsController_addCredential"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/credentials/{credentialId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a credential from an agent
+         * @description Removes a credential from an agent. It signs in nowhere from then on; a token it already obtained lasts until it expires. Returns `404` when the agent has no such credential. Responds `204 No Content`. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        delete: operations["ApiAgentsController_removeCredential"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Suspend or resume an agent
+         * @description Suspends or resumes the whole agent. `status: suspended` stops it everywhere at once: it is refused tokens (sign-in and exchange) and every permission check (`AGENT_INACTIVE`), and its grants read is empty. Nothing is taken away: its roles, credentials, owners and memberships stay, and `status: active` resumes it exactly as it was. The agent records who suspended it and when (`suspended_by`, `suspended_at`), cleared on resume. Either side may resume the other's: a suspend made in the Console, in the Workspace or with an API key is lifted by any of them. Send the agent's `version` as `If-Match` to refuse a change made over a newer one (`409`, `version_mismatch`); a status the agent already has is refused with `409` (`agent.status_unchanged`). Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        patch: operations["ApiAgentsController_setStatus"];
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/environment-memberships/{envId}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Suspend or resume an agent in an Environment
+         * @description Suspends or resumes the agent in one Environment it is a member of, whatever its status elsewhere. Suspended there, it is refused tokens for that Environment's credentials and every permission check in it (`AGENT_SUSPENDED_IN_ENVIRONMENT`), and its grants read there is empty, while it keeps working in its other Environments. Its roles, credentials and membership stay, and `status: active` resumes it exactly as it was. The membership records who suspended it and when, cleared on resume. Send the membership's `version` (the Environment's entry in `environments`) as `If-Match` to refuse a change made over a newer one (`409`, `version_mismatch`); a status the agent already has there is refused with `409` (`agent.env_membership.status_unchanged`). Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        patch: operations["ApiAgentsController_setEnvironmentStatus"];
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/organization-suspensions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the organizations an agent is suspended in
+         * @description Returns a page of the organizations the agent is suspended in, oldest first, in every Environment it is a member of: one entry per side that suspended it there, the developer's (`side: developer`) and the organization administrator's (`side: organization_admin`). An organization administrator's name in `suspended_by.label` is null for an administrator without `env_identities.view`, and in a production Environment for one without `production_identities.access`; the entry stays. Paged with `page` and `take`, in a fixed order. Account-level: requires the `agent.view` scope, which only an account API key or an administrator holds.
+         */
+        get: operations["ApiAgentsController_listOrganizationSuspensions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/organization-suspensions/{organizationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Suspend an agent in an organization
+         * @description Suspends the agent in one organization on the developer's side. The organization must be a live organization in an Environment the agent is a member of. While a suspend by either side stands, the agent is refused at the organization and every node beneath it (`AGENT_SUSPENDED_IN_ORGANIZATION`), it cannot exchange a token for a person signed in to it (`invalid_grant`), and its grants read lists the organization in `refused_organizations` with no grant root inside it; everywhere else it works as before. Idempotent: a suspend already standing is answered as it is, with nothing written. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        put: operations["ApiAgentsController_suspendInOrganization"];
+        post?: never;
+        /**
+         * Lift a suspend of an agent in an organization
+         * @description Lifts the developer's suspend of the agent in one organization. The organization administrator's suspend, when one stands, is theirs to lift: with only theirs standing this is refused with `403` (`agent.organization_suspension.other_side`), and with both standing the agent stays stopped there until theirs is lifted too. Responds `204 No Content`. Account-level: requires the `agent.manage` scope, which only an account API key or an administrator holds.
+         */
+        delete: operations["ApiAgentsController_resumeInOrganization"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/assignments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List an agent's role assignments
+         * @description Returns one page of the agent's role assignments in the current Environment, each with its role and node, searched by role or node name with `q` and sorted by `role`, `node` or `created` (the default, oldest first). An assignment is listed as it stands, whether or not the agent's roles are in effect now. Environment-level: requires `rbac.view_assignments`, which an Environment API key can hold; the account-only `agent.*` scopes are not asked for.
+         */
+        get: operations["ApiAgentRolesController_listAssignments"];
+        put?: never;
+        /**
+         * Assign a role to an agent at a node
+         * @description Gives the agent `role_id` at `node_id`, optionally for a window (`effective_from`, `effective_to`), through the same grant writer and grant ceiling every assignment passes: the caller must hold `rbac.manage_assignments` at the node and may only grant roles they are allowed to. The agent must be a member of the Environment (`409 agent.role_requires_env_membership`); inside it the agent may hold a role at any node, an organization's included, with no membership of the organization. The role counts only while the agent is active and its membership of the Environment is active, and a role at the Environment root grants nothing inside an organization that refuses staff. Responds `201 Created` with the assignment. Environment-level: requires `rbac.manage_assignments`.
+         */
+        post: operations["ApiAgentRolesController_assignRole"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/assignments/{assignmentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove an agent's assignment
+         * @description Takes one of the agent's assignments away; an assignment held by anyone else reads as `404`. Send `If-Match` with the assignment's `version` to refuse a removal made over a newer change (`409 assignment.version_mismatch`). Responds `204 No Content`. Environment-level: requires `rbac.manage_assignments` at the assignment's node.
+         */
+        delete: operations["ApiAgentRolesController_removeAssignment"];
+        options?: never;
+        head?: never;
+        /**
+         * Change an agent's assignment
+         * @description Changes the role or the window of one of the agent's assignments; an assignment held by anyone else reads as `404`. Send `If-Match` with the assignment's `version` to refuse a stale write (`409 assignment.version_mismatch`). Environment-level: requires `rbac.manage_assignments` at the assignment's node.
+         */
+        patch: operations["ApiAgentRolesController_updateAssignment"];
+        trace?: never;
+    };
+    "/api/v1/agents/{id}/grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get where an agent holds each permission
+         * @description Returns one page of where the agent holds each permission in the current Environment: `(permission, node_id)` pairs at the nodes its active roles were granted at, not expanded through descendants, with `model_version` beside the page so an SDK can cache and evaluate locally. `denies` carries the deny roots that bind the agent, each from a deny on a role it holds: no deny names an agent itself. While the agent is not active, or not an active member of the Environment, the page is empty. `include=windows` returns every assignment with its window instead of only those in effect now. `model_version` 3, sent only for an agent holding a role at the Environment root while an organization of the Environment refuses staff, adds `refused_organizations`: inside each one, a grant root at the Environment root grants nothing, and only grant roots at the organization or beneath it count, as for a person. Send the `ETag` back in `If-None-Match` to be answered `304` while nothing changed. Environment-level: requires `rbac.view_assignments`.
+         */
+        get: operations["ApiAgentRolesController_getGrants"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/subscription": {
         parameters: {
             query?: never;
@@ -4515,7 +5011,7 @@ export interface paths {
         };
         /**
          * Get the Account's current plan usage
-         * @description Returns the Account's current usage for every implemented plan dimension (`dashboard_seats`, `mau`, `m2m_tokens`, `sso_connections`), each entry reporting `limit`, `used`, and `percent` (used/limit capped at 1.0). Dimensions whose producer features have not shipped yet are omitted, so the dashboard renders only what is present. Powers the Billing page usage panel and the per-page soft-cap banners.
+         * @description Returns the Account's current usage for every implemented plan dimension (`dashboard_seats`, `mau`, `m2m_tokens`, `agent_tokens`, `sso_connections`, `organizations`), each entry reporting `limit`, `used`, and `percent` (used/limit capped at 1.0). Dimensions whose producer features have not shipped yet are omitted, so the dashboard renders only what is present. Powers the Billing page usage panel and the per-page soft-cap banners.
          */
         get: operations["ApiBillingController_getUsage"];
         put?: never;
@@ -4688,6 +5184,15 @@ export interface components {
         };
         EvaluateResponseDto: {
             allowed: boolean;
+            /**
+             * @description Whose access the check asked about: `identity` for a person, named in `identity_id`, or `agent` for an AI agent, named in `agent_id`. The other of the two is null.
+             * @enum {string}
+             */
+            principal_type: "identity" | "agent";
+            /** @description The identity evaluated; null when the check named an agent. */
+            identity_id: string | null;
+            /** @description The agent evaluated; null when the check named an identity. */
+            agent_id: string | null;
             permission: string;
             /**
              * @description Echo of the `scope` the caller asked for. `app_wide` answers are 'matched somewhere in the Environment' — never treat them as scoped to a specific node.
@@ -4698,40 +5203,49 @@ export interface components {
             effective_node_id?: string | null;
             /** @description Ids of the roles whose assignments produced a node-scoped allow. Always empty for `scope_evaluated: "app_wide"`, whose answer is not tied to a node, and for a deny. */
             granting_roles: string[];
-            /** @description Why the check was refused: `NO_ROLE_ASSIGNMENT`, `PERMISSION_NOT_GRANTED`, `NODE_SCOPE_VIOLATION`, `ROLE_EXPIRED`, `IDENTITY_INACTIVE`, `IDENTITY_NOT_ENV_MEMBER`, `ORGANIZATION_MEMBERSHIP_INACTIVE` (assignments sit on the lineage inside an organization the identity's membership in is deactivated, so none count), `DENIED` (a deny at the node or above it refuses the permission, whatever grants allow), `STAFF_ENTRY_REFUSED` (the node is inside an organization that refuses staff, and only a role at the Environment root would have allowed the check; `effective_node_id` names the organization), `ACTING_CLIENT_INACTIVE` (`acting_client_id` names no active machine client of this Environment) or `ACTING_CLIENT_NOT_GRANTED` (the identity holds the permission there but the acting client does not). Null on an allow. */
+            /** @description Why the check was refused: `NO_ROLE_ASSIGNMENT`, `PERMISSION_NOT_GRANTED`, `NODE_SCOPE_VIOLATION`, `ROLE_EXPIRED`, `IDENTITY_INACTIVE`, `IDENTITY_NOT_ENV_MEMBER`, `ORGANIZATION_MEMBERSHIP_INACTIVE` (assignments sit on the lineage inside an organization the identity's membership in is deactivated, so none count), `DENIED` (a deny at the node or above it refuses the permission, whatever grants allow), `STAFF_ENTRY_REFUSED` (the node is inside an organization that refuses staff, and only a role at the Environment root would have allowed the check; `effective_node_id` names the organization), `AGENT_INACTIVE` (`agent_id` or `acting_agent_id` names no agent of this Account, or one that is not active), `AGENT_NOT_ENV_MEMBER` (the agent is not a member of this Environment, so its roles are not in effect here), `AGENT_SUSPENDED_IN_ENVIRONMENT` (the agent is a member of this Environment and suspended in it), `AGENT_SUSPENDED_IN_ORGANIZATION` (the node is an organization the agent is suspended in, or sits beneath one; `effective_node_id` names the organization) or `ACTING_AGENT_NOT_GRANTED` (the identity holds the permission there but the agent named in `acting_agent_id` holds no role in effect that grants it there). On a check with `acting_agent_id` that the agent refuses, the reason is the agent's: `ACTING_AGENT_NOT_GRANTED`, `AGENT_INACTIVE`, `AGENT_NOT_ENV_MEMBER`, `AGENT_SUSPENDED_IN_ENVIRONMENT`, `AGENT_SUSPENDED_IN_ORGANIZATION`, `DENIED` (with the deny in `deny_id`) or `STAFF_ENTRY_REFUSED`, and `refused_by` is `agent`. Null on an allow. */
             denial_reason?: string | null;
             /** @description The deny that refused, when `denial_reason` is `DENIED`; null otherwise. */
             deny_id?: string | null;
-            /** @description Whether the acting client holds the permission there, when the check named `acting_client_id`; null otherwise. `allowed` is true only when the identity and the client both allow. */
-            acting_client_allowed?: boolean | null;
+            /** @description Whether the acting agent holds the permission there, when the check named `acting_agent_id` and the identity was allowed; null when the check named no acting agent, and null when the identity was refused, since the agent is then not decided. `allowed` is true only when the identity and the agent both allow. */
+            acting_agent_allowed?: boolean | null;
+            /**
+             * @description Which of the two refused a check that named `acting_agent_id`: `identity` when the identity was refused (`denial_reason` and `deny_id` are then the identity's), `agent` when the identity was allowed and the acting agent was not (they are then the agent's). Null when both allowed, and null on every check that named no acting agent.
+             * @enum {string|null}
+             */
+            refused_by?: "identity" | "agent" | null;
         };
         EvaluatePermissionDto: {
-            /** @description Identity ID (from the `identities` table — the end user being evaluated, not an admin). */
-            identity_id: string;
+            /** @description Identity ID (from the `identities` table: the end user being evaluated, not an admin). Send exactly one of `identity_id` and `agent_id`: both, or neither, is refused with a 400. */
+            identity_id?: string;
+            /** @description Agent ID: the AI agent being evaluated, in place of an identity. Its roles count only while the agent is active and an active member of this Environment. Cannot be sent with `identity_id` or with `acting_agent_id`. */
+            agent_id?: string;
             permission: string;
             /**
-             * @description Required. `node` asks 'does this identity have the permission *at* `node_id`?' (lineage walk). `app_wide` asks the coarse-grained 'does this identity have the permission *anywhere* in the Environment?' question — useful for UI gating, **never** for resource-scoped enforcement. `node` requires `node_id`; `app_wide` forbids it.
+             * @description Required. `node` asks 'does this identity or agent have the permission *at* `node_id`?' (lineage walk). `app_wide` asks the coarse-grained 'does it have the permission *anywhere* in the Environment?' question, useful for UI gating, **never** for resource-scoped enforcement. `node` requires `node_id`; `app_wide` forbids it.
              * @enum {string}
              */
             scope: "node" | "app_wide";
             /** @description Required when `scope` is `node`; must be omitted when `scope` is `app_wide`. */
             node_id?: string;
-            /** @description The `client_id` of the machine client acting for the identity, from a delegated token's `act.sub`. When set, the check allows only when the identity and the client both hold the permission there; `acting_client_allowed` carries the client's half. */
-            acting_client_id?: string;
+            /** @description The id of the AI agent acting for the identity, from a delegated token's `act.sub` when `act.sub_profile` is `ai_agent`. When set, the identity is decided first and its refusal stands; otherwise the agent is decided at the same place for the same permission, by its own rules (active, an active member of this Environment, its roles, the denies on them, and an organization that refuses staff), and the check allows only when both allow. `acting_agent_allowed` carries the agent's half and `refused_by` which of the two refused. Requires `identity_id`; refused with a 400 beside `agent_id`. An id that is no agent of this Account is an agent that cannot act: the check is refused with `AGENT_INACTIVE`, never a 404. */
+            acting_agent_id?: string;
         };
         EvaluateCheckDto: {
-            /** @description Identity ID (from the `identities` table — the end user being evaluated, not an admin). */
-            identity_id: string;
+            /** @description Identity ID (from the `identities` table: the end user being evaluated, not an admin). Send exactly one of `identity_id` and `agent_id`: both, or neither, is refused with a 400. */
+            identity_id?: string;
+            /** @description Agent ID: the AI agent being evaluated, in place of an identity. Its roles count only while the agent is active and an active member of this Environment. Cannot be sent with `identity_id` or with `acting_agent_id`. */
+            agent_id?: string;
             permission: string;
             /**
-             * @description Required. `node` asks 'does this identity have the permission *at* `node_id`?' (lineage walk). `app_wide` asks the coarse-grained 'does this identity have the permission *anywhere* in the Environment?' question — useful for UI gating, **never** for resource-scoped enforcement. `node` requires `node_id`; `app_wide` forbids it.
+             * @description Required. `node` asks 'does this identity or agent have the permission *at* `node_id`?' (lineage walk). `app_wide` asks the coarse-grained 'does it have the permission *anywhere* in the Environment?' question, useful for UI gating, **never** for resource-scoped enforcement. `node` requires `node_id`; `app_wide` forbids it.
              * @enum {string}
              */
             scope: "node" | "app_wide";
             /** @description Required when `scope` is `node`; must be omitted when `scope` is `app_wide`. */
             node_id?: string;
-            /** @description The `client_id` of the machine client acting for the identity, from a delegated token's `act.sub`. When set, the check allows only when the identity and the client both hold the permission there; `acting_client_allowed` carries the client's half. */
-            acting_client_id?: string;
+            /** @description The id of the AI agent acting for the identity, from a delegated token's `act.sub` when `act.sub_profile` is `ai_agent`. When set, the identity is decided first and its refusal stands; otherwise the agent is decided at the same place for the same permission, by its own rules (active, an active member of this Environment, its roles, the denies on them, and an organization that refuses staff), and the check allows only when both allow. `acting_agent_allowed` carries the agent's half and `refused_by` which of the two refused. Requires `identity_id`; refused with a 400 beside `agent_id`. An id that is no agent of this Account is an agent that cannot act: the check is refused with `AGENT_INACTIVE`, never a 404. */
+            acting_agent_id?: string;
         };
         BulkEvaluatePermissionDto: {
             /** @description Between 1 and 100 checks. More is refused with a 400. */
@@ -4744,10 +5258,10 @@ export interface components {
             /** @description Whether the assignment counts right now: within its effective_from/effective_to window, its role active, inside an organization the holder's membership there active, and, at the Environment root, the organization on the lineage admitting staff. An assignment that fails any of these is listed but grants nothing. */
             active: boolean;
             /**
-             * @description Why the assignment grants nothing now, or null when it is `active`: the role is disabled, the membership of its organization has ended, it sits at the Environment root and the organization on the lineage refuses staff, its window has not opened, or it has closed
+             * @description Why the assignment grants nothing now, or null when it is `active`: the role is disabled, the membership of its organization has ended, it sits at the Environment root and the organization on the lineage refuses staff, its window has not opened, it has closed, or (an agent's assignment) the agent is not active or not an active member of the Environment, or the lineage passes through an organization the agent is suspended in
              * @enum {string|null}
              */
-            not_in_effect_reason: "role_inactive" | "membership_inactive" | "staff_entry_refused" | "scheduled" | "expired" | null;
+            not_in_effect_reason: "role_inactive" | "membership_inactive" | "staff_entry_refused" | "scheduled" | "expired" | "agent_inactive" | "agent_suspended_in_organization" | null;
             effective_from?: string | null;
             effective_to?: string | null;
             /** @description Whether the assigned role carries the explained permission. */
@@ -4762,11 +5276,36 @@ export interface components {
             /** @description True for the node the explain was requested at (the deepest). */
             is_target: boolean;
             assignments: components["schemas"]["PermissionTraceAssignmentDto"][];
-            /** @description The denies at this node that refuse the permission to the identity. A deny refuses at its node and everywhere beneath it, so one above the target decides the verdict whatever the assignments grant. */
+            /** @description The denies at this node that refuse the permission to the identity or agent. A deny refuses at its node and everywhere beneath it, so one above the target decides the verdict whatever the assignments grant. */
             deny_ids: string[];
         };
+        ActingAgentTraceDto: {
+            /** @description The acting agent explained. */
+            agent_id: string;
+            /** @description Whether the agent's own roles allow the permission at the node, by the agent's own rules: active, an active member of the Environment, not suspended in an organization the node is in, its roles, the denies on them, and an organization that refuses staff. */
+            allowed: boolean;
+            /** @description Why the agent's own decision refuses, as a check that names the agent alone reports it (`AGENT_INACTIVE`, `AGENT_NOT_ENV_MEMBER`, `AGENT_SUSPENDED_IN_ENVIRONMENT`, `AGENT_SUSPENDED_IN_ORGANIZATION`, `NO_ROLE_ASSIGNMENT`, `PERMISSION_NOT_GRANTED`, `ROLE_EXPIRED`, `DENIED`, `STAFF_ENTRY_REFUSED`); null when it allows. */
+            denial_reason?: string | null;
+            /** @description The hierarchy node the agent's decision was anchored to. */
+            effective_node_id?: string | null;
+            granting_role_ids: string[];
+            /** @description Lineage node IDs that carry a granting assignment of the agent's. Empty on a denial. */
+            granting_node_ids: string[];
+            /** @description The deny that refused the agent, when `denial_reason` is `DENIED`; null otherwise. */
+            deny_id?: string | null;
+            /** @description The same root-first lineage, each node with the agent's assignments observed at it. */
+            lineage: components["schemas"]["PermissionTraceNodeDto"][];
+        };
         PermissionTraceDto: {
-            identity_id: string;
+            /**
+             * @description Whose decision is explained: `identity` for a person, named in `identity_id`, or `agent` for an AI agent, named in `agent_id`. The other of the two is null.
+             * @enum {string}
+             */
+            principal_type: "identity" | "agent";
+            /** @description The identity explained; null when an agent was. */
+            identity_id: string | null;
+            /** @description The agent explained; null when an identity was. */
+            agent_id: string | null;
             permission: string;
             node_id: string;
             allowed: boolean;
@@ -4778,15 +5317,26 @@ export interface components {
             granting_node_ids: string[];
             /** @description The deny that refused, when `denial_reason` is `DENIED`; null otherwise. */
             deny_id?: string | null;
-            /** @description Root-first lineage of the target node, each with the identity's assignments observed at that node. */
+            /** @description Root-first lineage of the target node, each with the identity's or agent's assignments observed at that node. */
             lineage: components["schemas"]["PermissionTraceNodeDto"][];
+            /** @description When the request named `acting_agent_id`: the acting agent's own explanation for the same node and permission. The fields above then stay the identity's own explanation, and the check a delegated token makes is allowed only when `refused_by` is null. Null when no acting agent was named. */
+            acting_agent?: components["schemas"]["ActingAgentTraceDto"] | null;
+            /**
+             * @description Which of the two refuses a check that names `acting_agent_id`: `identity` when the identity is refused, whatever the agent holds, `agent` when the identity is allowed and the acting agent is not. Null when both allow, and null when no acting agent was named.
+             * @enum {string|null}
+             */
+            refused_by?: "identity" | "agent" | null;
         };
         ExplainPermissionDto: {
-            /** @description Identity ID (from the `identities` table — the end user being explained, not an admin). */
-            identity_id: string;
+            /** @description Identity ID (from the `identities` table: the end user being explained, not an admin). Send exactly one of `identity_id` and `agent_id`: both, or neither, is refused with a 400. */
+            identity_id?: string;
+            /** @description Agent ID: the AI agent being explained, in place of an identity. The trace then lists the agent's assignments. Cannot be sent with `identity_id` or with `acting_agent_id`. */
+            agent_id?: string;
             permission: string;
             /** @description The hierarchy node to explain the decision at. The lineage from the root to this node is walked and returned in the trace. */
             node_id: string;
+            /** @description The id of the AI agent acting for the identity, from a delegated token's `act.sub` when `act.sub_profile` is `ai_agent`. When set, the trace stays the identity's own explanation and gains the agent's, in `acting_agent`, for the same node and permission, with `refused_by` naming which of the two refuses. Requires `identity_id`; refused with a 400 beside `agent_id`. An id that is no agent of this Account is explained as an agent that cannot act (`AGENT_INACTIVE`, no assignments), never a 404. */
+            acting_agent_id?: string;
         };
         PageMetaDto: {
             /** @description Current page number (1-based) */
@@ -5077,10 +5627,12 @@ export interface components {
         };
         AssignmentResponseDto: {
             id: string;
-            /** @description The identity holding the role; null when a machine client holds it. */
+            /** @description The identity holding the role; null when a machine client or an agent holds it. */
             identity_id: string | null;
-            /** @description The machine OAuth client holding the role; null when a person holds it. */
+            /** @description The machine OAuth client holding the role; null when a person or an agent holds it. */
             oauth_client_id: string | null;
+            /** @description The agent holding the role; null when a person or a machine client holds it. Exactly one of `identity_id`, `oauth_client_id` and `agent_id` is set. */
+            agent_id: string | null;
             application_node_id: string;
             role_id: string;
             /** @description The role's name, when the read loaded it. */
@@ -5545,12 +6097,24 @@ export interface components {
             role: components["schemas"]["AssignmentRoleDto"];
             assignment: components["schemas"]["AssignmentDetailDto"];
         };
+        NodeHolderAgentDto: {
+            id: string;
+            name: string;
+        };
         NodeHolderGrantedAtDto: {
             id: string;
             name: string;
         };
         NodeHolderDto: {
-            identity: components["schemas"]["AssignmentIdentityDto"];
+            /**
+             * @description Who holds the assignment: `identity` for a person, named in `identity`, or `agent` for an AI agent, named in `agent`. The other of the two is null.
+             * @enum {string}
+             */
+            holder_type: "identity" | "agent";
+            /** @description The person holding it; null when an agent does */
+            identity: components["schemas"]["AssignmentIdentityDto"] | null;
+            /** @description The agent holding it; null when a person does */
+            agent: components["schemas"]["NodeHolderAgentDto"] | null;
             role: components["schemas"]["AssignmentRoleDto"];
             /** @description The assignment that grants it */
             assignment_id: string;
@@ -5603,6 +6167,10 @@ export interface components {
             roles_roots: components["schemas"]["OrganizationAuthorityRootDto"][];
             /** @description Whether the Environment's schema allows nodes beneath an organization; false in a flat Environment, where the organization is its only node */
             has_hierarchy: boolean;
+            /** @description Whether the caller may read the organization's AI agents: the list, one agent, its roles, its activity and the people it acted for there (the last also needs `production_identities.access` for an administrator's token in a production Environment). True for the organization's own administrator (`canopy:organization.manage` there), and for the developer holding `hierarchy.view` at the organization and `agent.view`. */
+            reads_agents: boolean;
+            /** @description Whether the caller may suspend and resume the organization's AI agents there, on their own side. True for the organization's own administrator (`canopy:organization.manage` there), and for the developer holding `hierarchy.manage` at the organization and `agent.manage`. */
+            suspends_agents: boolean;
             /** @description Whether the organization may create its own integrations: the Environment's `organization_integrations_enabled` is on, it has a default audience, which every integration's token names, and `organization_integration_role_ids` names at least one role */
             integrations_enabled: boolean;
             /** @description Whether the Account's plan includes single sign-on. Without it the organization's routes that add, change or turn on a connection, a binding or a domain answer `403 plan_feature_unavailable`; reading and removing what it holds still answer. */
@@ -5830,7 +6398,7 @@ export interface components {
             /** @description Members must sign in through SSO. Password and email-code logins are refused for the organization's members and for any email whose domain routes to a connection bound to this organization. Turning it on is refused with `organization.sso_requirement_not_ready` until the organization has an active SSO connection bound to it and a verified domain. */
             require_sso?: boolean;
             /**
-             * @description Whether the Environment's staff (identities holding a role at the Environment root) may enter this organization and act in it. `refused` refuses each entry, records it in the organization's activity, ends the sessions staff already have inside at their next refresh, and refuses every permission check inside the organization that only a role at the Environment root would allow (`STAFF_ENTRY_REFUSED`), for every identity, members included. A change of it emits `organization.staff_entry.changed`.
+             * @description Whether the Environment's staff (identities holding a role at the Environment root) may enter this organization and act in it. `refused` refuses each entry, records it in the organization's activity, ends the sessions staff already have inside at their next refresh, and refuses every permission check inside the organization that only a role at the Environment root would allow (`STAFF_ENTRY_REFUSED`), for every identity, members included, and for every AI agent. A change of it emits `organization.staff_entry.changed`.
              * @enum {string}
              */
             staff_entry?: "allowed" | "refused";
@@ -5953,6 +6521,250 @@ export interface components {
             /** @description The membership role a login through this connection receives when it joins the organization. Must belong to the organization's Environment. */
             default_role_id: string;
         };
+        OrganizationSuspendedByDto: {
+            /**
+             * @description A Console or Workspace user, an account API key, or the identity of the organization's administrator; `developer` when the developer made it and the reader is the organization's own administrator, who is not told which user or key.
+             * @enum {string}
+             */
+            kind: "user" | "api_key" | "identity" | "developer";
+            /**
+             * Format: uuid
+             * @description The maker's id. Null for `developer`.
+             */
+            id?: string | null;
+            /** @description The user's, key's or person's name. Null for `developer`, when it no longer exists, and for a person in a production Environment to a reader who may not see its people. */
+            label?: string | null;
+        };
+        OrganizationAgentSuspensionDto: {
+            /** Format: uuid */
+            agent_id: string;
+            /** Format: uuid */
+            environment_id: string;
+            /**
+             * Format: uuid
+             * @description The organization's node id.
+             */
+            organization_id: string;
+            /** @description The organization's name; null once it is deleted. */
+            organization_name?: string | null;
+            /**
+             * @description Which side made it: `developer` (a Console or Workspace user, or an API key, on the developer's authority) or `organization_admin` (the organization's own administrator). Each side lifts only its own.
+             * @enum {string}
+             */
+            side: "developer" | "organization_admin";
+            /** Format: date-time */
+            suspended_at: string;
+            suspended_by: components["schemas"]["OrganizationSuspendedByDto"];
+        };
+        OrganizationAgentResponseDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description What the agent is for, as its developer describes it. */
+            description?: string | null;
+            /**
+             * @description Where the agent stands in this organization, decided here so a client never works it out: `active` while it works here; `suspended_here` while only the organization's own administrators have suspended it here; `stopped_by_provider` while the developer has stopped it, as a whole (`status`), in the organization's Environment (`environment_status`) or on their side of a suspend here, whether or not the organization's administrators have too.
+             * @enum {string}
+             */
+            organization_status: "active" | "suspended_here" | "stopped_by_provider";
+            /**
+             * Format: date-time
+             * @description When the agent last acted in this organization: the latest token it obtained to act for a person signed in to the organization. Null when it has not within the audit log's retention.
+             */
+            last_active_at?: string | null;
+            /**
+             * @description The whole agent's status.
+             * @enum {string}
+             */
+            status: "active" | "suspended";
+            /**
+             * @description The agent's status in the organization's Environment; null when it is not a member.
+             * @enum {string|null}
+             */
+            environment_status?: "active" | "suspended" | null;
+            /** @description Whether the agent is refused in the organization now, at any level. */
+            stopped: boolean;
+            /**
+             * @description The widest level it is stopped at: `agent` (suspended as a whole), `environment` (in the organization's Environment) or `organization` (in this organization, by either side). Null while it works here.
+             * @enum {string|null}
+             */
+            stopped_at?: "agent" | "environment" | "organization" | null;
+            /** @description The suspends standing in this organization, one per side that made one. */
+            suspensions: components["schemas"]["OrganizationAgentSuspensionDto"][];
+        };
+        OrganizationAgentAssignmentRoleDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            description?: string | null;
+        };
+        OrganizationAgentAssignmentNodeDto: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            /** @description The node's type, as the schema names it */
+            node_type: string;
+        };
+        OrganizationAgentAssignmentResponseDto: {
+            /**
+             * Format: uuid
+             * @description The assignment id.
+             */
+            id: string;
+            role: components["schemas"]["OrganizationAgentAssignmentRoleDto"];
+            /**
+             * @description `direct` for a role granted at the organization or at a node inside it, which `node` names; `inherited` for one granted above the organization, which applies everywhere inside it and whose node is not named.
+             * @enum {string}
+             */
+            access_type: "direct" | "inherited";
+            /** @description Where the role applies: the organization or the node inside it it was granted at. Null when `access_type` is `inherited`. */
+            node?: components["schemas"]["OrganizationAgentAssignmentNodeDto"] | null;
+            /** Format: date-time */
+            effective_from?: string | null;
+            /** Format: date-time */
+            effective_to?: string | null;
+        };
+        AgentActivityPersonDto: {
+            /**
+             * Format: uuid
+             * @description The identity's id.
+             */
+            id: string;
+            /** @description The person's name, or their email when they have none. Null once they are erased or removed. */
+            name?: string | null;
+            /** @description Whether the person has been erased. */
+            erased: boolean;
+            /** @description Whether the person no longer exists in the Account: only the id the entries carry is known. */
+            removed: boolean;
+        };
+        OrganizationAgentActivityActorDto: {
+            /** @description `developer` for a change the developer made (a Console or Workspace user, or an API key), `identity` for one the organization's own administrator made, or `system`. */
+            type: string;
+            /** @description The organization administrator's name as recorded. Null for the developer, unless the reader holds the developer's authority. */
+            label?: string | null;
+        };
+        OrganizationAgentActivityItemDto: {
+            /**
+             * Format: uuid
+             * @description The audit entry's id.
+             */
+            id: string;
+            /** @enum {string} */
+            kind: "token" | "refusal" | "acting_for_person" | "change" | "suspension" | "role";
+            /** @description The audit action. */
+            action: string;
+            /** @enum {string} */
+            outcome: "success" | "failure" | "denied";
+            /** @description Why a refusal was refused. Null on every other entry. */
+            reason?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The member the agent acted for, or tried to. Null on every other entry. */
+            person?: components["schemas"]["AgentActivityPersonDto"] | null;
+            /** @description Who made a suspend, a resume or a role change. Null when the agent itself acted. */
+            actor?: components["schemas"]["OrganizationAgentActivityActorDto"] | null;
+        };
+        AgentActedForPersonDto: {
+            /**
+             * Format: uuid
+             * @description The identity's id.
+             */
+            id: string;
+            /** @description The person's name, or their email when they have none. Null once they are erased or removed. */
+            name?: string | null;
+            /** @description Whether the person has been erased. */
+            erased: boolean;
+            /** @description Whether the person no longer exists in the Account: only the id the entries carry is known. */
+            removed: boolean;
+            /** @description The person's email. Null once they are erased or removed. */
+            email?: string | null;
+        };
+        AgentDelegatedPersonDto: {
+            person: components["schemas"]["AgentActedForPersonDto"];
+            /**
+             * Format: uuid
+             * @description The Environment the agent acted for them in. A person acted for in two Environments is two rows.
+             */
+            environment_id: string;
+            /** @description The Environment's name. Null once it is deleted. */
+            environment_name?: string | null;
+            /** @description The name of the Environment's Application. Null once the Environment is deleted. */
+            application_name?: string | null;
+            /**
+             * Format: date-time
+             * @description The first time the agent acted for them there.
+             */
+            first_at: string;
+            /**
+             * Format: date-time
+             * @description The latest time the agent acted for them there.
+             */
+            last_at: string;
+            /** @description How many times the agent exchanged their token there. */
+            count: number;
+        };
+        AgentSuspendedByDto: {
+            /**
+             * @description A Console or Workspace user, an account API key, or (in an organization) the identity of the organization's administrator.
+             * @enum {string}
+             */
+            kind: "user" | "api_key" | "identity";
+            /** Format: uuid */
+            id: string;
+            /** @description The user's, key's or person's name. Null when it no longer exists, and a person's name is null in a production Environment for a reader who may not see its people. */
+            label?: string | null;
+        };
+        AgentOrganizationSuspensionResponseDto: {
+            /** Format: uuid */
+            agent_id: string;
+            /** Format: uuid */
+            environment_id: string;
+            /**
+             * Format: uuid
+             * @description The organization's node id.
+             */
+            organization_id: string;
+            /** @description The organization's name; null once it is deleted. */
+            organization_name?: string | null;
+            /**
+             * @description Which side made it: `developer` (a Console or Workspace user, or an API key, on the developer's authority) or `organization_admin` (the organization's own administrator). Each side lifts only its own.
+             * @enum {string}
+             */
+            side: "developer" | "organization_admin";
+            /** Format: date-time */
+            suspended_at: string;
+            suspended_by: components["schemas"]["AgentSuspendedByDto"];
+        };
+        OrganizationAgentActingForPersonDto: {
+            /** Format: uuid */
+            agent_id: string;
+            /** @description The agent's name, or the name its entries carry once it is deleted. */
+            name?: string | null;
+            /**
+             * @description The agent's status now. Null once it is deleted.
+             * @enum {string|null}
+             */
+            status?: "active" | "suspended" | null;
+            /** @description Whether the agent has been deleted. */
+            deleted: boolean;
+            /**
+             * Format: date-time
+             * @description The first time the agent acted for them.
+             */
+            first_at: string;
+            /**
+             * Format: date-time
+             * @description The latest time the agent acted for them.
+             */
+            last_at: string;
+            /** @description How many times the agent exchanged their token. */
+            count: number;
+            /**
+             * @description Where the agent stands in the organization now, by the rule the organization's agent list reads: `active`; `suspended_here`, suspended by the organization's own administrator; or `stopped_by_provider`, stopped by the developer, as a whole, in the Environment or in the organization (which wins when both sides suspended it). Null when the agent is deleted, or no longer reaches into the organization (it holds no role in effect there and is not suspended there), though it acted for the member there before.
+             * @enum {string|null}
+             */
+            organization_status?: "active" | "suspended_here" | "stopped_by_provider" | null;
+        };
         OrganizationMemberIdentityDto: {
             id: string;
             email: string;
@@ -6006,8 +6818,56 @@ export interface components {
             deactivated_at?: string | null;
             /** @description Every role assignment the member holds in the organization, the organization node first, then beneath it. Empty for a member who holds none. */
             roles: components["schemas"]["OrganizationMemberAssignmentDto"][];
+            /** @description Whether the member holds a second factor: a factor enrolled as one, or a passkey where the Environment or one of the member's organizations there requires MFA, counted as `GET /api/v1/identities/{id}/auth-state` counts it. */
+            mfa_enrolled: boolean;
             /** @description The membership's version. */
             version: number;
+        };
+        OrganizationMemberDetailResponseDto: {
+            /** @description The membership id. */
+            id: string;
+            identity: components["schemas"]["OrganizationMemberIdentityDto"];
+            /**
+             * @description `active` while the identity belongs; `deactivated` once removed, kept for the organization's history.
+             * @enum {string}
+             */
+            status: "active" | "deactivated";
+            /**
+             * @description How the membership began: added by an administrator, an accepted invitation, single sign-on, directory sync, or the organization's own creation on sign-up.
+             * @enum {string}
+             */
+            source: "added" | "invitation" | "sso" | "directory_sync" | "signup";
+            /**
+             * Format: date-time
+             * @description When the current membership began.
+             */
+            joined_at: string;
+            /**
+             * Format: date-time
+             * @description When the member was removed; null while active.
+             */
+            deactivated_at?: string | null;
+            /** @description Every role assignment the member holds in the organization, the organization node first, then beneath it. Empty for a member who holds none. */
+            roles: components["schemas"]["OrganizationMemberAssignmentDto"][];
+            /** @description Whether the member holds a second factor: a factor enrolled as one, or a passkey where the Environment or one of the member's organizations there requires MFA, counted as `GET /api/v1/identities/{id}/auth-state` counts it. */
+            mfa_enrolled: boolean;
+            /** @description The membership's version. */
+            version: number;
+            /** @description Whether the member has a usable password. False for a member who signs in only another way (single sign-on, a social account, an email code or a passkey). */
+            password_set: boolean;
+            /** @description The social provider accounts the member signs in with, oldest first, each named by the provider this Environment offers. Empty when there are none. */
+            social_links: components["schemas"]["IdentitySocialLinkResponseDto"][];
+            /** @description Whether the member is linked to single sign-on: their identity holds a federated subject (the identity provider's stable id for them, the SAML NameID or OpenID Connect `sub`) on an SSO connection. Set by their first sign-in through a connection or by linking an existing identity to one; false once the connection is deleted. */
+            sso_linked: boolean;
+            /** @description Whether the connection the member is linked to is the one bound to this organization. False when `sso_linked` is false, and when the member is linked to another connection, which is never named here. */
+            sso_linked_to_organization: boolean;
+            /**
+             * Format: date-time
+             * @description When the member last signed in through single sign-on, whichever connection it was. Null when they never have.
+             */
+            last_sso_login_at: string | null;
+            /** @description How many passkeys the member has registered: every WebAuthn credential, whether added to sign in with or as a second factor. 0 when none. */
+            passkey_count: number;
         };
         AddOrganizationMemberDto: {
             /** @description Identity to add. Must already hold an active membership in this Environment; invite by email instead for someone who does not. */
@@ -6704,8 +7564,11 @@ export interface components {
             losing: number;
         };
         DenyPreviewPersonDto: {
-            /** @enum {string} */
-            type: "identity" | "oauth_client";
+            /**
+             * @description A person, a machine client, or an AI agent. An agent is reached only by a deny on a role it holds.
+             * @enum {string}
+             */
+            type: "identity" | "oauth_client" | "agent";
             /** Format: uuid */
             id: string;
             name?: string | null;
@@ -6728,14 +7591,17 @@ export interface components {
             has_next_page: boolean;
         };
         DenyPreviewPeoplePageDto: {
-            /** @description One row per person or machine client losing access, by name; machine clients only unless `people_named` */
+            /** @description One row per person, machine client or agent losing access, by name; machine clients and agents only unless `people_named` */
             items: components["schemas"]["DenyPreviewPersonDto"][];
             /** @description Paging over those losing access */
             pagination: components["schemas"]["PreviewPageMetaDto"];
         };
         DenyPreviewKeptDto: {
-            /** @enum {string} */
-            type: "identity" | "oauth_client";
+            /**
+             * @description A person, a machine client, or an AI agent. An agent is reached only by a deny on a role it holds.
+             * @enum {string}
+             */
+            type: "identity" | "oauth_client" | "agent";
             /** Format: uuid */
             id: string;
             name?: string | null;
@@ -6844,7 +7710,7 @@ export interface components {
              * @description Broad classification from the action catalog (e.g. `auth`, `rbac`). NULL on legacy rows whose action key was unknown at backfill time — those carry the `unknown` value in storage.
              * @enum {string|null}
              */
-            category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown" | null;
+            category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "agent" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown" | null;
             /**
              * @description `info` for normal-flow events, `notice` for important state changes, `warning` for failures, `critical` for security events.
              * @enum {string}
@@ -6907,7 +7773,7 @@ export interface components {
             /** @description Filter by one or more action keys. Repeat the query param (`?action=a&action=b`) or pass a comma-separated string. */
             action?: string[];
             /** @enum {string} */
-            category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown";
+            category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "agent" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown";
             /** @enum {string} */
             severity?: "info" | "notice" | "warning" | "critical";
             /** @enum {string} */
@@ -6988,7 +7854,7 @@ export interface components {
              * @description Broad classification from the action catalog (e.g. `auth`, `rbac`). NULL on legacy rows whose action key was unknown at backfill time — those carry the `unknown` value in storage.
              * @enum {string|null}
              */
-            category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown" | null;
+            category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "agent" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown" | null;
             /**
              * @description `info` for normal-flow events, `notice` for important state changes, `warning` for failures, `critical` for security events.
              * @enum {string}
@@ -8138,6 +9004,8 @@ export interface components {
             webauthn_rp_id: string | null;
             /** @description Origins allowed to run WebAuthn ceremonies under `webauthn_rp_id`. Empty when the Environment uses Canopy's relying party. */
             webauthn_origins: string[];
+            /** @description Whether the customer has said `webauthn_rp_id` serves the files naming the Environment's phone apps, so phone apps run their passkeys under it. Always false while `webauthn_rp_id` is null. */
+            webauthn_rp_serves_app_files: boolean;
             allow_self_signup?: boolean;
             self_signup_require_captcha?: boolean;
             login_require_captcha?: boolean;
@@ -8217,6 +9085,11 @@ export interface components {
              *     ]
              */
             webauthn_origins?: string[];
+            /**
+             * @description Your word that `webauthn_rp_id` serves `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` naming the Environment's phone apps (`GET …/oauth-clients/app-association` gives what to add). While true, a phone app signing in with a `native` publishable key runs its passkeys under `webauthn_rp_id`; while false, under the Environment's active custom auth domain, which serves both files itself. Canopy does not fetch the files to check them: if they do not name an app, the phone refuses the passkey before Canopy hears of it. Refused without `webauthn_rp_id`, and set back to false by a save that changes `webauthn_rp_id` unless the same save sends it true.
+             * @default false
+             */
+            webauthn_rp_serves_app_files: boolean;
         };
         IdpArrivalRolesDto: {
             /** @description Active custom roles of the Environment, at least one. */
@@ -9261,8 +10134,6 @@ export interface components {
             is_active?: boolean;
             /** @description A machine client's audiences, replaced whole. A web client takes none (`400 oauth.web_client_audiences_invalid`). */
             allowed_audiences?: string[];
-            /** @description Machine clients only: whether the client may exchange a person's access token for one it acts for them with (`urn:ietf:params:oauth:grant-type:token-exchange`). Off until turned on. */
-            token_exchange?: boolean;
             /** @description Where Canopy delivers a signed logout token when a session this client issued tokens for ends. `null` stops the notifications. */
             backchannel_logout_uri?: string | null;
             invite_redirect_url?: string | null;
@@ -9371,6 +10242,276 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        AgentOwnerDto: {
+            /** Format: uuid */
+            user_id: string;
+            first_name: string;
+            last_name: string;
+            email: string;
+        };
+        AgentEnvironmentDto: {
+            /** Format: uuid */
+            environment_id: string;
+            environment_name: string;
+            /** Format: uuid */
+            application_id: string;
+            application_name: string;
+            /**
+             * @description The agent's status in this Environment: `suspended` while a suspend made here stands, whatever the agent's own status.
+             * @enum {string}
+             */
+            status: "active" | "suspended";
+            /**
+             * Format: date-time
+             * @description When the agent was suspended here; null while active.
+             */
+            suspended_at?: string | null;
+            /** @description Who suspended the agent here; null while active. */
+            suspended_by?: components["schemas"]["AgentSuspendedByDto"] | null;
+            /** @description Rises on every change to the agent's status here. Send it as `If-Match` on a status change in this Environment. */
+            version: number;
+        };
+        AgentRowDto: {
+            /** Format: uuid */
+            id: string;
+            /** @description Unique within the Account whatever its case. */
+            name: string;
+            description?: string | null;
+            /**
+             * @description `suspended` while the whole agent is suspended: it is then refused everywhere.
+             * @enum {string}
+             */
+            status: "active" | "suspended";
+            /**
+             * Format: date-time
+             * @description When the whole agent was suspended; null while active.
+             */
+            suspended_at?: string | null;
+            /** @description Who suspended the whole agent; null while active. */
+            suspended_by?: components["schemas"]["AgentSuspendedByDto"] | null;
+            /** @description The users who own the agent. An owner whose login no longer exists is left out. */
+            owners: components["schemas"]["AgentOwnerDto"][];
+            /** @description The Environments the agent works in. */
+            environments: components["schemas"]["AgentEnvironmentDto"][];
+            /**
+             * Format: date-time
+             * @description When the agent last obtained a token, for itself or for a person it acts for, to within an hour; null while it never has.
+             */
+            last_active_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Rises on every change to the agent's name, description or status. Send it as `If-Match` on an update or a status change. */
+            version: number;
+        };
+        AgentsSummaryDto: {
+            /** @description Agents in the Account */
+            total: number;
+            /** @description Agents that are active */
+            active: number;
+            /** @description Agents that are suspended */
+            suspended: number;
+            /** @description Agents with no owner */
+            without_owner: number;
+        };
+        AgentCreatedByDto: {
+            /**
+             * @description Whether a user or an account API key created it.
+             * @enum {string}
+             */
+            kind: "user" | "api_key";
+            /** Format: uuid */
+            id: string;
+            /** @description The user's name or the key's name. Null when the user or the key no longer exists. */
+            label?: string | null;
+        };
+        AgentDetailResponseDto: {
+            /** Format: uuid */
+            id: string;
+            /** @description Unique within the Account whatever its case. */
+            name: string;
+            description?: string | null;
+            /**
+             * @description `suspended` while the whole agent is suspended: it is then refused everywhere.
+             * @enum {string}
+             */
+            status: "active" | "suspended";
+            /**
+             * Format: date-time
+             * @description When the whole agent was suspended; null while active.
+             */
+            suspended_at?: string | null;
+            /** @description Who suspended the whole agent; null while active. */
+            suspended_by?: components["schemas"]["AgentSuspendedByDto"] | null;
+            /** @description The users who own the agent. An owner whose login no longer exists is left out. */
+            owners: components["schemas"]["AgentOwnerDto"][];
+            /** @description The Environments the agent works in. */
+            environments: components["schemas"]["AgentEnvironmentDto"][];
+            /**
+             * Format: date-time
+             * @description When the agent last obtained a token, for itself or for a person it acts for, to within an hour; null while it never has.
+             */
+            last_active_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** @description Rises on every change to the agent's name, description or status. Send it as `If-Match` on an update or a status change. */
+            version: number;
+            created_by: components["schemas"]["AgentCreatedByDto"];
+        };
+        CreateAgentDto: {
+            /**
+             * @description The agent's name. Unique within the Account whatever its case; surrounding spaces are removed.
+             * @example Invoice reconciler
+             */
+            name: string;
+            /** @description What the agent is for. */
+            description?: string;
+            /** @description The ids of the users who own the agent, each an active member of the Account. Exactly these become the owners, and an empty list means none. Omitted, the user creating the agent becomes its one owner, and an agent created with an API key has none. */
+            owner_user_ids?: string[];
+            /**
+             * Format: uuid
+             * @description An Environment of the Account to add the agent to as it is created.
+             */
+            environment_id?: string;
+        };
+        UpdateAgentDto: {
+            /** @description The agent's new name. Unique within the Account whatever its case; surrounding spaces are removed. */
+            name?: string;
+            /** @description What the agent is for. `null` clears it. */
+            description?: string | null;
+        };
+        AddAgentOwnerDto: {
+            /**
+             * Format: uuid
+             * @description The id of the user to add as an owner. Must be an active member of the Account.
+             */
+            user_id: string;
+        };
+        AddAgentEnvironmentMembershipDto: {
+            /**
+             * Format: uuid
+             * @description The id of the Environment to add the agent to. Must belong to the Account.
+             */
+            environment_id: string;
+        };
+        AgentCredentialResponseDto: {
+            /**
+             * Format: uuid
+             * @description The credential's id. A key's assertion names it in its `kid` header.
+             */
+            id: string;
+            /** Format: uuid */
+            agent_id: string;
+            /**
+             * Format: uuid
+             * @description The Environment the credential signs in to.
+             */
+            environment_id: string;
+            /** @enum {string} */
+            kind: "key" | "secret";
+            name?: string | null;
+            /**
+             * @description The algorithm a key's assertions must be signed with. Null for a secret.
+             * @enum {string|null}
+             */
+            algorithm?: "RS256" | "ES256" | null;
+            /** @description SHA-256 of the key's DER SubjectPublicKeyInfo, in hex. Null for a secret. */
+            fingerprint?: string | null;
+            /** @description The first characters of a secret and a mask. Null for a key. */
+            secret_preview?: string | null;
+            /**
+             * Format: date-time
+             * @description When the credential stops signing in. Null for one that does not expire.
+             */
+            expires_at?: string | null;
+            created_by: components["schemas"]["AgentCreatedByDto"];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the credential last signed in, recorded at most once an hour. Null until it has.
+             */
+            last_used_at?: string | null;
+        };
+        AgentCredentialCreatedResponseDto: {
+            /**
+             * Format: uuid
+             * @description The credential's id. A key's assertion names it in its `kid` header.
+             */
+            id: string;
+            /** Format: uuid */
+            agent_id: string;
+            /**
+             * Format: uuid
+             * @description The Environment the credential signs in to.
+             */
+            environment_id: string;
+            /** @enum {string} */
+            kind: "key" | "secret";
+            name?: string | null;
+            /**
+             * @description The algorithm a key's assertions must be signed with. Null for a secret.
+             * @enum {string|null}
+             */
+            algorithm?: "RS256" | "ES256" | null;
+            /** @description SHA-256 of the key's DER SubjectPublicKeyInfo, in hex. Null for a secret. */
+            fingerprint?: string | null;
+            /** @description The first characters of a secret and a mask. Null for a key. */
+            secret_preview?: string | null;
+            /**
+             * Format: date-time
+             * @description When the credential stops signing in. Null for one that does not expire.
+             */
+            expires_at?: string | null;
+            created_by: components["schemas"]["AgentCreatedByDto"];
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When the credential last signed in, recorded at most once an hour. Null until it has.
+             */
+            last_used_at?: string | null;
+            /** @description The secret, for a `secret` credential only. Shown in this response and never again: only its SHA-256 is stored. */
+            secret?: string;
+        };
+        CreateAgentCredentialDto: {
+            /**
+             * Format: uuid
+             * @description The id of the Environment the credential signs in to. The agent must be a member of it.
+             */
+            environment_id: string;
+            /**
+             * @description `key` registers a public key whose private half the agent keeps, and the agent signs in with a signed assertion. `secret` has Canopy mint a secret, returned once in the response.
+             * @enum {string}
+             */
+            kind: "key" | "secret";
+            /** @description A name to tell the credential apart by. */
+            name?: string;
+            /** @description Required for a `key`, refused for a `secret`: the public key as PEM (`-----BEGIN PUBLIC KEY-----`). An RSA key of 2048 to 8192 bits signs its assertions with RS256, and an EC key on P-256 with ES256. Never send the private key. */
+            public_key?: string;
+            /** @description When the credential stops signing in (ISO 8601), a moment in the future. Omit for a credential that does not expire. */
+            expires_at?: string;
+        };
+        SetAgentStatusDto: {
+            /**
+             * @description `suspended` stops the agent there: it is refused tokens and checks, and keeps its roles, credentials, owners and memberships. `active` resumes it exactly as it was.
+             * @enum {string}
+             */
+            status: "active" | "suspended";
+        };
+        CreateAgentAssignmentDto: {
+            /** @description The node the role is held at. */
+            node_id: string;
+            /** @description The role the agent holds there. */
+            role_id: string;
+            /** @description When the role starts to apply. Omitted, from now. */
+            effective_from?: string;
+            /** @description When the role stops applying. Omitted, never. */
+            effective_to?: string;
+        };
         SubscriptionDiscountDto: {
             /** @description The promotion code the discount came from. */
             code: string | null;
@@ -9470,7 +10611,7 @@ export interface components {
              * @description Used / limit, capped at 1.0. 0 when limit is 0 (feature disabled) or null (no limit).
              */
             percent: number;
-            /** @description Whether use beyond the limit is billed as extra users rather than held at the limit. True only for `mau` on a plan that prices extra users (Starter and Pro). */
+            /** @description Whether use beyond the limit is billed as extra rather than held at the limit. True for `mau` and `agent_tokens` on a plan that prices the extra (Starter and Pro), false for every other dimension. */
             extra_billed: boolean;
         };
         UsageDimensionsDto: {
@@ -9482,6 +10623,8 @@ export interface components {
             mau?: components["schemas"]["DimensionUsageDto"];
             /** @description API keys and machine clients that successfully authenticated during the current UTC calendar month. */
             m2m_tokens?: components["schemas"]["DimensionUsageDto"];
+            /** @description Tokens the Account's AI agents were issued during the current UTC calendar month, their own and those obtained to act for a person, against the plan's monthly allowance. On Free a token past the allowance is refused until the next month; on Starter and Pro it is billed as extra (`extra_billed`). */
+            agent_tokens?: components["schemas"]["DimensionUsageDto"];
             /** @description Configured end-user SSO connections owned by the Account. Admin SSO connections do not consume this allowance. */
             sso_connections?: components["schemas"]["DimensionUsageDto"];
         };
@@ -9929,16 +11072,21 @@ export interface components {
                 metadata: {
                     /**
                      * Format: uuid
-                     * @description The identity holding the assignment; null when a machine client holds it.
+                     * @description The identity holding the assignment; null when a machine client or an agent holds it.
                      */
                     identity_id: string | null;
                     /**
                      * Format: uuid
-                     * @description The machine OAuth client holding the assignment; null when a person holds it.
+                     * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                      */
                     oauth_client_id: string | null;
-                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                     client_id: string | null;
+                    /**
+                     * Format: uuid
+                     * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                     */
+                    agent_id: string | null;
                     /**
                      * Format: uuid
                      * @description The hierarchy node the role is held at.
@@ -9967,16 +11115,21 @@ export interface components {
                 metadata: {
                     /**
                      * Format: uuid
-                     * @description The identity holding the assignment; null when a machine client holds it.
+                     * @description The identity holding the assignment; null when a machine client or an agent holds it.
                      */
                     identity_id: string | null;
                     /**
                      * Format: uuid
-                     * @description The machine OAuth client holding the assignment; null when a person holds it.
+                     * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                      */
                     oauth_client_id: string | null;
-                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                     client_id: string | null;
+                    /**
+                     * Format: uuid
+                     * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                     */
+                    agent_id: string | null;
                     /**
                      * Format: uuid
                      * @description The hierarchy node the role is held at.
@@ -10015,16 +11168,21 @@ export interface components {
                 metadata: {
                     /**
                      * Format: uuid
-                     * @description The identity holding the assignment; null when a machine client holds it.
+                     * @description The identity holding the assignment; null when a machine client or an agent holds it.
                      */
                     identity_id: string | null;
                     /**
                      * Format: uuid
-                     * @description The machine OAuth client holding the assignment; null when a person holds it.
+                     * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                      */
                     oauth_client_id: string | null;
-                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                     client_id: string | null;
+                    /**
+                     * Format: uuid
+                     * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                     */
+                    agent_id: string | null;
                     /**
                      * Format: uuid
                      * @description The hierarchy node the role is held at.
@@ -10048,16 +11206,21 @@ export interface components {
                 metadata: {
                     /**
                      * Format: uuid
-                     * @description The identity holding the assignment; null when a machine client holds it.
+                     * @description The identity holding the assignment; null when a machine client or an agent holds it.
                      */
                     identity_id: string | null;
                     /**
                      * Format: uuid
-                     * @description The machine OAuth client holding the assignment; null when a person holds it.
+                     * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                      */
                     oauth_client_id: string | null;
-                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                     client_id: string | null;
+                    /**
+                     * Format: uuid
+                     * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                     */
+                    agent_id: string | null;
                     /**
                      * Format: uuid
                      * @description The hierarchy node the role is held at.
@@ -10081,16 +11244,21 @@ export interface components {
                 metadata: {
                     /**
                      * Format: uuid
-                     * @description The identity holding the assignment; null when a machine client holds it.
+                     * @description The identity holding the assignment; null when a machine client or an agent holds it.
                      */
                     identity_id: string | null;
                     /**
                      * Format: uuid
-                     * @description The machine OAuth client holding the assignment; null when a person holds it.
+                     * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                      */
                     oauth_client_id: string | null;
-                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                    /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                     client_id: string | null;
+                    /**
+                     * Format: uuid
+                     * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                     */
+                    agent_id: string | null;
                     /**
                      * Format: uuid
                      * @description The hierarchy node the role is held at.
@@ -10263,16 +11431,21 @@ export interface components {
                     affected: {
                         /**
                          * Format: uuid
-                         * @description The identity holding the assignment; null when a machine client holds it.
+                         * @description The identity holding the assignment; null when a machine client or an agent holds it.
                          */
                         identity_id: string | null;
                         /**
                          * Format: uuid
-                         * @description The machine OAuth client holding the assignment; null when a person holds it.
+                         * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                          */
                         oauth_client_id?: string | null;
-                        /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                        /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                         client_id?: string | null;
+                        /**
+                         * Format: uuid
+                         * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                         */
+                        agent_id?: string | null;
                         /**
                          * Format: uuid
                          * @description The hierarchy node the role is held at.
@@ -10311,16 +11484,21 @@ export interface components {
                     affected: {
                         /**
                          * Format: uuid
-                         * @description The identity holding the assignment; null when a machine client holds it.
+                         * @description The identity holding the assignment; null when a machine client or an agent holds it.
                          */
                         identity_id: string | null;
                         /**
                          * Format: uuid
-                         * @description The machine OAuth client holding the assignment; null when a person holds it.
+                         * @description The machine OAuth client holding the assignment; null when a person or an agent holds it.
                          */
                         oauth_client_id?: string | null;
-                        /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person holds the assignment. */
+                        /** @description That machine client's `client_id`: its token's `sub`, the id its grants route takes and an SDK cache names it by. Null when a person or an agent holds the assignment. */
                         client_id?: string | null;
+                        /**
+                         * Format: uuid
+                         * @description The AI agent holding the assignment, the id its grants route takes; null when a person or a machine client holds it.
+                         */
+                        agent_id?: string | null;
                         /**
                          * Format: uuid
                          * @description The hierarchy node the role is held at.
@@ -10364,7 +11542,7 @@ export interface components {
                     affected: {
                         /**
                          * Format: uuid
-                         * @description The identity holding the assignment; null when a machine client holds it.
+                         * @description The identity holding the assignment; null when a machine client or an agent holds it.
                          */
                         identity_id: string | null;
                         /**
@@ -11079,6 +12257,72 @@ export interface components {
                      * @enum {string}
                      */
                     staff_entry: "allowed" | "refused";
+                };
+            };
+        };
+        /** @description A delivery of the `agent.suspended` webhook event. */
+        WebhookAgentSuspendedEvent: {
+            /** @enum {string} */
+            event: "agent.suspended";
+            data: components["schemas"]["ChangeEventDataDto"] & {
+                /** @enum {string} */
+                resource_type: "agent";
+                metadata: {
+                    /**
+                     * @description Where the agent is suspended or resumed: as a whole, in one Environment, or in one organization.
+                     * @enum {string}
+                     */
+                    level: "agent" | "environment" | "organization";
+                    /**
+                     * Format: uuid
+                     * @description The Environment, at the environment and organization levels.
+                     */
+                    environment_id?: string;
+                    /**
+                     * Format: uuid
+                     * @description The organization's node, at the organization level.
+                     */
+                    organization_id?: string;
+                    /**
+                     * @description At the organization level, which side's suspend it is: the developer's, or the organization administrator's. Each side lifts only its own, and the agent works there again once neither stands.
+                     * @enum {string}
+                     */
+                    side?: "developer" | "organization_admin";
+                    /** @description At the agent level, the Environments the agent is a member of. Present on account-scoped deliveries only. */
+                    environment_ids?: string[];
+                };
+            };
+        };
+        /** @description A delivery of the `agent.resumed` webhook event. */
+        WebhookAgentResumedEvent: {
+            /** @enum {string} */
+            event: "agent.resumed";
+            data: components["schemas"]["ChangeEventDataDto"] & {
+                /** @enum {string} */
+                resource_type: "agent";
+                metadata: {
+                    /**
+                     * @description Where the agent is suspended or resumed: as a whole, in one Environment, or in one organization.
+                     * @enum {string}
+                     */
+                    level: "agent" | "environment" | "organization";
+                    /**
+                     * Format: uuid
+                     * @description The Environment, at the environment and organization levels.
+                     */
+                    environment_id?: string;
+                    /**
+                     * Format: uuid
+                     * @description The organization's node, at the organization level.
+                     */
+                    organization_id?: string;
+                    /**
+                     * @description At the organization level, which side's suspend it is: the developer's, or the organization administrator's. Each side lifts only its own, and the agent works there again once neither stands.
+                     * @enum {string}
+                     */
+                    side?: "developer" | "organization_admin";
+                    /** @description At the agent level, the Environments the agent is a member of. Present on account-scoped deliveries only. */
+                    environment_ids?: string[];
                 };
             };
         };
@@ -14924,7 +16168,7 @@ export interface operations {
                         pagination: components["schemas"]["PageMetaDto"];
                         /** @description Every deny root binding the subject, on every page: the permission and the node a deny refuses it at. Empty under model version 1. A grant root at or beneath a deny root for the same permission grants nothing. */
                         denies: components["schemas"]["DenyRootResponseDto"][];
-                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
+                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity or an AI agent holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
                         refused_organizations: components["schemas"]["RefusedOrganizationResponseDto"][];
                     };
                 };
@@ -22485,6 +23729,960 @@ export interface operations {
             };
         };
     };
+    ApiOrganizationsController_listAgents: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Search agent names */
+                q?: string;
+                /** @description Sort column. Defaults to `name`, A to Z. `last_active` orders by when each agent last acted in the organization; agents that never did come last in either direction. */
+                sort_by?: "name" | "last_active";
+                /** @description Sort direction */
+                order?: "asc" | "desc";
+                /** @description Only agents standing this way in the organization (`organization_status`): `active`, `suspended_here` (suspended by the organization's own administrators alone) or `stopped_by_provider` (stopped by the developer, as a whole, in the Environment or on their side of a suspend here). Omit for every agent. */
+                status?: "active" | "suspended_here" | "stopped_by_provider";
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OrganizationAgentResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Organization not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "organization.not_found",
+                     *         "message": "Organization not found",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_getAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent, as the organization's agent list shows it */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OrganizationAgentResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_listAgentAssignments: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent's roles in effect in the organization, by role name */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OrganizationAgentAssignmentResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_listAgentActivity: {
+        parameters: {
+            query?: {
+                /** @description Only one kind of entry: `token` (`agent.token.issued`, the agent signing in for itself), `refusal` (`agent.token.refused`, `agent.delegated_token.refused`), `acting_for_person` (`agent.delegated_token.issued`, the agent exchanging a person's token to act for them), `change` (`agent.created`, `agent.updated`, `agent.deleted`, `agent.owner.added`, `agent.owner.removed`, `agent.env_membership.added`, `agent.env_membership.removed`, `agent.credential.added`, `agent.credential.removed`), `suspension` (`agent.suspended`, `agent.resumed`) or `role` (`assignment.created`, `assignment.updated`, `assignment.removed`, `assignment.activated`, `assignment.expired` for a role the agent holds). Omit for every kind. */
+                kind?: "token" | "refusal" | "acting_for_person" | "change" | "suspension" | "role";
+                /** @description Lower bound (inclusive). Defaults to `to - 30 days` when omitted. */
+                from?: string;
+                /** @description Upper bound (inclusive). Defaults to now when omitted. */
+                to?: string;
+                /** @description Only the entries about a person (an exchange for them, or a refused exchange that named them) whose first name, last name or email contains this text, ignoring case and surrounding spaces. An entry naming no person, an erased person or one no longer in the Account never matches. */
+                search?: string;
+                /** @description Opaque base64url cursor from the previous response's `pagination.next_cursor`. Omit for the first page. */
+                cursor?: string;
+                /** @description Entries per page. Defaults to 50; max 200. */
+                limit?: number;
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cursor-paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OrganizationAgentActivityItemDto"][];
+                        pagination: {
+                            /** @description Opaque base64url cursor. Echo back as the `cursor` query parameter to fetch the next page. `null` means end of feed. */
+                            next_cursor: string | null;
+                        };
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/activity",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/activity",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_listAgentPeople: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Sort column: `last_at` (the latest time), `first_at` (the first time) or `count` (how many times). Defaults to `last_at`. */
+                sort_by?: "last_at" | "first_at" | "count";
+                /** @description Sort direction. Defaults to `desc`. */
+                order?: "asc" | "desc";
+                /** @description Only the people whose first name, last name or email contains this text, ignoring case and surrounding spaces. An erased person, or one no longer in the Account, never matches. */
+                search?: string;
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The people the agent acted for, with the period the figures cover */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AgentDelegatedPersonDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                        /** @description The days of audit history the Account's plan keeps, which the figures cover: rows older than this are deleted. Null when no retention policy applies and rows are kept without limit. */
+                        retention_days: number | null;
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/people",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id reaches into it (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/people",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_suspendAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's side's suspend of the agent in the organization, as it stands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentOrganizationSuspensionResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/suspension",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id is a member of this Environment (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), or no agent with that id is a member of this Environment (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/suspension",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_resumeAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                agentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The caller's side's suspend was lifted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/suspension",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller is admitted by neither the developer's authority (`hierarchy.manage` at the organization with `agent.manage`) nor the organization administrator's `canopy:organization.manage` there, or only the other side's suspend stands, which this side cannot lift (`agent.organization_suspension.other_side`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller is admitted by neither the developer's authority (`hierarchy.manage` at the organization with `agent.manage`) nor the organization administrator's `canopy:organization.manage` there, or only the other side's suspend stands, which this side cannot lift (`agent.organization_suspension.other_side`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/suspension",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), no agent with that id is a member of this Environment (`agent.not_found`), or the agent is suspended in the organization by neither side (`agent.organization_suspension.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), no agent with that id is a member of this Environment (`agent.not_found`), or the agent is suspended in the organization by neither side (`agent.organization_suspension.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/agents/{agentId}/suspension",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_listMemberAgents: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Sort column: `last_at` (the latest time), `first_at` (the first time) or `count` (how many times). Defaults to `last_at`. */
+                sort_by?: "last_at" | "first_at" | "count";
+                /** @description Sort direction. Defaults to `desc`. */
+                order?: "asc" | "desc";
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                identityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents that acted for the person, with the period the figures cover */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["OrganizationAgentActingForPersonDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                        /** @description The days of audit history the Account's plan keeps, which the figures cover: rows older than this are deleted. Null when no retention policy applies and rows are kept without limit. */
+                        retention_days: number | null;
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/members/{identityId}/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No live organization with that id is in this Environment (`organization.not_found`), or the person is not an active member of it (`organization.member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No live organization with that id is in this Environment (`organization.not_found`), or the person is not an active member of it (`organization.member_not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/members/{identityId}/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
     ApiOrganizationsController_listMembers: {
         parameters: {
             query?: {
@@ -22740,6 +24938,118 @@ export interface operations {
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/members",
                      *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiOrganizationsController_getMember: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                identityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The membership, with how the member signs in */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["OrganizationMemberDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/members/{identityId}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "This token is not authorized for this endpoint (wrong principal type — e.g., admin token on identity-only endpoint, or vice versa)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The organization does not exist, or the identity is not a member of it */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "The organization does not exist, or the identity is not a member of it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/organizations/{id}/members/{identityId}",
+                     *         "method": "GET"
                      *       }
                      *     }
                      */
@@ -31871,7 +34181,7 @@ export interface operations {
                 to?: string;
                 /** @description Filter by one or more action keys. Repeat the query param (`?action=a&action=b`) or pass a comma-separated string. */
                 action?: string[];
-                category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown";
+                category?: "auth" | "identity" | "admin_user" | "tenancy" | "hierarchy" | "organization" | "rbac" | "authorization" | "api_keys" | "oauth" | "agent" | "webhooks" | "invites" | "mfa" | "audit" | "billing" | "sso" | "unknown";
                 severity?: "info" | "notice" | "warning" | "critical";
                 outcome?: "success" | "failure" | "denied";
                 /** @description Only rows written through this channel: `mcp` for changes an AI assistant made through the account MCP server. */
@@ -34667,7 +36977,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation, or `copy_from` names an Environment whose configuration no longer passes the checks a clone applies, as an import does: creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), or languages a save on the auth settings would now refuse: a default with no catalogue (`environment.default_language_invalid`), a list naming a language with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -34678,7 +36988,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation, or `copy_from` names an Environment whose configuration no longer passes the checks a clone applies, as an import does: creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), or languages a save on the auth settings would now refuse: a default with no catalogue (`environment.default_language_invalid`), a list naming a language with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications/{id}/environments",
                      *         "method": "POST"
@@ -35306,7 +37616,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or the payload cannot be applied: an unsupported `format_version`, an organizations setting that differs from the target Environment's, nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks, orphaned or cyclic `parent_ref` chains, or duplicate keys. Its role templates must also be importable: a template named like one of the payload's roles (`role_template.name_taken`), more than one default admin or default member (`environment.import_duplicate_role_template_default`), a default admin without `canopy:organization.manage` (`role_template.admin_requires_organization_manage`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`). Its languages are checked as a save on the auth settings is: a default with no catalogue (`environment.default_language_invalid`), a list naming a language twice or one with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation, or the payload cannot be applied: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks, orphaned or cyclic `parent_ref` chains, or duplicate keys. Its role templates must also be importable: a template named like one of the payload's roles (`role_template.name_taken`), more than one default admin or default member (`environment.import_duplicate_role_template_default`), a default admin without `canopy:organization.manage` (`role_template.admin_requires_organization_manage`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`). Its languages are checked as a save on the auth settings is: a default with no catalogue (`environment.default_language_invalid`), a list naming a language twice or one with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -35317,7 +37627,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or the payload cannot be applied: an unsupported `format_version`, an organizations setting that differs from the target Environment's, nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks, orphaned or cyclic `parent_ref` chains, or duplicate keys. Its role templates must also be importable: a template named like one of the payload's roles (`role_template.name_taken`), more than one default admin or default member (`environment.import_duplicate_role_template_default`), a default admin without `canopy:organization.manage` (`role_template.admin_requires_organization_manage`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`). Its languages are checked as a save on the auth settings is: a default with no catalogue (`environment.default_language_invalid`), a list naming a language twice or one with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation, or the payload cannot be applied: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks, orphaned or cyclic `parent_ref` chains, or duplicate keys. Its role templates must also be importable: a template named like one of the payload's roles (`role_template.name_taken`), more than one default admin or default member (`environment.import_duplicate_role_template_default`), a default admin without `canopy:organization.manage` (`role_template.admin_requires_organization_manage`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`). Its languages are checked as a save on the auth settings is: a default with no catalogue (`environment.default_language_invalid`), a list naming a language twice or one with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}/import",
                      *         "method": "POST"
@@ -35572,7 +37882,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description A setting is out of range or malformed, the passkey relying party is incomplete — `webauthn_rp_id` and `webauthn_origins` must be set together, and every origin must be on the id or a subdomain of it — `auth_links_base_url` is not a bare https origin, an entry in `allowed_web_origins` is not a bare http or https origin, or `organizations_create_on_signup` is on while no organization role template is the default admin (`role_template.default_admin_missing`); the role a sign-up's creator receives, and each identity provider arrival role, must be one every organization shares, not one organization's own; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or `default_language` names a language outside `available_languages` (`environment.default_language_invalid`), `languages` is empty, names a language twice or names one outside `available_languages` (`environment.languages_invalid`), or `default_language` is not one of `languages` (`environment.default_language_not_offered`); or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description A setting is out of range or malformed, the passkey relying party is incomplete — `webauthn_rp_id` and `webauthn_origins` must be set together, and every origin must be on the id or a subdomain of it, and `webauthn_rp_serves_app_files` needs the id (`mfa.webauthn_app_files_without_rp_id`) — `auth_links_base_url` is not a bare https origin, an entry in `allowed_web_origins` is not a bare http or https origin, or `organizations_create_on_signup` is on while no organization role template is the default admin (`role_template.default_admin_missing`); the role a sign-up's creator receives, and each identity provider arrival role, must be one every organization shares, not one organization's own; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or `default_language` names a language outside `available_languages` (`environment.default_language_invalid`), `languages` is empty, names a language twice or names one outside `available_languages` (`environment.languages_invalid`), or `default_language` is not one of `languages` (`environment.default_language_not_offered`); or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -35583,7 +37893,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "A setting is out of range or malformed, the passkey relying party is incomplete — `webauthn_rp_id` and `webauthn_origins` must be set together, and every origin must be on the id or a subdomain of it — `auth_links_base_url` is not a bare https origin, an entry in `allowed_web_origins` is not a bare http or https origin, or `organizations_create_on_signup` is on while no organization role template is the default admin (`role_template.default_admin_missing`); the role a sign-up's creator receives, and each identity provider arrival role, must be one every organization shares, not one organization's own; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or `default_language` names a language outside `available_languages` (`environment.default_language_invalid`), `languages` is empty, names a language twice or names one outside `available_languages` (`environment.languages_invalid`), or `default_language` is not one of `languages` (`environment.default_language_not_offered`); or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "A setting is out of range or malformed, the passkey relying party is incomplete — `webauthn_rp_id` and `webauthn_origins` must be set together, and every origin must be on the id or a subdomain of it, and `webauthn_rp_serves_app_files` needs the id (`mfa.webauthn_app_files_without_rp_id`) — `auth_links_base_url` is not a bare https origin, an entry in `allowed_web_origins` is not a bare http or https origin, or `organizations_create_on_signup` is on while no organization role template is the default admin (`role_template.default_admin_missing`); the role a sign-up's creator receives, and each identity provider arrival role, must be one every organization shares, not one organization's own; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or `default_language` names a language outside `available_languages` (`environment.default_language_invalid`), `languages` is empty, names a language twice or names one outside `available_languages` (`environment.languages_invalid`), or `default_language` is not one of `languages` (`environment.default_language_not_offered`); or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-settings",
                      *         "method": "PATCH"
@@ -36976,7 +39286,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Organizations setting updated. Enabling reserves the tier under the root for organizations; disabling requires an empty container and a flat Environment. */
+            /** @description Organizations setting updated. Enabling reserves the tier under the root for organizations; disabling requires an empty container and a flat Environment, and turns creating an organization on sign-up and requiring organization membership off. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -44265,7 +46575,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -44276,7 +46586,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "POST"
@@ -44738,7 +47048,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -44749,7 +47059,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`) or `token_exchange` (`oauth.web_client_token_exchange_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}",
                      *         "method": "PATCH"
@@ -45644,7 +47954,7 @@ export interface operations {
                         pagination: components["schemas"]["PageMetaDto"];
                         /** @description Every deny root binding the subject, on every page: the permission and the node a deny refuses it at. Empty under model version 1. A grant root at or beneath a deny root for the same permission grants nothing. */
                         denies: components["schemas"]["DenyRootResponseDto"][];
-                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
+                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity or an AI agent holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
                         refused_organizations: components["schemas"]["RefusedOrganizationResponseDto"][];
                     };
                 };
@@ -47721,6 +50031,2883 @@ export interface operations {
             };
         };
     };
+    ApiAgentsController_list: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Search agent names */
+                q?: string;
+                /** @description Sort column. Defaults to `name`, A to Z. */
+                sort_by?: "name" | "created";
+                /** @description Sort direction */
+                order?: "asc" | "desc";
+                /** @description Only agents with this status. Omit to show every agent. */
+                status?: "active" | "suspended";
+                /** @description Only agents that work in the Environment with this id. */
+                environment_id?: string;
+                /** @description When true, only agents with at least one owner. When false, only agents with none. Omit to show both. */
+                has_owner?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AgentRowDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentDto"];
+            };
+        };
+        responses: {
+            /** @description The agent was created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, or a user named as an owner is not an active member of the Account (`agent.owner_not_member`); or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, or a user named as an owner is not an active member of the Account (`agent.owner_not_member`); or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description `environment_id` names no Environment of the Account (`agent.environment_not_in_account`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "`environment_id` names no Environment of the Account (`agent.environment_not_in_account`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Another agent of the Account has this name, whatever its case (`agent.name_conflict`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "Another agent of the Account has this name, whatever its case (`agent.name_conflict`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Account's agent counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentsSummaryDto"];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/summary",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_remove: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent was deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_update: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAgentDto"];
+            };
+        };
+        responses: {
+            /** @description The agent as it now stands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`); or its `If-Match` header names no version (`if_match.invalid`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`); or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent changed since the version sent in `If-Match` was read (`version_mismatch`, with the agent as it now stands in `data.current`), or another agent of the Account has the new name (`agent.name_conflict`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent changed since the version sent in `If-Match` was read (`version_mismatch`, with the agent as it now stands in `data.current`), or another agent of the Account has the new name (`agent.name_conflict`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_addOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddAgentOwnerDto"];
+            };
+        };
+        responses: {
+            /** @description The owner was added; the agent as it now stands */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, or a user named as an owner is not an active member of the Account (`agent.owner_not_member`); or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, or a user named as an owner is not an active member of the Account (`agent.owner_not_member`); or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/owners",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/owners",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The user is already an owner of the agent (`agent.owner_conflict`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The user is already an owner of the agent (`agent.owner_conflict`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/owners",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_removeOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The owner was removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/owners/{userId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or the user is not an owner of the agent (`agent.owner_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or the user is not an owner of the agent (`agent.owner_not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/owners/{userId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_addEnvironmentMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddAgentEnvironmentMembershipDto"];
+            };
+        };
+        responses: {
+            /** @description The agent was added to the Environment; the agent as it now stands */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or `environment_id` names no Environment of the Account (`agent.environment_not_in_account`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or `environment_id` names no Environment of the Account (`agent.environment_not_in_account`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent is already in that Environment (`agent.env_membership.conflict`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent is already in that Environment (`agent.env_membership.conflict`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_removeEnvironmentMembership: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                envId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent was removed from the Environment */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships/{envId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or the agent is not in that Environment (`agent.env_membership.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or the agent is not in that Environment (`agent.env_membership.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships/{envId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_listCredentials: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Only the credentials that sign in to the Environment with this id. */
+                environment_id?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AgentCredentialResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_addCredential: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A key of your own, up to 255 characters, that makes this request safe to send again (a UUID is a good one). While the first request runs a repeat answers `409`; once it has succeeded a repeat with the same key and the same request is answered with the first response for 24 hours, and nothing is done twice. A request that failed gives the key back. Leave it out to send the request once.
+                 * @example 9f4e8c2a-1b3d-4f5e-8a7c-2d1e3b4c5d6e
+                 */
+                "Idempotency-Key"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentCredentialDto"];
+            };
+        };
+        responses: {
+            /** @description The credential was added. For a `secret` credential, `secret` carries its value, this once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentCredentialCreatedResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field or an id in the path is missing, malformed or out of range; a `key` credential has no `public_key` (`agent.credential.public_key_required`) or a `secret` credential has one (`agent.credential.public_key_not_allowed`); `public_key` is a private key (`agent.credential.private_key_refused`), is not one PEM public key (`agent.credential.public_key_invalid`) or is of a kind or size not accepted (`agent.credential.public_key_unsupported`); or `expires_at` is not in the future (`agent.credential.expires_at_in_past`); or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field or an id in the path is missing, malformed or out of range; a `key` credential has no `public_key` (`agent.credential.public_key_required`) or a `secret` credential has one (`agent.credential.public_key_not_allowed`); `public_key` is a private key (`agent.credential.private_key_refused`), is not one PEM public key (`agent.credential.public_key_invalid`) or is of a kind or size not accepted (`agent.credential.public_key_unsupported`); or `expires_at` is not in the future (`agent.credential.expires_at_in_past`); or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or `environment_id` names no Environment of the Account (`agent.environment_not_in_account`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or `environment_id` names no Environment of the Account (`agent.environment_not_in_account`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent is not a member of the Environment (`agent.credential.requires_env_membership`), or it already holds 5 credentials there (`agent.credential.limit_reached`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent is not a member of the Environment (`agent.credential.requires_env_membership`), or it already holds 5 credentials there (`agent.credential.limit_reached`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 422,
+                     *         "code": "request.refused",
+                     *         "message": "The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key.",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description More than 20 create requests in a minute from this caller (`x-canopy-rate-limit`); retry after the window */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 429,
+                     *         "code": "request.rate_limited",
+                     *         "message": "More than 20 create requests in a minute from this caller (`x-canopy-rate-limit`); retry after the window",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 503,
+                     *         "code": "server.error",
+                     *         "message": "The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_removeCredential: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                credentialId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The credential was removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials/{credentialId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or the agent has no such credential (`agent.credential.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or the agent has no such credential (`agent.credential.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/credentials/{credentialId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_setStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAgentStatusDto"];
+            };
+        };
+        responses: {
+            /** @description The agent as it now stands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`); or its `If-Match` header names no version (`if_match.invalid`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`); or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/status",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/status",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent changed since the version sent in `If-Match` was read (`version_mismatch`, with the agent as it now stands in `data.current`), or it already has the requested status (`agent.status_unchanged`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent changed since the version sent in `If-Match` was read (`version_mismatch`, with the agent as it now stands in `data.current`), or it already has the requested status (`agent.status_unchanged`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/status",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_setEnvironmentStatus: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+            };
+            path: {
+                id: string;
+                envId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetAgentStatusDto"];
+            };
+        };
+        responses: {
+            /** @description The agent as it now stands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentDetailResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`); or its `If-Match` header names no version (`if_match.invalid`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`); or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships/{envId}/status",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or the agent is not in that Environment (`agent.env_membership.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or the agent is not in that Environment (`agent.env_membership.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships/{envId}/status",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent's membership in the Environment changed since the version sent in `If-Match` was read (`version_mismatch`, with the agent as it now stands in `data.current`), or the agent already has the requested status there (`agent.env_membership.status_unchanged`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent's membership in the Environment changed since the version sent in `If-Match` was read (`version_mismatch`, with the agent as it now stands in `data.current`), or the agent already has the requested status there (`agent.env_membership.status_unchanged`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/environment-memberships/{envId}/status",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_listOrganizationSuspensions: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AgentOrganizationSuspensionResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_suspendInOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The developer's suspend of the agent in the organization, as it stands */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AgentOrganizationSuspensionResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions/{organizationId}",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an account API key without that `agent` scope, an Environment API key (`agent.*` is an account scope, which no Environment key holds), or an administrator without the Account capability that covers it",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or the id names no live organization in an Environment the agent is a member of (`agent.organization_suspension.organization_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or the id names no live organization in an Environment the agent is a member of (`agent.organization_suspension.organization_not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions/{organizationId}",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentsController_resumeInOrganization: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+                organizationId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The developer's suspend was lifted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or an Environment key sent an `X-Canopy-Environment` header naming another Environment than its own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions/{organizationId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (see the class-level `403`), or only the organization administrator's suspend stands, which the developer cannot lift (`agent.organization_suspension.other_side`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (see the class-level `403`), or only the organization administrator's suspend stands, which the developer cannot lift (`agent.organization_suspension.other_side`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions/{organizationId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), or the agent is suspended in that organization by neither side (`agent.organization_suspension.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), or the agent is suspended in that organization by neither side (`agent.organization_suspension.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/organization-suspensions/{organizationId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentRolesController_listAssignments: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Search role and node names */
+                q?: string;
+                /** @description Sort column. Defaults to `created`, oldest first. */
+                sort_by?: "role" | "node" | "created";
+                /** @description Sort direction */
+                order?: "asc" | "desc";
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AssignmentResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentRolesController_assignRole: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A key of your own, up to 255 characters, that makes this request safe to send again (a UUID is a good one). While the first request runs a repeat answers `409`; once it has succeeded a repeat with the same key and the same request is answered with the first response for 24 hours, and nothing is done twice. A request that failed gives the key back. Leave it out to send the request once.
+                 * @example 9f4e8c2a-1b3d-4f5e-8a7c-2d1e3b4c5d6e
+                 */
+                "Idempotency-Key"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAgentAssignmentDto"];
+            };
+        };
+        responses: {
+            /** @description Assignment created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AssignmentResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; the role is a system role (`rbac.system_role_not_assignable`) or inactive; the role belongs to another organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); the window runs backwards (`auth.effective_date_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; the role is a system role (`rbac.system_role_not_assignable`) or inactive; the role belongs to another organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); the window runs backwards (`auth.effective_date_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), the node or role does not exist in this Environment, or the assignment is not one this agent holds */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), the node or role does not exist in this Environment, or the assignment is not one this agent holds",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent is not a member of this Environment (`agent.role_requires_env_membership`), the agent already holds this role at this node (`rbac.assignment_conflict`), the caller's `If-Match` is stale (`assignment.version_mismatch`), or the change would leave an organization without an administrator (`organization.last_admin`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent is not a member of this Environment (`agent.role_requires_env_membership`), the agent already holds this role at this node (`rbac.assignment_conflict`), the caller's `If-Match` is stale (`assignment.version_mismatch`), or the change would leave an organization without an administrator (`organization.last_admin`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 422,
+                     *         "code": "request.refused",
+                     *         "message": "The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key.",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 503,
+                     *         "code": "server.error",
+                     *         "message": "The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentRolesController_removeAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                assignmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Assignment removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments/{assignmentId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), the node or role does not exist in this Environment, or the assignment is not one this agent holds */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), the node or role does not exist in this Environment, or the assignment is not one this agent holds",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments/{assignmentId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent is not a member of this Environment (`agent.role_requires_env_membership`), the agent already holds this role at this node (`rbac.assignment_conflict`), the caller's `If-Match` is stale (`assignment.version_mismatch`), or the change would leave an organization without an administrator (`organization.last_admin`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent is not a member of this Environment (`agent.role_requires_env_membership`), the agent already holds this role at this node (`rbac.assignment_conflict`), the caller's `If-Match` is stale (`assignment.version_mismatch`), or the change would leave an organization without an administrator (`organization.last_admin`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments/{assignmentId}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentRolesController_updateAssignment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+                assignmentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAssignmentDto"];
+            };
+        };
+        responses: {
+            /** @description Assignment updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AssignmentResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; the role is a system role (`rbac.system_role_not_assignable`) or inactive; the role belongs to another organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); the window runs backwards (`auth.effective_date_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; the role is a system role (`rbac.system_role_not_assignable`) or inactive; the role belongs to another organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); the window runs backwards (`auth.effective_date_invalid`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments/{assignmentId}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`), the node or role does not exist in this Environment, or the assignment is not one this agent holds */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`), the node or role does not exist in this Environment, or the assignment is not one this agent holds",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments/{assignmentId}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The agent is not a member of this Environment (`agent.role_requires_env_membership`), the agent already holds this role at this node (`rbac.assignment_conflict`), the caller's `If-Match` is stale (`assignment.version_mismatch`), or the change would leave an organization without an administrator (`organization.last_admin`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The agent is not a member of this Environment (`agent.role_requires_env_membership`), the agent already holds this role at this node (`rbac.assignment_conflict`), the caller's `If-Match` is stale (`assignment.version_mismatch`), or the change would leave an organization without an administrator (`organization.last_admin`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments/{assignmentId}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAgentRolesController_getGrants: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description `windows` adds `effective_from` and `effective_to` to every row and includes assignments outside their window, so the caller applies the window itself. */
+                include?: "windows";
+            };
+            header?: {
+                /** @description The `ETag` of a previous response for the same page, page size and `include`. Answers `304 Not Modified` while nothing that decides these grants has changed, so a client holding them revalidates without the grants being worked out again. */
+                "If-None-Match"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of `(permission, node_id)` pairs: the nodes the agent's active roles grant each permission at, in effect now unless `include=windows`, with `model_version` beside the page */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The version of the authorization model these rows describe. A client that evaluates from them refuses a version it does not know rather than guessing. */
+                        model_version: number;
+                        items: components["schemas"]["IdentityGrantResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                        /** @description Every deny root binding the subject, on every page: the permission and the node a deny refuses it at. Empty under model version 1. A grant root at or beneath a deny root for the same permission grants nothing. */
+                        denies: components["schemas"]["DenyRootResponseDto"][];
+                        /** @description Every organization refusing staff that the subject's grants at the Environment root do not reach, on every page. Present under model version 3 only for an identity or an AI agent holding a role at the Environment root; empty otherwise, and always empty for a machine client. A grant root at the Environment root grants nothing at or beneath one of these; a grant root at or beneath it still does. */
+                        refused_organizations: components["schemas"]["RefusedOrganizationResponseDto"][];
+                    };
+                };
+            };
+            /** @description The grants are unchanged since the supplied `ETag`. No body; keep using the held copy. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/grants",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks: an API key without that `rbac` scope, an administrator without the Account capability that covers it, or a caller who may not grant this role at this node",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/assignments",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No agent with that id is in the Account (`agent.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No agent with that id is in the Account (`agent.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/agents/{id}/grants",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
     ApiBillingController_getSubscription: {
         parameters: {
             query?: never;
@@ -47836,7 +53023,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Per-Account usage breakdown for every implemented plan dimension (dashboard_seats, mau, m2m_tokens, sso_connections). Each entry reports `limit`, `used`, and `percent` (used/limit capped at 1.0). Dimensions whose producer features haven't shipped yet are omitted from the response — the dashboard renders only what's present. */
+            /** @description Per-Account usage breakdown for every implemented plan dimension (dashboard_seats, mau, m2m_tokens, agent_tokens, sso_connections, organizations). Each entry reports `limit`, `used`, and `percent` (used/limit capped at 1.0). Dimensions whose producer features haven't shipped yet are omitted from the response: the dashboard renders only what's present. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -48097,9 +53284,9 @@ export interface operations {
                 order?: "asc" | "desc";
                 /** @description Filter by invoice status */
                 status?: "draft" | "open" | "paid" | "uncollectible" | "void";
-                /** @description Earliest creation date to include, as an ISO 8601 date (`2026-01-31`) */
+                /** @description Earliest creation date to include, as an ISO 8601 date (`2026-01-31`), read as a UTC day: invoices from its start in UTC count. */
                 from?: string;
-                /** @description Latest creation date to include, as an ISO 8601 date; the whole day counts */
+                /** @description Latest creation date to include, as an ISO 8601 date, read as a UTC day: the whole of it, to its end in UTC, counts. */
                 to?: string;
             };
             header?: never;

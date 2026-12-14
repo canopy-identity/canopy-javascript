@@ -107,6 +107,7 @@ function config(): DirectAuthConfig {
     password_login_enabled: true,
     email_otp_login_enabled: false,
     passkey_login_enabled: false,
+    native_passkeys_available: false,
     sso_login_enabled: false,
     social_providers: [],
     allow_self_signup: false,
@@ -1724,6 +1725,9 @@ describe("adding a method", () => {
 
     expect(client.startTotpEnrollment).toHaveBeenCalledTimes(1);
     expect(heading()).toBe(M("addFactor.totp.page_title"));
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="label"]')?.value,
+    ).toBe("T(authHosted.mfaEnroll.totpDefaultName)");
     expect(root().querySelector(".hp-qr svg")).not.toBeNull();
     expect(root().querySelector(".hp-copy code")?.textContent).toBe(
       "JBSW Y3DP EHPK 3PXP",
@@ -1815,6 +1819,9 @@ describe("adding a method", () => {
     await settle();
 
     expect(heading()).toBe(M("addFactor.webauthn.page_title"));
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="label"]')?.value,
+    ).toBe("T(authHosted.mfaEnroll.webauthnDefaultName)");
 
     fill("label", "YubiKey");
     await press(M("addFactor.webauthn.cta"));
@@ -1826,8 +1833,10 @@ describe("adding a method", () => {
     expect(
       root().querySelector("[data-hp-webauthn] .hp-alert")?.textContent,
     ).toBe(M("addFactor.webauthn.ceremony_failed"));
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="label"]')?.value,
+    ).toBe("YubiKey");
 
-    fill("label", "YubiKey");
     await press(M("addFactor.webauthn.cta"));
 
     expect(alertText()).toBe("YubiKey is set up.");
@@ -1866,6 +1875,9 @@ describe("adding a passkey to sign in with", () => {
     await press(M("addFactor.step_up_submit"));
 
     expect(heading()).toBe(M("addFactor.webauthn.passkey_page_title"));
+    expect(
+      root().querySelector<HTMLInputElement>('input[name="label"]')?.value,
+    ).toBe("");
 
     fill("label", "Phone");
     await press(M("addFactor.webauthn.passkey_cta"));

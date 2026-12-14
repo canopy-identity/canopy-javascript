@@ -13,7 +13,7 @@
 
 ### Minor Changes
 
-- 87156a8: `onDecision` and `onDenied` now hear every refusal `CanopyGuard` gives, not only the ones the authorizer decides. The guard reports its own, once each and with the same event shape: no identity on the request (`identity_missing`, with an empty `identity_id`), a `node` check with no node or no `resolveNode` (`node_missing`), an `org` check acting in no organization, staff included (`org_missing`), and a subject Canopy does not know (`identity_unknown`, or `acting_client_not_granted` when it is the client acting on a delegated token). The event carries what was known: the permission and the scope, and the identity and the node once resolved. A hook that throws still changes nothing, and none is awaited. A check that could not be decided (Canopy unreachable or rate-limiting, a misconfiguration, a caller hanging up) reaches neither hook. A refusal by a deny carries the deny's id in `decision.deny_id`.
+- 87156a8: `onDecision` and `onDenied` now hear every refusal `CanopyGuard` gives, not only the ones the authorizer decides. The guard reports its own, once each and with the same event shape: no identity on the request (`identity_missing`, with an empty `identity_id`), a `node` check with no node or no `resolveNode` (`node_missing`), an `org` check acting in no organization, staff included (`org_missing`), and a subject Canopy does not know (`identity_unknown`). The event carries what was known: the permission and the scope, and the identity and the node once resolved. A hook that throws still changes nothing, and none is awaited. A check that could not be decided (Canopy unreachable or rate-limiting, a misconfiguration, a caller hanging up) reaches neither hook. A refusal by a deny carries the deny's id in `decision.deny_id`.
   
   Expect `onDenied` to fire on refusals it did not hear before, and handle the new reasons in an exhaustive `switch` over `decision.reason`.
 - 9a6ac67: `CanopyGuard` answers `403` inside an organization that refuses staff when only a role at the Environment root would allow the check, as the API does, for every identity, members included. `onDecision` and `onDenied` hear it with `decision.reason` `staff_entry_refused` and the refusing organization in `decision.organization_id`; the refusals the guard reports itself carry `organization_id: null`. A version of this package whose `@canopy-io/node` predates authorization model 3 fails closed with a `500` (`authorizer.model_version_unknown`) for staff in an Environment where an organization refuses staff; upgrading is the fix.
@@ -79,10 +79,6 @@
   - @canopy-io/node@0.23.0
 
 ## 0.9.0
-
-### Minor Changes
-
-- 2c9163d: A machine client can act for a signed-in person. `exchangeToken` trades the person's access token for a `delegated` one (RFC 8693 token exchange); the verifier accepts the `delegated` type per call with `alsoAllow: ["delegated"]`, holds it to `serviceAudience` and requires its `act.sub`, and `delegation(claims)` reads the person and the client off it. `LocalAuthorizer.evaluate` takes `acting_client_id` and allows only when the identity and the client both hold the permission (`acting_client_not_granted` otherwise). In NestJS, `@AllowDelegatedTokens()` admits the token on a route, and `CanopyGuard` then checks both. The generated types carry `acting_client_id` and `acting_client_allowed` on evaluate. The skill says which credential an agent holds, names three mistakes (a full-access key, an account key it does not need, the person's own token) and shows an agent acting for a person.
 
 ### Patch Changes
 

@@ -15,6 +15,7 @@ import {
 import { CanopyTokenGuard } from "./canopy-token.guard.js";
 import type { CanopyModuleOptions } from "./options.js";
 import {
+  CANOPY_ALLOW_AGENT_TOKENS,
   CANOPY_ALLOW_DELEGATED_TOKENS,
   CANOPY_ALLOW_SERVICE_TOKENS,
 } from "./tokens.js";
@@ -146,9 +147,22 @@ describe("CanopyTokenGuard — service tokens", () => {
     });
   });
 
-  it("widens to both where the route admits both", async () => {
+  it("widens the verifier to an agent's own tokens where the route admits them", async () => {
+    const { guard, verifyMock } = setup(() => Promise.resolve(CLAIMS), {}, [
+      CANOPY_ALLOW_AGENT_TOKENS,
+    ]);
+
+    await guard.canActivate(
+      contextFor({ headers: { authorization: "Bearer t" } }),
+    );
+
+    expect(verifyMock).toHaveBeenCalledWith("t", { alsoAllow: ["agent"] });
+  });
+
+  it("widens to every type the route admits", async () => {
     const { guard, verifyMock } = setup(() => Promise.resolve(CLAIMS), {}, [
       CANOPY_ALLOW_SERVICE_TOKENS,
+      CANOPY_ALLOW_AGENT_TOKENS,
       CANOPY_ALLOW_DELEGATED_TOKENS,
     ]);
 
@@ -157,7 +171,7 @@ describe("CanopyTokenGuard — service tokens", () => {
     );
 
     expect(verifyMock).toHaveBeenCalledWith("t", {
-      alsoAllow: ["service", "delegated"],
+      alsoAllow: ["service", "agent", "delegated"],
     });
   });
 

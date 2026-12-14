@@ -22,6 +22,7 @@ export type {
 } from "./client.js";
 
 export {
+  AGENT_TTL_MS,
   DEFAULT_MAX_NODES,
   LocalAuthorizer,
   MAX_TTL_MS,
@@ -63,22 +64,36 @@ export type { CanopyErrorBody } from "./errors.js";
 export { authorizationErrorStatus, tokenErrorStatus } from "./status.js";
 export type { FailureStatus } from "./status.js";
 
-export {
-  ACCESS_TOKEN_TYPE,
-  exchangeToken,
-  TOKEN_EXCHANGE_GRANT,
-} from "./exchange.js";
-export type { ExchangedToken, ExchangeTokenOptions } from "./exchange.js";
+export { CanopyAgent } from "./agent.js";
+export type {
+  AgentCredential,
+  AgentToken,
+  AgentTokenCallOptions,
+  CanopyAgentOptions,
+} from "./agent.js";
 
-export { delegation, orgContext, TokenVerifier } from "./verify.js";
+export {
+  delegation,
+  orgContext,
+  principalOf,
+  TokenVerifier,
+} from "./verify.js";
 export type {
   CanopyDelegation,
   CanopyOrgContext,
+  CanopyPrincipal,
   CanopyTokenClaims,
   VerifyCallOptions,
   TokenVerifierOptions,
 } from "./verify.js";
 
+export { Agents } from "./resources/agents.js";
+export type {
+  AgentAssignmentItem,
+  AgentCredentialItem,
+  AgentItem,
+  AgentOrganizationSuspensionItem,
+} from "./resources/agents.js";
 export { Assignments } from "./resources/assignments.js";
 export type { AssignmentItem } from "./resources/assignments.js";
 export { Identities } from "./resources/identities.js";

@@ -240,6 +240,12 @@ export interface DirectAuthConfig {
   password_login_enabled: boolean;
   email_otp_login_enabled: boolean;
   passkey_login_enabled: boolean;
+  /**
+   * Whether a phone app holding this publishable key can run a passkey
+   * ceremony in this Environment. Always `false` for the `web` key a browser
+   * holds, whose passkeys `passkey_login_enabled` governs.
+   */
+  native_passkeys_available: boolean;
   sso_login_enabled: boolean;
   social_providers: { slug: string; kind: string; display_name: string }[];
   allow_self_signup: boolean;
@@ -1756,12 +1762,17 @@ export class CanopyDirectClient {
   }
 
   /**
-   * End every session, this one with them. The session ends here too, as a
-   * refused refresh ends it: memory is cleared and `onSessionEnd` is called
-   * with the code `session_revoked`.
+   * End every session, this one with them. The call is sent with
+   * credentials, so the browser applies the answer's cleared refresh
+   * cookie. The session ends here too, as a refused refresh ends it: memory
+   * is cleared and `onSessionEnd` is called with the code `session_revoked`.
    */
   async revokeAllSessions(): Promise<void> {
-    await this.#self("sessions/revoke-all", { method: "POST", body: {} });
+    await this.#self("sessions/revoke-all", {
+      method: "POST",
+      body: {},
+      cookie: true,
+    });
 
     const ended = new CanopyAuthError(
       "session_revoked",

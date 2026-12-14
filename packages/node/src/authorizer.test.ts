@@ -1231,16 +1231,102 @@ describe("LocalAuthorizer — machine clients", () => {
   });
 });
 
-describe("LocalAuthorizer — a machine client acting for an identity", () => {
-  /** The identity's grants everywhere; the client's from `clientGrants`. */
-  function acting(clientGrants: unknown) {
+/**
+ * An AI agent holds roles of its own, read from its own grants, and is
+ * decided by a person's rules: denies first, then an organization refusing
+ * its role at the root. Its grants are held no longer than a minute.
+ */
+describe("LocalAuthorizer — AI agents", () => {
+  const agentCheck = (nodeId: string) => ({
+    ...check(nodeId),
+    principal_type: "agent" as const,
+  });
+
+  it("reads an agent's grants from the agent's own path", async () => {
+    const { authorizer, request } = makeAuthorizer();
+
+    expect(await authorizer.evaluate(agentCheck("frontend"))).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+    expect(request.mock.calls[0]?.[1]).toBe("/api/v1/agents/id-1/grants");
+  });
+
+  it("caches an agent and an identity with the same id apart", async () => {
+    const { authorizer, request } = makeAuthorizer();
+
+    await authorizer.evaluate(check("frontend"));
+    await authorizer.evaluate(agentCheck("frontend"));
+    await authorizer.evaluate(check("frontend"));
+    await authorizer.evaluate(agentCheck("frontend"));
+
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds an agent's grants a minute at most, whatever ttlMs says", async () => {
+    const { authorizer, request, advance } = makeAuthorizer({
+      ttlMs: 300_000,
+    });
+
+    await authorizer.evaluate(agentCheck("frontend"));
+    await authorizer.evaluate(check("frontend"));
+    advance(60_001);
+    await authorizer.evaluate(agentCheck("frontend"));
+    await authorizer.evaluate(check("frontend"));
+
+    expect(request.mock.calls.map((call) => call[1])).toEqual([
+      "/api/v1/agents/id-1/grants",
+      "/api/v1/identities/id-1/grants",
+      "/api/v1/agents/id-1/grants",
+    ]);
+  });
+
+  it("keeps a shorter ttlMs for an agent", async () => {
+    const { authorizer, request, advance } = makeAuthorizer({ ttlMs: 5_000 });
+
+    await authorizer.evaluate(agentCheck("frontend"));
+    advance(5_001);
+    await authorizer.evaluate(agentCheck("frontend"));
+
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an agent inside an organization its grants read names", async () => {
+    const { authorizer } = makeAuthorizer({
+      grants: {
+        ...GRANTS,
+        items: [{ permission: "reports.view", node_id: "root" }],
+        refused_organizations: [{ node_id: "engineering" }],
+      },
+    });
+
+    expect(await authorizer.evaluate(agentCheck("frontend"))).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "engineering",
+    });
+    expect(await authorizer.evaluate(agentCheck("sales"))).toEqual({
+      allowed: true,
+      reason: null,
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+});
+
+describe("LocalAuthorizer — an AI agent acting for an identity", () => {
+  /** The identity's grants everywhere; the agent's from `agentGrants`. */
+  function acting(agentGrants: unknown) {
     const harness = makeAuthorizer();
 
     harness.request.mockImplementation((...args: never[]) => {
       const path = (args as unknown[])[1] as string;
 
       return Promise.resolve(
-        path.startsWith("/api/v1/oauth-clients/") ? clientGrants : GRANTS,
+        path.startsWith("/api/v1/agents/") ? agentGrants : GRANTS,
       );
     });
 
@@ -1249,10 +1335,10 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
 
   const delegated = (nodeId: string) => ({
     ...check(nodeId),
-    acting_client_id: "client-1",
+    acting_agent_id: "agent-1",
   });
 
-  it("allows only what the identity and the client both hold", async () => {
+  it("allows only what the identity and the agent both hold", async () => {
     const { authorizer, request } = acting(GRANTS);
 
     expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
@@ -1264,12 +1350,12 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
     expect(request.mock.calls.map((call) => call[1])).toEqual(
       expect.arrayContaining([
         "/api/v1/identities/id-1/grants",
-        "/api/v1/oauth-clients/client-1/grants",
+        "/api/v1/agents/agent-1/grants",
       ]),
     );
   });
 
-  it("refuses what the identity holds and the client does not", async () => {
+  it("refuses what the identity holds and the agent does not", async () => {
     const { authorizer } = acting({
       model_version: 1,
       items: [{ permission: "reports.view", node_id: "sales" }],
@@ -1279,13 +1365,29 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
 
     expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
       allowed: false,
-      reason: "acting_client_not_granted",
+      reason: "acting_agent_not_granted",
       deny_id: null,
       organization_id: null,
     });
   });
 
-  it("reports the identity's own refusal without asking the client", async () => {
+  it("refuses for a suspended agent, whose grants read is empty", async () => {
+    const { authorizer } = acting({
+      model_version: 1,
+      items: [],
+      pagination: meta(1, 0),
+      refused_organizations: [],
+    });
+
+    expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
+      allowed: false,
+      reason: "acting_agent_not_granted",
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("reports the identity's own refusal without asking the agent", async () => {
     const { authorizer, request } = acting(GRANTS);
 
     expect(await authorizer.evaluate(delegated("sales"))).toEqual({
@@ -1296,12 +1398,12 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
     });
     expect(
       request.mock.calls.some((call) =>
-        String(call[1]).startsWith("/api/v1/oauth-clients/"),
+        String(call[1]).startsWith("/api/v1/agents/"),
       ),
     ).toBe(false);
   });
 
-  it("names a deny that binds the client", async () => {
+  it("names a deny that binds the agent", async () => {
     const { authorizer } = acting(
       withDenies(
         [{ permission: "reports.view", node_id: "engineering" }],
@@ -1317,14 +1419,125 @@ describe("LocalAuthorizer — a machine client acting for an identity", () => {
     });
   });
 
-  it("refuses an empty acting client", async () => {
+  it("names the organization that refuses the agent", async () => {
+    const { authorizer } = acting({
+      ...GRANTS,
+      items: [{ permission: "reports.view", node_id: "root" }],
+      refused_organizations: [{ node_id: "engineering" }],
+    });
+
+    expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
+      allowed: false,
+      reason: "staff_entry_refused",
+      deny_id: null,
+      organization_id: "engineering",
+    });
+  });
+
+  it("refuses an empty acting agent", async () => {
     const { authorizer } = acting(GRANTS);
 
     expect(
-      await authorizer.evaluate({ ...check("frontend"), acting_client_id: "" }),
+      await authorizer.evaluate({ ...check("frontend"), acting_agent_id: "" }),
     ).toEqual({
       allowed: false,
-      reason: "acting_client_not_granted",
+      reason: "acting_agent_not_granted",
+      deny_id: null,
+      organization_id: null,
+    });
+  });
+
+  it("makes no call per request: three cold, none warm, three 304s a minute on", async () => {
+    let clock = 1_000;
+    const calls: string[] = [];
+    const request = vi.fn();
+    const client = {
+      request,
+      requestConditional: vi.fn(
+        (_method: string, path: string, etag: string | undefined) => {
+          calls.push(`${path}${etag ? " (revalidate)" : ""}`);
+
+          if (etag) {
+            return Promise.resolve({ modified: false });
+          }
+
+          return Promise.resolve({
+            modified: true,
+            etag: 'W/"v1"',
+            data: path.endsWith("/grants") ? GRANTS : TREE,
+          });
+        },
+      ),
+    } as unknown as CanopyClient;
+    const authorizer = new LocalAuthorizer(client, { now: () => clock });
+
+    expect((await authorizer.evaluate(delegated("frontend"))).allowed).toBe(
+      true,
+    );
+
+    const cold = calls.length;
+
+    for (let i = 0; i < 50; i += 1) {
+      await authorizer.evaluate(delegated("frontend"));
+    }
+
+    const warm = calls.length - cold;
+
+    clock += 60_001;
+    await authorizer.evaluate(delegated("frontend"));
+
+    expect(cold).toBe(3);
+    expect(warm).toBe(0);
+    expect(calls.slice(cold)).toEqual([
+      "/api/v1/identities/id-1/grants (revalidate)",
+      "/api/v1/nodes/parents (revalidate)",
+      "/api/v1/agents/agent-1/grants (revalidate)",
+    ]);
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("refuses a suspended agent from the next check once its event is applied", async () => {
+    let suspended = false;
+    const { authorizer, request } = acting(GRANTS);
+
+    request.mockImplementation((...args: never[]) => {
+      const path = (args as unknown[])[1] as string;
+
+      if (path.startsWith("/api/v1/agents/") && suspended) {
+        return Promise.resolve({
+          model_version: 1,
+          items: [],
+          pagination: meta(1, 0),
+          refused_organizations: [],
+        });
+      }
+
+      return Promise.resolve(GRANTS);
+    });
+
+    expect((await authorizer.evaluate(delegated("frontend"))).allowed).toBe(
+      true,
+    );
+
+    suspended = true;
+
+    expect(
+      authorizer.applyEvent({
+        event: "agent.suspended",
+        data: {
+          resource_type: "agent",
+          resource_id: "agent-1",
+          metadata: { level: "agent" },
+        },
+      }),
+    ).toEqual({
+      event: "agent.suspended",
+      invalidated: "subjects",
+      subjects: [{ principalType: "agent", id: "agent-1" }],
+    });
+    expect(await authorizer.evaluate(delegated("frontend"))).toEqual({
+      allowed: false,
+      reason: "acting_agent_not_granted",
       deny_id: null,
       organization_id: null,
     });
@@ -1724,8 +1937,9 @@ describe("LocalAuthorizer, naming the deny that refuses", () => {
  * identity's deny refuses before any grant is read (`AuthorizationService.
  * evaluate`); a machine client's refuses only once a grant in effect on the
  * lineage would allow (`evaluateOAuthClient`), so a client granted nothing
- * there is not granted and names no deny. On a delegated token the identity
- * is asked first, and its refusal is the answer.
+ * there is not granted and names no deny. An AI agent is weighed as an
+ * identity is. On a delegated token the identity is asked first, and its
+ * refusal is the answer.
  */
 describe("LocalAuthorizer, in the API's order of checks", () => {
   const view = (node_id: string) => ({ permission: "reports.view", node_id });
@@ -1735,65 +1949,51 @@ describe("LocalAuthorizer, in the API's order of checks", () => {
     deny_id,
   });
 
-  /** One grants page for the identity, another for the client acting for it. */
-  function subjects(identity: unknown, client: unknown) {
+  /** One grants page for the identity, another for the agent acting for it. */
+  function subjects(identity: unknown, agent: unknown) {
     const harness = makeAuthorizer();
 
     harness.request.mockImplementation((...args: never[]) => {
       const path = (args as unknown[])[1] as string;
 
       return Promise.resolve(
-        path.startsWith("/api/v1/oauth-clients/") ? client : identity,
+        path.startsWith("/api/v1/agents/") ? agent : identity,
       );
     });
 
     return harness;
   }
 
-  const clientRead = (request: ReadMock) =>
+  const agentRead = (request: ReadMock) =>
     request.mock.calls.some((call) =>
-      String(call[1]).startsWith("/api/v1/oauth-clients/"),
+      String(call[1]).startsWith("/api/v1/agents/"),
     );
 
   const delegated = (scope: "node" | "app_wide") => ({
     identity_id: "id-1",
     permission: "reports.view",
-    acting_client_id: "client-1",
+    acting_agent_id: "agent-1",
     ...(scope === "node"
       ? { node_id: "frontend" }
       : { scope: "app_wide" as const }),
   });
 
   describe.each(["node", "app_wide"] as const)("%s", (scope) => {
-    it("answers ACTING_CLIENT_NOT_GRANTED with no deny when the client is granted nothing and denied", async () => {
+    it("answers DENIED with the agent's deny when the agent is granted and denied", async () => {
       const { authorizer } = subjects(
         GRANTS,
-        withDenies([], [denyAt("engineering", "client-deny")]),
-      );
-
-      expect(await authorizer.evaluate(delegated(scope))).toEqual({
-        allowed: false,
-        reason: "acting_client_not_granted",
-        deny_id: null,
-        organization_id: null,
-      });
-    });
-
-    it("answers DENIED with the client's deny when the client is granted and denied", async () => {
-      const { authorizer } = subjects(
-        GRANTS,
-        withDenies([view("root")], [denyAt("root", "client-deny")]),
+        withDenies([view("root")], [denyAt("root", "agent-deny")]),
       );
 
       expect(await authorizer.evaluate(delegated(scope))).toEqual({
         allowed: false,
         reason: "denied",
-        deny_id: "client-deny",
+        deny_id: "agent-deny",
         organization_id: null,
       });
     });
 
-    it("answers DENIED with the identity's deny, without asking the client, when the identity is granted and denied", async () => {
+    it("answers DENIED with the identity's deny, without asking the agent, when the identity is granted and denied", async () => {
       const { authorizer, request } = subjects(
         withDenies([view("engineering")], [denyAt("root", "identity-deny")]),
         GRANTS,
@@ -1805,13 +2005,13 @@ describe("LocalAuthorizer, in the API's order of checks", () => {
         deny_id: "identity-deny",
         organization_id: null,
       });
-      expect(clientRead(request)).toBe(false);
+      expect(agentRead(request)).toBe(false);
     });
 
     it("answers DENIED with the identity's deny when both are denied", async () => {
       const { authorizer, request } = subjects(
         withDenies([view("engineering")], [denyAt("root", "identity-deny")]),
-        withDenies([view("engineering")], [denyAt("root", "client-deny")]),
+        withDenies([view("engineering")], [denyAt("root", "agent-deny")]),
       );
 
       expect(await authorizer.evaluate(delegated(scope))).toEqual({
@@ -1820,7 +2020,35 @@ describe("LocalAuthorizer, in the API's order of checks", () => {
         deny_id: "identity-deny",
         organization_id: null,
       });
-      expect(clientRead(request)).toBe(false);
+      expect(agentRead(request)).toBe(false);
+    });
+  });
+
+  it("answers DENIED with the agent's deny on a node when the agent is granted nothing and denied", async () => {
+    const { authorizer } = subjects(
+      GRANTS,
+      withDenies([], [denyAt("engineering", "agent-deny")]),
+    );
+
+    expect(await authorizer.evaluate(delegated("node"))).toEqual({
+      allowed: false,
+      reason: "denied",
+      deny_id: "agent-deny",
+      organization_id: null,
+    });
+  });
+
+  it("answers ACTING_AGENT_NOT_GRANTED app_wide when the agent is granted nothing and denied", async () => {
+    const { authorizer } = subjects(
+      GRANTS,
+      withDenies([], [denyAt("engineering", "agent-deny")]),
+    );
+
+    expect(await authorizer.evaluate(delegated("app_wide"))).toEqual({
+      allowed: false,
+      reason: "acting_agent_not_granted",
+      deny_id: null,
+      organization_id: null,
     });
   });
 
@@ -1836,7 +2064,7 @@ describe("LocalAuthorizer, in the API's order of checks", () => {
       deny_id: "identity-deny",
       organization_id: null,
     });
-    expect(clientRead(request)).toBe(false);
+    expect(agentRead(request)).toBe(false);
   });
 
   it("answers PERMISSION_NOT_GRANTED with no deny app_wide when the identity is granted nothing and denied", async () => {
@@ -2487,7 +2715,7 @@ describe("LocalAuthorizer — organizations that refuse staff", () => {
     expect(
       await authorizer.evaluate({
         ...check("frontend"),
-        acting_client_id: "client-1",
+        acting_agent_id: "agent-1",
       }),
     ).toEqual({
       allowed: false,

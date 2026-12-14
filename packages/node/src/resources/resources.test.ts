@@ -695,3 +695,146 @@ describe("organizations", () => {
     expect(second?.searchParams.get("page")).toBe("2");
   });
 });
+
+describe("agents", () => {
+  it.each([
+    ["list", "/api/v1/agents"],
+    ["credentials", "/api/v1/agents/agt_1/credentials"],
+    ["roles", "/api/v1/agents/agt_1/assignments"],
+    [
+      "organizationSuspensions",
+      "/api/v1/agents/agt_1/organization-suspensions",
+    ],
+  ] as const)("walks every page of %s", async (method, path) => {
+    const { canopy, calls } = paged([
+      page([{ id: "a" }], 1, true),
+      page([{ id: "b" }], 2, false),
+    ]);
+    const lister =
+      method === "list" ? canopy.agents.list() : canopy.agents[method]("agt_1");
+
+    expect(await lister.all()).toEqual([{ id: "a" }, { id: "b" }]);
+    expect(calls).toHaveLength(2);
+    expect(new URL(calls[0] ?? "").pathname).toBe(path);
+    expect(new URL(calls[1] ?? "").searchParams.get("page")).toBe("2");
+  });
+
+  it("wires the record's reads and writes", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.agents.get("agt_1");
+    await canopy.agents.create({ name: "Triage" });
+    await canopy.agents.update("agt_1", { name: "Desk" }, { ifMatch: "4" });
+    await canopy.agents.delete("agt_1");
+
+    expect(
+      calls.map((call) => [call.method, new URL(call.url).pathname]),
+    ).toEqual([
+      ["GET", "/api/v1/agents/agt_1"],
+      ["POST", "/api/v1/agents"],
+      ["PATCH", "/api/v1/agents/agt_1"],
+      ["DELETE", "/api/v1/agents/agt_1"],
+    ]);
+    expect(calls[1]?.body).toEqual({ name: "Triage" });
+    expect(calls[2]?.headers["If-Match"]).toBe("4");
+  });
+
+  it("suspends and resumes at each level", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.agents.suspend("agt_1", { ifMatch: "2" });
+    await canopy.agents.resume("agt_1");
+    await canopy.agents.suspendInEnvironment("agt_1", "env_1");
+    await canopy.agents.resumeInEnvironment("agt_1", "env_1");
+    await canopy.agents.suspendInOrganization("agt_1", "org_1");
+    await canopy.agents.resumeInOrganization("agt_1", "org_1");
+
+    expect(
+      calls.map((call) => [call.method, new URL(call.url).pathname, call.body]),
+    ).toEqual([
+      ["PATCH", "/api/v1/agents/agt_1/status", { status: "suspended" }],
+      ["PATCH", "/api/v1/agents/agt_1/status", { status: "active" }],
+      [
+        "PATCH",
+        "/api/v1/agents/agt_1/environment-memberships/env_1/status",
+        { status: "suspended" },
+      ],
+      [
+        "PATCH",
+        "/api/v1/agents/agt_1/environment-memberships/env_1/status",
+        { status: "active" },
+      ],
+      ["PUT", "/api/v1/agents/agt_1/organization-suspensions/org_1", undefined],
+      [
+        "DELETE",
+        "/api/v1/agents/agt_1/organization-suspensions/org_1",
+        undefined,
+      ],
+    ]);
+    expect(calls[0]?.headers["If-Match"]).toBe("2");
+  });
+
+  it("wires Environments and credentials", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.agents.addEnvironment("agt_1", "env_1");
+    await canopy.agents.removeEnvironment("agt_1", "env_1");
+    await canopy.agents.addCredential(
+      "agt_1",
+      { environment_id: "env_1", kind: "secret" },
+      { idempotencyKey: "once" },
+    );
+    await canopy.agents.removeCredential("agt_1", "cred_1");
+
+    expect(
+      calls.map((call) => [call.method, new URL(call.url).pathname, call.body]),
+    ).toEqual([
+      [
+        "POST",
+        "/api/v1/agents/agt_1/environment-memberships",
+        { environment_id: "env_1" },
+      ],
+      [
+        "DELETE",
+        "/api/v1/agents/agt_1/environment-memberships/env_1",
+        undefined,
+      ],
+      [
+        "POST",
+        "/api/v1/agents/agt_1/credentials",
+        { environment_id: "env_1", kind: "secret" },
+      ],
+      ["DELETE", "/api/v1/agents/agt_1/credentials/cred_1", undefined],
+    ]);
+    expect(calls[2]?.headers["Idempotency-Key"]).toBe("once");
+  });
+
+  it("acts on roles in the Environment it names", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.agents.assignRole(
+      "agt_1",
+      { node_id: "n1", role_id: "r1" },
+      { environmentId: "env_1" },
+    );
+    await canopy.agents.updateRole(
+      "agt_1",
+      "asg_1",
+      { role_id: "r2", effective_to: null },
+      { ifMatch: "7", environmentId: "env_1" },
+    );
+    await canopy.agents.removeRole("agt_1", "asg_1", { ifMatch: "8" });
+
+    expect(
+      calls.map((call) => [call.method, new URL(call.url).pathname]),
+    ).toEqual([
+      ["POST", "/api/v1/agents/agt_1/assignments"],
+      ["PATCH", "/api/v1/agents/agt_1/assignments/asg_1"],
+      ["DELETE", "/api/v1/agents/agt_1/assignments/asg_1"],
+    ]);
+    expect(calls[0]?.headers["X-Canopy-Environment"]).toBe("env_1");
+    expect(calls[1]?.headers["X-Canopy-Environment"]).toBe("env_1");
+    expect(calls[1]?.headers["If-Match"]).toBe("7");
+    expect(calls[2]?.headers["If-Match"]).toBe("8");
+  });
+});

@@ -22,6 +22,7 @@ Despite the name, it is not Node-only: the client is `fetch` and nothing else, s
 ## Features
 
 - **Typed resource wrappers** for `permissions`, `identities`, `roles`, `assignments` and `organizations` — the ones every integration touches.
+- **AI agents.** `CanopyAgent` signs an agent in with its own credential and obtains tokens for it to act for a signed-in person; `canopy.agents` manages agents, their credentials, roles and suspensions, and every list walks its pages.
 - **The whole API, typed.** Any operation without a wrapper is reachable through `canopy.client.request` with the same envelope handling, error typing and retry policy.
 - **Both credential types.** An API key (`cnpy_…`, sent as `X-API-Key`) for server-to-server calls, or an identity or portal JWT sent as a bearer token.
 - **Envelope unwrapping.** All five response shapes are handled, so a call returns the payload rather than a wrapper.
@@ -149,31 +150,70 @@ if (claims.type === "service") {
 A machine client pinned to an organization carries that organization's claims,
 read through `orgContext` like a person's.
 
-A machine client with token exchange on can also **act for a signed-in
-person**. `exchangeToken` trades the person's access token for a `delegated`
-one: `sub` is the person, `act.sub` the client, `gty` is `token-exchange`, and
-it reaches only what both hold. Like a service token it names your API in
-`aud` and is held to `serviceAudience`; admit it per call with
-`alsoAllow: ["delegated"]`, and read both principals with `delegation`:
+An **AI agent** is a principal of its own on your Account, with its own
+roles, credentials and suspend. It signs in as itself, and its token's `type`
+is `agent`, `sub` and `client_id` the agent's id, `sub_profile` `ai_agent`
+and `gty` `client_credentials`. It can also act for a signed-in person: it
+exchanges the person's access token for a `delegated` one, whose `sub` is the
+person and whose `act` names the agent (`act.sub` its id, `act.sub_profile`
+`ai_agent`), and which reaches only what both hold. Both name the Environment
+that issued them in `aud`, so neither `audience` nor `serviceAudience` applies:
+the verifier accepts one only when `aud` is the Environment its own
+`environment_id` states, and the `environmentId` you built the verifier with.
+Admit each on the calls built for it, and read the subject of the check with
+`principalOf`, or the two principals of a delegated token with `delegation`:
 
 ```ts
-// The agent's side.
-const { accessToken } = await exchangeToken({
-  clientId: process.env.AGENT_CLIENT_ID!,
-  clientSecret: process.env.AGENT_CLIENT_SECRET!,
-  subjectToken: personAccessToken,
-  audience: "https://api.example.com",
+const claims = await verifier.verify(bearerToken, {
+  alsoAllow: ["agent", "delegated"],
 });
 
-// Your API's side.
-const claims = await verifier.verify(bearerToken, { alsoAllow: ["delegated"] });
-const acting = delegation(claims); // { identityId, actingClientId }
+delegation(claims); // { identityId, agentId, credentialId } on a delegated token, else null
+
+const decision = await authorizer.evaluate({
+  ...principalOf(claims), // the person and acting_agent_id, or the agent itself
+  permission: "tickets.triage",
+  node_id: ticketNodeId,
+});
 ```
 
-Authorize it with `acting_client_id` (below). Canopy's own API refuses a
-delegated token, and it has no refresh token: exchange again when it expires.
-A refusal throws `CanopyError` with the OAuth error as its code
-(`oauth.invalid_grant` once the person has signed out).
+Suspending an agent revokes no token it already holds: its tokens verify until
+they expire, an hour at most. What stops it is authorization: the agent's
+grants come back empty once it is suspended, so a check through
+`LocalAuthorizer` refuses it (below). Canopy's own API refuses both types.
+
+The agent's side is `CanopyAgent`. It signs in with one of the agent's
+credentials, a key pair (a client assertion signed for every request, RFC 7523) or a secret, and holds each token until a minute before it expires:
+
+```ts
+const agent = new CanopyAgent({
+  agentId: process.env.CANOPY_AGENT_ID!,
+  environmentId: process.env.CANOPY_ENVIRONMENT_ID!,
+  credential: {
+    kind: "key",
+    credentialId: process.env.CANOPY_AGENT_CREDENTIAL_ID!,
+    algorithm: "ES256",
+    privateKey: process.env.CANOPY_AGENT_PRIVATE_KEY!, // PKCS #8 PEM
+  },
+});
+
+const own = await agent.token(); // as itself
+const forAna = await agent.actFor(anaAccessToken); // for a signed-in person
+
+await fetch("https://api.example.com/tickets", {
+  headers: { Authorization: `Bearer ${forAna.accessToken}` },
+});
+```
+
+A token for a person is held for that person's token and never past it:
+Canopy issues it for what is left of the person's token, an hour at most.
+Neither token has a refresh token. A refusal throws `CanopyError` with the
+OAuth error as its code (`oauth.invalid_client` for a credential that does not
+prove the agent or a suspended agent, `oauth.invalid_grant` once the person has
+signed out or works in an organization the agent is suspended in, and
+`oauth.invalid_request` with `retryAfterMs` past the agent's 60 tokens a
+minute). Pass `scope: "permissions"` for tokens that list the permission keys
+held. On a custom auth domain, pass `issuer` instead of `environmentId`.
 
 If Canopy cannot be reached when the cached keys are due for a refresh, the
 verifier keeps verifying with the keys it holds; only a verifier that has never
@@ -471,7 +511,7 @@ every request then finds the cache expired and refetches.
 Each answer is `{ allowed, reason, deny_id, organization_id }`, and carries a
 reason when it is no, from what the grant roots and the tree can say:
 `permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`,
-`denied`, `staff_entry_refused`, `acting_client_not_granted`, or
+`denied`, `staff_entry_refused`, `acting_agent_not_granted`, or
 `node_missing` for a `node` check with no node. `deny_id` names the deny that
 refused when the reason is `denied`, and is null otherwise. `organization_id`
 names the organization that refused staff when the reason is
@@ -498,9 +538,9 @@ roles that spare it), so a check refuses with `denied` when a deny root for
 the permission is at the node or above it, before any grant is looked at. A
 machine client's check follows the API's order for clients instead: the grants
 first, so a client granted nothing on the lineage is refused as not granted
-(`permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`, or
-`acting_client_not_granted` when it acts for a person) and names no deny, and
-a deny refuses it only where a grant would otherwise allow. An
+(`permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`) and
+names no deny, and a deny refuses it only where a grant would otherwise allow.
+An AI agent is decided as a person is, denies first. An
 `app_wide` check holds while one grant in effect stands clear of every deny,
 and reads the grants first for both kinds.
 The refusal names the same deny the API's `evaluate` answers in `deny_id`
@@ -547,18 +587,37 @@ await authorizer.evaluate({
 authorizer.invalidate(clientId, { principalType: "service" });
 ```
 
-For a `delegated` token, ask about the person and pass the acting client: the
+An AI agent's grants are its own too, read from
+`GET /api/v1/agents/:id/grants`, which your API key reads with the
+`rbac.view_assignments` scope. Pass `principal_type: "agent"` with the agent's
+id as `identity_id`, or spread `principalOf(claims)`; `invalidate` takes
+`{ principalType: "agent" }`. An agent's grants are held for at most a minute
+(`AGENT_TTL_MS`), whatever `ttlMs` says, so a suspend reaches a process that
+hears no webhook within that minute. A suspended agent's grants come back
+empty, so every check refuses it. An organization that suspended the agent is
+named among the refusing organizations, and a check inside it reads as
+`staff_entry_refused`.
+
+For a `delegated` token, ask about the person and pass the acting agent: the
 check allows only when both hold the permission there, and refuses with
-`acting_client_not_granted` when the client does not.
+`acting_agent_not_granted` when the agent does not, or `denied` when a deny
+refuses the agent. `principalOf` builds the pair; by hand:
 
 ```ts
+const acting = delegation(claims);
+
 await authorizer.evaluate({
   identity_id: claims.sub,
-  permission: "deals.read",
+  permission: "tickets.triage",
   node_id: nodeId,
-  ...(acting ? { acting_client_id: acting.actingClientId } : {}),
+  ...(acting ? { acting_agent_id: acting.agentId } : {}),
 });
 ```
+
+A check for an agent acting for a person reads the person's grants and the
+agent's, and the hierarchy once: three requests the first time, none for every
+check after while both are held, and three revalidations answered `304` once
+the minute is up.
 
 ```ts
 const authorizer = new LocalAuthorizer(canopy.client, {
@@ -644,8 +703,9 @@ it makes stale, and answers what it dropped:
 
 - A change naming whose access moved (an assignment, an Environment or
   organization membership, an identity's status, a deny on one person, a
-  machine client disabled or deleted) drops those subjects' grants and keeps
-  everyone else's, and the hierarchy, warm.
+  machine client disabled or deleted, an AI agent suspended or resumed at
+  any level) drops those subjects' grants and keeps everyone else's, and the
+  hierarchy, warm.
 - A change whose reach it cannot name (a role, a permission, a node, the
   hierarchy schema, an organization created or deleted, a deny on a role, a
   directory group mapped) drops everything.

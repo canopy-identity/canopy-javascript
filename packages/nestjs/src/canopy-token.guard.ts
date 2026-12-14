@@ -17,6 +17,7 @@ import {
 
 import type { CanopyModuleOptions } from "./options.js";
 import {
+  CANOPY_ALLOW_AGENT_TOKENS,
   CANOPY_ALLOW_DELEGATED_TOKENS,
   CANOPY_ALLOW_SERVICE_TOKENS,
   CANOPY_OPTIONS,
@@ -70,8 +71,9 @@ export interface CanopyTokenRequest<TCustom extends object = object> {
  *
  * A machine client's `service` token is refused unless the route or its
  * controller carries `@AllowServiceTokens()`: a route built for people must
- * not admit a machine by accident. A `delegated` token, a machine client
- * acting for a person, is refused unless it carries `@AllowDelegatedTokens()`.
+ * not admit a machine by accident. An AI agent's own `agent` token is
+ * refused unless it carries `@AllowAgentTokens()`, and a `delegated` token,
+ * an agent acting for a person, unless it carries `@AllowDelegatedTokens()`.
  */
 @Injectable()
 export class CanopyTokenGuard implements CanActivate {
@@ -103,6 +105,7 @@ export class CanopyTokenGuard implements CanActivate {
       ]) === true;
     const alsoAllow: CanopyTokenClaims["type"][] = [
       ...(admits(CANOPY_ALLOW_SERVICE_TOKENS) ? ["service" as const] : []),
+      ...(admits(CANOPY_ALLOW_AGENT_TOKENS) ? ["agent" as const] : []),
       ...(admits(CANOPY_ALLOW_DELEGATED_TOKENS) ? ["delegated" as const] : []),
     ];
 

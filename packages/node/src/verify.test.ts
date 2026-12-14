@@ -5,6 +5,7 @@ import {
   type CanopyTokenClaims,
   delegation,
   orgContext,
+  principalOf,
   TokenVerifier,
 } from "./verify.js";
 
@@ -1141,25 +1142,72 @@ describe("TokenVerifier — principal types", () => {
   });
 
   /**
-   * A machine client acting for a person after a token exchange. It names
-   * the API like a service token does, and both the person and the client.
+   * An AI agent's tokens name the Environment that issued them, its own and
+   * the one it obtains to act for a person, whatever audience a person's
+   * token is held to.
    */
+  const ENVIRONMENT = "env_1";
+
+  const agentClaims = (overrides: Record<string, unknown> = {}) =>
+    validClaims({
+      sub: "agt_1",
+      type: "agent",
+      gty: "client_credentials",
+      client_id: "agt_1",
+      sub_profile: "ai_agent",
+      credential_id: "cred_1",
+      environment_id: ENVIRONMENT,
+      aud: ENVIRONMENT,
+      ...overrides,
+    });
+
   const delegatedClaims = (overrides: Record<string, unknown> = {}) =>
     validClaims({
       sub: "idn_person",
       type: "delegated",
       gty: "token-exchange",
-      client_id: "client_abc",
-      act: { sub: "client_abc" },
-      aud: API_AUDIENCE,
+      client_id: "agt_1",
+      act: { sub: "agt_1", sub_profile: "ai_agent", credential_id: "cred_1" },
+      environment_id: ENVIRONMENT,
+      aud: ENVIRONMENT,
       ...overrides,
     });
+
+  it("accepts an agent's own token only on the call that also allows it", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({
+      issuer: ISSUER,
+      audience: "client_web",
+      fetch,
+    });
+    const token = await signer.sign(agentClaims());
+
+    const claims = await verifier.verify(token, { alsoAllow: ["agent"] });
+
+    expect(claims).toMatchObject({
+      sub: "agt_1",
+      type: "agent",
+      sub_profile: "ai_agent",
+      credential_id: "cred_1",
+    });
+    expect(principalOf(claims)).toEqual({
+      identity_id: "agt_1",
+      principal_type: "agent",
+    });
+    expect(delegation(claims)).toBeNull();
+    await expect(verifier.verify(token)).rejects.toMatchObject({
+      code: "token.type_not_allowed",
+    });
+    await expect(
+      verifier.verify(token, { alsoAllow: ["delegated"] }),
+    ).rejects.toMatchObject({ code: "token.type_not_allowed" });
+  });
 
   it("accepts a delegated token only on the call that also allows it", async () => {
     const { fetch } = jwksFetch([signer]);
     const verifier = new TokenVerifier({
       issuer: ISSUER,
-      serviceAudience: API_AUDIENCE,
+      audience: "client_web",
       fetch,
     });
     const token = await signer.sign(delegatedClaims());
@@ -1169,56 +1217,98 @@ describe("TokenVerifier — principal types", () => {
     expect(claims).toMatchObject({
       sub: "idn_person",
       type: "delegated",
-      act: { sub: "client_abc" },
+      act: { sub: "agt_1", sub_profile: "ai_agent" },
     });
     expect(delegation(claims)).toEqual({
       identityId: "idn_person",
-      actingClientId: "client_abc",
+      agentId: "agt_1",
+      credentialId: "cred_1",
+    });
+    expect(principalOf(claims)).toEqual({
+      identity_id: "idn_person",
+      acting_agent_id: "agt_1",
     });
     await expect(verifier.verify(token)).rejects.toMatchObject({
       code: "token.type_not_allowed",
     });
     await expect(
-      verifier.verify(token, { alsoAllow: ["service"] }),
+      verifier.verify(token, { alsoAllow: ["agent"] }),
     ).rejects.toMatchObject({ code: "token.type_not_allowed" });
   });
 
-  it("holds a delegated token to serviceAudience", async () => {
+  it("holds an agent's tokens to the Environment they name", async () => {
     const { fetch } = jwksFetch([signer]);
-    const unconfigured = new TokenVerifier({ issuer: ISSUER, fetch });
-    const verifier = new TokenVerifier({
-      issuer: ISSUER,
-      serviceAudience: API_AUDIENCE,
-      fetch,
-    });
+    const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
+    const allow = { alsoAllow: ["agent", "delegated"] as const };
+
+    for (const claims of [agentClaims, delegatedClaims]) {
+      await expect(
+        verifier.verify(await signer.sign(claims()), allow),
+      ).resolves.toMatchObject({ environment_id: ENVIRONMENT });
+      await expect(
+        verifier.verify(
+          await signer.sign(claims({ aud: "client_web" })),
+          allow,
+        ),
+      ).rejects.toMatchObject({ code: "token.audience_mismatch" });
+      await expect(
+        verifier.verify(
+          await signer.sign(claims({ environment_id: undefined })),
+          allow,
+        ),
+      ).rejects.toMatchObject({ code: "token.audience_mismatch" });
+    }
+  });
+
+  it("holds an agent's tokens to the verifier's environmentId", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({ environmentId: ENVIRONMENT, fetch });
+    const iss = `https://auth.canopy-io.com/environments/${ENVIRONMENT}`;
+    const allow = { alsoAllow: ["agent"] as const };
 
     await expect(
-      unconfigured.verify(await signer.sign(delegatedClaims()), {
-        alsoAllow: ["delegated"],
-      }),
-    ).rejects.toMatchObject({ code: "token.audience_unverified" });
+      verifier.verify(await signer.sign(agentClaims({ iss })), allow),
+    ).resolves.toMatchObject({ type: "agent" });
     await expect(
       verifier.verify(
         await signer.sign(
-          delegatedClaims({ aud: "https://reports.example.com" }),
+          agentClaims({ iss, environment_id: "env_2", aud: "env_2" }),
         ),
-        { alsoAllow: ["delegated"] },
+        allow,
       ),
     ).rejects.toMatchObject({ code: "token.audience_mismatch" });
   });
 
-  it("refuses a delegated token that names no acting client", async () => {
+  it("refuses a delegated token that names no AI agent acting", async () => {
     const { fetch } = jwksFetch([signer]);
-    const verifier = new TokenVerifier({
-      issuer: ISSUER,
-      serviceAudience: API_AUDIENCE,
-      fetch,
-    });
+    const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
 
-    for (const act of [undefined, {}, { sub: "" }]) {
+    for (const act of [
+      undefined,
+      {},
+      { sub: "" },
+      { sub: "agt_1" },
+      { sub: "agt_1", sub_profile: "person" },
+    ]) {
       await expect(
         verifier.verify(await signer.sign(delegatedClaims({ act })), {
           alsoAllow: ["delegated"],
+        }),
+      ).rejects.toMatchObject({ code: "token.malformed" });
+    }
+  });
+
+  it("refuses an agent token that does not say it is an agent's", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
+
+    for (const overrides of [
+      { sub_profile: undefined },
+      { client_id: "agt_2" },
+    ]) {
+      await expect(
+        verifier.verify(await signer.sign(agentClaims(overrides)), {
+          alsoAllow: ["agent"],
         }),
       ).rejects.toMatchObject({ code: "token.malformed" });
     }
@@ -1231,9 +1321,25 @@ describe("TokenVerifier — principal types", () => {
         type: "identity",
         iss: ISSUER,
         exp: 0,
-        act: { sub: "client_abc" },
+        act: { sub: "agt_1", sub_profile: "ai_agent", credential_id: "c" },
       }),
     ).toBeNull();
+  });
+
+  it("reads the subject of a check off each kind of token", () => {
+    const base = { iss: ISSUER, exp: 0 };
+
+    expect(principalOf({ ...base, sub: "idn_1", type: "identity" })).toEqual({
+      identity_id: "idn_1",
+    });
+    expect(principalOf({ ...base, sub: "client_1", type: "service" })).toEqual({
+      identity_id: "client_1",
+      principal_type: "service",
+    });
+    expect(principalOf({ ...base, sub: "idn_1", type: "delegated" })).toEqual({
+      identity_id: "idn_1",
+      acting_agent_id: "",
+    });
   });
 
   /**
