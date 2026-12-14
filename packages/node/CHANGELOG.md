@@ -1,5 +1,23 @@
 # @canopy-io/node
 
+## 0.30.0
+
+### Minor Changes
+
+- e68f435: AI agents. An agent is a principal of its own on your Account, with its own credentials, roles and suspend, and it can act for a signed-in person.
+  
+  - `CanopyAgent` signs an agent in with one of its credentials, a key pair (a signed client assertion) or a secret. `token()` answers the agent's own token, held until a minute before it expires; `actFor(personAccessToken)` exchanges a person's access token for one the agent acts for them with, held for that person's token and never past it. `clear()` drops both.
+  - `TokenVerifier` accepts the `agent` type and the `delegated` type per call (`alsoAllow: ["agent", "delegated"]`). Both are held to the Environment that issued them: `aud` must be the token's own `environment_id`, and the verifier's `environmentId` when it has one. A delegated token must name an AI agent in `act`. `delegation(claims)` answers `{ identityId, agentId, credentialId }`, and `principalOf(claims)` answers the subject of a check for any token: the person, the machine client, the agent, or the person with the agent acting for them.
+  - `LocalAuthorizer` decides an agent from its own grants (`principal_type: "agent"`, read from `GET /api/v1/agents/:id/grants`, which needs the `rbac.view_assignments` scope), and a person with an agent acting for them from both (`acting_agent_id`, refused with `acting_agent_not_granted`). An agent's grants are held for at most a minute (`AGENT_TTL_MS`). `applyEvent` drops an agent's grants on `agent.suspended` and `agent.resumed` and on an assignment naming `agent_id`.
+  - `canopy.agents` manages agents: the record, suspend and resume in the Account, an Environment or an organization, Environment membership, credentials, and role assignments. Every list walks its pages.
+  - NestJS: `@AllowAgentTokens()` admits an agent's own token on a route, and `@AllowDelegatedTokens()` admits an agent acting for a person; `CanopyGuard` authorizes each from the grants above.
+  - The generated types and the conformance vectors follow the published API. Internal `@canopy-io/*` dependencies are pinned to exact versions.
+
+### Patch Changes
+
+- 517a1a3: The generated API types describe what turning organizations off now does. `PUT` on an Environment's organizations setting with `{ enabled: false }` also turns `organizations_create_on_signup` and `organizations_membership_required` off in the same write, and the `environment.organizations_disabled` event names the ones that were on in `settings_turned_off`. Creating an Environment with `copy_from`, and importing one, answer `400 environment.import_organization_signup_without_organizations` when either setting is on while organizations are off; a `copy_from` Environment whose languages a save on the auth settings would refuse is answered `400` with the same codes an import gives. Only descriptions changed: no type, field or operation was added or removed.
+- 9799644: The generated API types describe the Environment's new passkey setting, `webauthn_rp_serves_app_files`: whether the domain named by `webauthn_rp_id` serves the files naming the Environment's phone apps, so phone apps run their passkeys under it. The auth settings read returns it, an update takes it, and an update that sets it without `webauthn_rp_id` is refused with `400 mfa.webauthn_app_files_without_rp_id`. No operation was added or removed.
+
 ## 0.29.3
 
 ### Patch Changes

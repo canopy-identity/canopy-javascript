@@ -1,5 +1,15 @@
 # @canopy-io/react
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [fbc8846]
+- Updated dependencies [9799644]
+- Updated dependencies [517a1a3]
+- Updated dependencies [94d2e3d]
+  - @canopy-io/browser@0.8.1
+
 ## 0.4.0
 
 ### Minor Changes
