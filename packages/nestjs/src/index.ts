@@ -10,6 +10,7 @@
  */
 
 export { CanopyModule } from "./canopy.module.js";
+export { AllowAgentTokens } from "./allow-agent-tokens.decorator.js";
 export { AllowDelegatedTokens } from "./allow-delegated-tokens.decorator.js";
 export { AllowServiceTokens } from "./allow-service-tokens.decorator.js";
 export { CanopyGuard } from "./canopy.guard.js";
@@ -28,6 +29,8 @@ export type {
   RequestResolver,
 } from "./options.js";
 export {
+  CANOPY_ALLOW_AGENT_TOKENS,
+  CANOPY_ALLOW_DELEGATED_TOKENS,
   CANOPY_ALLOW_SERVICE_TOKENS,
   CANOPY_AUTHORIZER,
   CANOPY_CLIENT,

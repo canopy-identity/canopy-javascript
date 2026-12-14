@@ -1,3 +1,4 @@
+import type { LocalAuthorizationQuery } from "./authorizer.js";
 import { CanopyTokenError } from "./errors.js";
 import { hostedOrigin } from "./origin.js";
 import { withoutTrailingSlashes } from "./strings.js";
@@ -57,6 +58,7 @@ const PRINCIPAL_TYPES = new Set([
   "user",
   "identity",
   "service",
+  "agent",
   "delegated",
   "api_key",
   "platform",
@@ -134,15 +136,19 @@ export interface TokenVerifierOptions {
   audience?: string | readonly string[];
 
   /**
-   * The audience a machine client's token must name, `service` or
-   * `delegated`: the identifier your API answers to
-   * (`https://api.example.com`), the one the client asked for with
-   * `audience` or the Environment's default audience.
+   * The audience a machine client's `service` token must name: the
+   * identifier your API answers to (`https://api.example.com`), the one the
+   * client asked for with `audience` or the Environment's default audience.
    *
    * A machine client's token always carries `aud`, and it names the API
    * rather than a client, so `audience` never applies to it. Admitting one
    * without this throws `token.audience_unverified`, so a token minted for
    * another of your APIs is never accepted by accident.
+   *
+   * An AI agent's tokens, `agent` and `delegated`, need neither option: they
+   * name the Environment that issued them, and are accepted only when `aud`
+   * is the Environment's id their own `environment_id` states, and the
+   * `environmentId` this verifier was built with, when it was.
    */
   serviceAudience?: string;
 
@@ -185,10 +191,10 @@ export interface TokenVerifierOptions {
    * `["identity"]`: the people who sign in to your application.
    *
    * Canopy also signs tokens for machine clients (`service`, obtained with
-   * the `client_credentials` grant, and `delegated`, a client acting for a
-   * person after a token exchange), its own administrators (`user`), its
-   * staff (`platform`) and, for some flows, API keys (`api_key`), all with the
-   * same keys and issuer. A backend that serves your end users should accept
+   * the `client_credentials` grant), AI agents (`agent`, an agent signed in
+   * as itself, and `delegated`, an agent acting for a person after a token
+   * exchange), its own administrators (`user`), its staff (`platform`) and,
+   * for some flows, API keys (`api_key`), all with the same keys and issuer. A backend that serves your end users should accept
    * none of them, so they are refused unless you name them here, or admit
    * them for one call with {@link VerifyCallOptions.alsoAllow}.
    */
@@ -209,27 +215,47 @@ export interface TokenVerifierOptions {
  */
 export interface CanopyTokenClaims {
   /**
-   * The principal this token acts as: an identity's id, or, on a `service`
-   * token, the machine client's `client_id`. On a `delegated` token it is
-   * the person the client acts for; the client is `act.sub`.
+   * The principal this token acts as: an identity's id, on a `service`
+   * token the machine client's `client_id`, and on an `agent` token the AI
+   * agent's id. On a `delegated` token it is the person an agent acts for;
+   * the agent is `act.sub`.
    */
   sub: string;
-  /** Which kind of principal `sub` is, or `delegated` for a client acting for one. */
-  type: "user" | "identity" | "service" | "delegated" | "api_key" | "platform";
+  /** Which kind of principal `sub` is, or `delegated` for an AI agent acting for a person. */
+  type:
+    | "user"
+    | "identity"
+    | "service"
+    | "agent"
+    | "delegated"
+    | "api_key"
+    | "platform";
   /**
-   * How a machine client's token was obtained: `client_credentials` on a
-   * `service` token, `token-exchange` on a `delegated` one. Absent on every
-   * other type.
+   * How the token was obtained: `client_credentials` on a `service` or an
+   * `agent` token, `token-exchange` on a `delegated` one. Absent on every
+   * other type. It does not tell a machine client from an agent: `type` does.
    */
   gty?: "client_credentials" | "token-exchange";
   /**
-   * On a `delegated` token, the machine client acting for `sub`: its
-   * `client_id`. A delegated token reaches only what both hold, so authorize
-   * it with both (`acting_client_id` on an evaluate); read the pair through
+   * `ai_agent` on an `agent` token: what kind of principal `sub` names, for
+   * a reader of the standard claim. Never on a `delegated` token, whose
+   * `sub` is a person; there it is `act.sub_profile`.
+   */
+  sub_profile?: "ai_agent";
+  /** On an `agent` token, the agent's credential that obtained it. */
+  credential_id?: string;
+  /**
+   * On a `delegated` token, the AI agent acting for `sub`: its id, the kind
+   * of actor it is and the credential it proved itself with. A delegated
+   * token reaches only what the person and the agent both hold, so authorize
+   * it with both (`acting_agent_id` on an evaluate); read the pair through
    * {@link delegation}.
    */
-  act?: { sub: string };
-  /** The OAuth client the token was issued to; on a `service` token, `sub`. */
+  act?: { sub: string; sub_profile: "ai_agent"; credential_id: string };
+  /**
+   * The client the token was issued to: on a `service` token the machine
+   * client, `sub`; on an `agent` or `delegated` token the agent's id.
+   */
   client_id?: string;
   iss: string;
   exp: number;
@@ -301,8 +327,9 @@ export interface CanopyTokenClaims {
 export interface VerifyCallOptions {
   /**
    * Principal types to accept for this call on top of `allowedTypes`, for a
-   * route that admits them: typically `["service"]`, a machine client's
-   * token, on a route built for machines. The verifier's own setting is
+   * route that admits them: `["service"]`, a machine client's token, on a
+   * route built for machines, or `["agent"]` and `["delegated"]` on a route
+   * built for AI agents. The verifier's own setting is
    * unchanged, so every other route keeps refusing them.
    */
   alsoAllow?: ReadonlyArray<CanopyTokenClaims["type"]>;
@@ -373,46 +400,87 @@ export function orgContext(claims: CanopyTokenClaims): CanopyOrgContext | null {
   };
 }
 
-/** Who a `delegated` token names: the person, and the client acting for them. */
+/** Who a `delegated` token names: the person, and the AI agent acting for them. */
 export interface CanopyDelegation {
-  /** The identity the client acts for: the token's `sub`. */
+  /** The identity the agent acts for: the token's `sub`. */
   identityId: string;
-  /** The machine client acting for them: its `client_id`, the token's `act.sub`. */
-  actingClientId: string;
+  /** The AI agent acting for them: its id, the token's `act.sub`. */
+  agentId: string;
+  /** The agent's credential that obtained the token: `act.credential_id`. */
+  credentialId: string;
 }
 
 /**
  * The two principals a verified `delegated` token names, or `null` for any
  * other token.
  *
- * A machine client obtains a delegated token by exchanging a signed-in
- * person's access token. It reaches only what both hold, so authorize it with
- * both: pass `actingClientId` as `acting_client_id` to
- * {@link LocalAuthorizer.evaluate} or to the API's evaluate.
+ * An AI agent obtains a delegated token by exchanging a signed-in person's
+ * access token. It reaches only what both hold, so authorize it with both:
+ * pass `agentId` as `acting_agent_id` to {@link LocalAuthorizer.evaluate} or
+ * to the API's evaluate, or build the whole subject with {@link principalOf}.
  *
  * ```ts
  * const claims = await verifier.verify(token, { alsoAllow: ["delegated"] });
- * const acting = delegation(claims);
- * const decision = await authorizer.evaluate({
- *   identity_id: claims.sub,
- *   permission: "deals.read",
- *   node_id: dealNodeId,
- *   ...(acting ? { acting_client_id: acting.actingClientId } : {}),
- * });
+ * const acting = delegation(claims); // { identityId, agentId, credentialId }
  * ```
  */
 export function delegation(claims: CanopyTokenClaims): CanopyDelegation | null {
-  if (claims.type !== "delegated") {
+  if (claims.type !== "delegated" || !claims.act) {
     return null;
   }
 
-  const actingClientId = claims.act?.sub;
+  const { sub, credential_id } = claims.act;
 
-  if (typeof actingClientId !== "string" || actingClientId === "") {
+  if (typeof sub !== "string" || sub === "") {
     return null;
   }
 
-  return { identityId: claims.sub, actingClientId };
+  return {
+    identityId: claims.sub,
+    agentId: sub,
+    credentialId: typeof credential_id === "string" ? credential_id : "",
+  };
+}
+
+/** The subject of a check, as {@link principalOf} reads it off a token. */
+export type CanopyPrincipal = Pick<
+  LocalAuthorizationQuery,
+  "identity_id" | "principal_type" | "acting_agent_id"
+>;
+
+/**
+ * Who a verified token asks about, ready to spread into
+ * {@link LocalAuthorizer.evaluate}: a person, a machine client, an AI agent
+ * signed in as itself, or a person with the agent acting for them, which
+ * names both so the check allows only what both hold.
+ *
+ * ```ts
+ * const claims = await verifier.verify(token, { alsoAllow: ["delegated"] });
+ * const decision = await authorizer.evaluate({
+ *   ...principalOf(claims),
+ *   permission: "tickets.triage",
+ *   node_id: ticketNodeId,
+ * });
+ * ```
+ *
+ * Read it off a verified token only, never off the request.
+ */
+export function principalOf(claims: CanopyTokenClaims): CanopyPrincipal {
+  switch (claims.type) {
+    case "service":
+      return { identity_id: claims.sub, principal_type: "service" };
+    case "agent":
+      return { identity_id: claims.sub, principal_type: "agent" };
+    case "delegated":
+      // An empty agent id is refused by the authorizer rather than dropped,
+      // so a delegated token is never answered for the person alone.
+      return {
+        identity_id: claims.sub,
+        acting_agent_id: delegation(claims)?.agentId ?? "",
+      };
+    default:
+      return { identity_id: claims.sub };
+  }
 }
 
 interface JwksKey {
@@ -472,6 +540,7 @@ export class TokenVerifier {
   private readonly issuer: string;
   private readonly audiences: readonly string[] | undefined;
   private readonly serviceAudience: string | undefined;
+  private readonly environmentId: string | undefined;
   private readonly jwksUri: string;
   private readonly jwksCacheMaxAgeMs: number;
   private readonly jwksMinRefetchIntervalMs: number;
@@ -494,6 +563,7 @@ export class TokenVerifier {
     this.issuer = resolveIssuer(options);
     this.audiences = audienceList(options.audience);
     this.serviceAudience = options.serviceAudience;
+    this.environmentId = options.environmentId;
     this.jwksUri = options.jwksUri ?? `${this.issuer}/.well-known/jwks.json`;
     this.jwksCacheMaxAgeMs =
       options.jwksCacheMaxAgeMs ?? DEFAULT_JWKS_CACHE_MAX_AGE_MS;
@@ -616,8 +686,8 @@ export class TokenVerifier {
       );
     }
 
-    // Same reasoning. `type` narrows to six values, and code branches on it;
-    // a seventh would flow through a `switch` as though it were one of them.
+    // Same reasoning. `type` narrows to seven values, and code branches on it;
+    // an eighth would flow through a `switch` as though it were one of them.
     if (!PRINCIPAL_TYPES.has(claims.type)) {
       throw new CanopyTokenError(
         "token.malformed",
@@ -626,16 +696,30 @@ export class TokenVerifier {
     }
 
     // A delegated token is authorized as two principals, the person and the
-    // client acting for them. Without the client there is only half a
+    // AI agent acting for them. Without the agent there is only half a
     // question to ask, and answering the person's half alone would hand the
-    // client everything the person holds.
+    // agent everything the person holds.
     if (
       claims.type === "delegated" &&
-      (typeof claims.act?.sub !== "string" || claims.act.sub === "")
+      (typeof claims.act?.sub !== "string" ||
+        claims.act.sub === "" ||
+        claims.act.sub_profile !== "ai_agent")
     ) {
       throw new CanopyTokenError(
         "token.malformed",
-        "Token is delegated but has no `act.sub` claim naming the client acting for its subject.",
+        "Token is delegated but its `act` claim names no AI agent (`act.sub` with `act.sub_profile` `ai_agent`) acting for its subject.",
+      );
+    }
+
+    // An agent's own token says what `sub` is twice: in `sub_profile`, and
+    // in `client_id`, which is the agent itself.
+    if (
+      claims.type === "agent" &&
+      (claims.sub_profile !== "ai_agent" || claims.client_id !== claims.sub)
+    ) {
+      throw new CanopyTokenError(
+        "token.malformed",
+        "Token is an agent's, but its `sub_profile` is not `ai_agent` or its `client_id` is not its `sub`.",
       );
     }
 
@@ -705,9 +789,14 @@ export class TokenVerifier {
    * ignoring it would accept a token minted for a different client. So it
    * throws and names the option.
    *
-   * A machine client's token (`service` or `delegated`) names the API it was
-   * minted for, never a client, so it is held to `serviceAudience` alone,
-   * which it must name.
+   * A machine client's `service` token names the API it was minted for,
+   * never a client, so it is held to `serviceAudience` alone, which it must
+   * name.
+   *
+   * An AI agent's tokens (`agent` and `delegated`) name the Environment that
+   * issued them: `aud` must be the `environment_id` the token states, signed
+   * with that Environment's key, and the verifier's `environmentId` when it
+   * was built with one.
    */
   private assertAudience(claims: CanopyTokenClaims): void {
     const audiences =
@@ -717,11 +806,33 @@ export class TokenVerifier {
           ? claims.aud
           : [claims.aud];
 
-    if (claims.type === "service" || claims.type === "delegated") {
+    if (claims.type === "agent" || claims.type === "delegated") {
+      const environmentId = claims.environment_id;
+
+      if (
+        typeof environmentId !== "string" ||
+        environmentId === "" ||
+        !audiences.includes(environmentId) ||
+        (this.environmentId !== undefined &&
+          environmentId !== this.environmentId)
+      ) {
+        throw new CanopyTokenError(
+          "token.audience_mismatch",
+          `An AI agent's ${claims.type} token must name its Environment as \`aud\`` +
+            (this.environmentId === undefined
+              ? "."
+              : `, and that Environment must be "${this.environmentId}".`),
+        );
+      }
+
+      return;
+    }
+
+    if (claims.type === "service") {
       if (this.serviceAudience === undefined) {
         throw new CanopyTokenError(
           "token.audience_unverified",
-          `This is a machine client's ${claims.type} token, and the verifier has no \`serviceAudience\` configured. ` +
+          "This is a machine client's service token, and the verifier has no `serviceAudience` configured. " +
             "Set `serviceAudience` to the audience your API answers to.",
         );
       }

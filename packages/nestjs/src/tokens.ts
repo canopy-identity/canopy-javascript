@@ -35,7 +35,14 @@ export const CANOPY_PERMISSION = "CANOPY_PERMISSION";
 export const CANOPY_ALLOW_SERVICE_TOKENS = "CANOPY_ALLOW_SERVICE_TOKENS";
 
 /**
+ * Metadata key `@AllowAgentTokens()` writes: a route or controller that
+ * admits an AI agent's own `agent` token beside the types the verifier
+ * already accepts.
+ */
+export const CANOPY_ALLOW_AGENT_TOKENS = "CANOPY_ALLOW_AGENT_TOKENS";
+
+/**
  * Metadata key `@AllowDelegatedTokens()` writes: a route or controller that
- * admits a `delegated` token, a machine client acting for a person.
+ * admits a `delegated` token, an AI agent acting for a person.
  */
 export const CANOPY_ALLOW_DELEGATED_TOKENS = "CANOPY_ALLOW_DELEGATED_TOKENS";

@@ -24,7 +24,9 @@ import { fakeClient } from "./testing/fake-client.js";
  * must reach the same `allowed`, the local reason, the same deny, the same
  * sets and the same per-node permissions. A machine client's checks are
  * replayed as a service token's, so its grants must be read from the
- * client's own endpoint, and a delegated check as a token carrying both.
+ * client's own endpoint; an AI agent's as an agent token's, read from the
+ * agent's own endpoint; and a delegated check as a token naming the person
+ * and the agent acting for them.
  * `npm run generate` refreshes the file; `generate:check` fails when Canopy
  * has published new rules.
  *
@@ -38,6 +40,7 @@ interface Vector {
   name: string;
   tree: Array<{ id: string; parent: string | null }>;
   machine_clients?: Array<{ id: string; organization?: string }>;
+  agents?: Array<{ id: string }>;
   /** The organizations refusing staff each identity's grants read names; absent is none. */
   staff_refusals?: Record<string, string[]>;
   grants: Record<string, Array<{ permission: string; node: string }> | null>;
@@ -104,17 +107,24 @@ interface Vector {
     deny: string | null;
     sdk_reason: string | null;
   }>;
-  /** An identity with the machine client acting for it, on a delegated token. */
-  delegated_checks?: Array<{
-    identity: string;
-    acting_client: string;
+  agent_checks?: Array<{
+    agent: string;
     permission: string;
     scope: "node" | "app_wide";
     node?: string;
     allowed: boolean;
     deny: string | null;
-    /** Whether the acting client holds the permission there on its own. */
-    acting_client_allowed: boolean;
+    sdk_reason: string | null;
+  }>;
+  /** An identity with the AI agent acting for it, on a delegated token. */
+  agent_delegated_checks?: Array<{
+    identity: string;
+    acting_agent: string;
+    permission: string;
+    scope: "node" | "app_wide";
+    node?: string;
+    allowed: boolean;
+    deny: string | null;
     sdk_reason: string | null;
   }>;
 }
@@ -154,15 +164,20 @@ const page = <T>(items: T[], extra: object = {}) => ({
  */
 function authorizerFor(vector: Vector): LocalAuthorizer {
   const clients = new Set((vector.machine_clients ?? []).map((c) => c.id));
+  const agents = new Set((vector.agents ?? []).map((a) => a.id));
+  const kindOf = (holder: string) =>
+    clients.has(holder)
+      ? "oauth-clients"
+      : agents.has(holder)
+        ? "agents"
+        : "identities";
 
   const request = vi.fn((_method: string, path: string) => {
     const [, kind, encoded] =
-      /\/(identities|oauth-clients)\/([^/]+)\/grants$/.exec(path) ?? [];
+      /\/(identities|oauth-clients|agents)\/([^/]+)\/grants$/.exec(path) ?? [];
     const holder = decodeURIComponent(encoded ?? "");
     const roots =
-      (kind === "oauth-clients") === clients.has(holder)
-        ? vector.grant_windows[holder]
-        : undefined;
+      kind === kindOf(holder) ? vector.grant_windows[holder] : undefined;
 
     if (roots === null || roots === undefined) {
       return Promise.reject(
@@ -335,20 +350,14 @@ describe("LocalAuthorizer — Canopy's conformance vectors", () => {
       });
 
       it.each(
-        (vector.delegated_checks ?? []).map((check) => [
-          `${check.identity} through ${check.acting_client} ${check.permission} ${check.scope}${check.node ? ` at ${check.node}` : ""}`,
+        (vector.agent_checks ?? []).map((check) => [
+          `${check.agent} ${check.permission} ${check.scope}${check.node ? ` at ${check.node}` : ""}`,
           check,
         ]),
-      )("decides delegated %s", async (_label, check) => {
-        const authorizer = authorizerFor(vector);
-        const decision = await decide(authorizer, {
-          identity_id: check.identity,
-          acting_client_id: check.acting_client,
-          ...queryOf(check),
-        });
-        const client = await decide(authorizer, {
-          identity_id: check.acting_client,
-          principal_type: "service",
+      )("decides agent %s", async (_label, check) => {
+        const decision = await authorizerFor(vector).evaluate({
+          identity_id: check.agent,
+          principal_type: "agent",
           ...queryOf(check),
         });
 
@@ -356,20 +365,41 @@ describe("LocalAuthorizer — Canopy's conformance vectors", () => {
           allowed: decision.allowed,
           reason: decision.reason,
           deny_id: decision.deny_id,
-          acting_client_allowed: client.allowed,
         }).toEqual({
           allowed: check.allowed,
           reason: check.sdk_reason,
           deny_id: check.deny,
-          acting_client_allowed: check.acting_client_allowed,
         });
         expectOrganizationNamed(
           vector,
-          check.identity,
+          check.agent,
           check,
           decision.organization_id,
           null,
         );
+      });
+
+      it.each(
+        (vector.agent_delegated_checks ?? []).map((check) => [
+          `${check.identity} with ${check.acting_agent} acting ${check.permission} ${check.scope}${check.node ? ` at ${check.node}` : ""}`,
+          check,
+        ]),
+      )("decides delegated %s", async (_label, check) => {
+        const decision = await decide(authorizerFor(vector), {
+          identity_id: check.identity,
+          acting_agent_id: check.acting_agent,
+          ...queryOf(check),
+        });
+
+        expect({
+          allowed: decision.allowed,
+          reason: decision.reason,
+          deny_id: decision.deny_id,
+        }).toEqual({
+          allowed: check.allowed,
+          reason: check.sdk_reason,
+          deny_id: check.deny,
+        });
       });
 
       it.each(

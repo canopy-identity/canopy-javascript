@@ -72,7 +72,10 @@ const IDENTITY_RESOURCE = new Set([
   "scim.user.reactivated",
 ]);
 
-/** One assignment, held by a person (`identity_id`) or a machine client (`client_id`). */
+/**
+ * One assignment, held by a person (`identity_id`), a machine client
+ * (`client_id`) or an AI agent (`agent_id`).
+ */
 const ONE_ASSIGNMENT = new Set([
   "assignment.created",
   "assignment.updated",
@@ -102,6 +105,13 @@ const MACHINE_CLIENT = new Set([
   "oauth_client.deleted",
 ]);
 
+/**
+ * An AI agent suspended or resumed, as a whole, in an Environment or in an
+ * organization: named by its id, the resource the event is about. Every
+ * level moves the agent's grants, so each drops them.
+ */
+const AGENT_RESOURCE = new Set(["agent.suspended", "agent.resumed"]);
+
 /** Every change to a single assignment or deny names its holder this way. */
 function holderOf(
   metadata: Record<string, unknown>,
@@ -120,6 +130,12 @@ function holderOf(
     return { principalType: "service", id: clientId };
   }
 
+  const agentId = text(metadata["agent_id"]);
+
+  if (agentId) {
+    return { principalType: "agent", id: agentId };
+  }
+
   return undefined;
 }
 
@@ -132,6 +148,12 @@ export function invalidationFor(
 
   if (NO_ACCESS_CHANGE.has(event)) {
     return "none";
+  }
+
+  if (AGENT_RESOURCE.has(event)) {
+    const id = data.resource_type === "agent" ? text(data.resource_id) : "";
+
+    return id ? [{ principalType: "agent", id }] : "all";
   }
 
   if (IDENTITY_RESOURCE.has(event)) {

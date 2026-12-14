@@ -54,6 +54,32 @@ describe("invalidationFor", () => {
     ).toEqual([{ principalType: "service", id: "cnpy_client_1" }]);
   });
 
+  it("drops an AI agent an assignment names by its agent_id", () => {
+    expect(
+      invalidationFor(
+        change("assignment.created", {
+          identity_id: null,
+          oauth_client_id: null,
+          client_id: null,
+          agent_id: "agt-1",
+        }),
+      ),
+    ).toEqual([{ principalType: "agent", id: "agt-1" }]);
+  });
+
+  it.each(["agent.suspended", "agent.resumed"])(
+    "drops the agent %s names, at every level",
+    (event) => {
+      for (const level of ["agent", "environment", "organization"]) {
+        expect(
+          invalidationFor(
+            change(event, { level }, { type: "agent", id: "agt-1" }),
+          ),
+        ).toEqual([{ principalType: "agent", id: "agt-1" }]);
+      }
+    },
+  );
+
   it("drops each holder a bulk change lists, once each", () => {
     expect(
       invalidationFor(
@@ -191,5 +217,6 @@ describe("invalidationFor", () => {
   it("drops everything when an event that should name someone does not", () => {
     expect(invalidationFor(change("assignment.removed", {}))).toBe("all");
     expect(invalidationFor(change("identity.status_set"))).toBe("all");
+    expect(invalidationFor(change("agent.suspended"))).toBe("all");
   });
 });

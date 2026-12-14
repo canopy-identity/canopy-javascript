@@ -185,26 +185,25 @@ export class CanopyGuard implements CanActivate {
   }
 
   /**
-   * Who is asking: the identity, whose kind of grants answer, and the machine
-   * client acting for it on a delegated token.
+   * Who is asking: the subject, whose kind of grants answer, and the AI
+   * agent acting for it on a delegated token.
    */
   private subjectOf(
     request: unknown,
     identityId: string,
   ): Pick<
     LocalAuthorizationQuery,
-    "identity_id" | "principal_type" | "acting_client_id"
+    "identity_id" | "principal_type" | "acting_agent_id"
   > {
-    const actingClientId = this.actingClientOf(request);
+    const principalType = this.principalTypeOf(request);
+    const actingAgentId = this.actingAgentOf(request);
 
     return {
       identity_id: identityId,
-      ...(this.isServiceToken(request)
-        ? { principal_type: "service" as const }
-        : {}),
-      ...(actingClientId === undefined
+      ...(principalType === undefined ? {} : { principal_type: principalType }),
+      ...(actingAgentId === undefined
         ? {}
-        : { acting_client_id: actingClientId }),
+        : { acting_agent_id: actingAgentId }),
     };
   }
 
@@ -323,22 +322,22 @@ export class CanopyGuard implements CanActivate {
   }
 
   /**
-   * Which subject Canopy does not know: the acting client when its grants
-   * were the read refused, which is the client's refusal, otherwise the
-   * identity.
+   * Which subject Canopy does not know: the acting agent when its grants
+   * were the read refused, which is the agent's refusal, otherwise the
+   * subject.
    */
   private unknownSubject(
     query: LocalAuthorizationQuery,
     error: unknown,
   ): LocalDenialReason {
-    const client = query.acting_client_id;
+    const agent = query.acting_agent_id;
 
-    return client &&
+    return agent &&
       isCanopyError(error) &&
       error.request.path.startsWith(
-        `/api/v1/oauth-clients/${encodeURIComponent(client)}/`,
+        `/api/v1/agents/${encodeURIComponent(agent)}/`,
       )
-      ? "acting_client_not_granted"
+      ? "acting_agent_not_granted"
       : "identity_unknown";
   }
 
@@ -398,26 +397,27 @@ export class CanopyGuard implements CanActivate {
 
   /**
    * Whose grants answer the check: a machine client's when the verified token
-   * `CanopyTokenGuard` attached is a `service` token, an identity's
-   * otherwise. Read off the verified claims only, so a caller cannot choose
-   * whose grants are consulted.
+   * `CanopyTokenGuard` attached is a `service` token, an AI agent's when it
+   * is an `agent` token, an identity's otherwise. Read off the verified
+   * claims only, so a caller cannot choose whose grants are consulted.
    */
-  private isServiceToken(request: unknown): boolean {
+  private principalTypeOf(request: unknown): "service" | "agent" | undefined {
     const attachedAs = this.options.attachTokenAs ?? "canopyToken";
     const claims = (request as Record<string, unknown> | null | undefined)?.[
       attachedAs
     ];
+    const type = (claims as { type?: unknown } | undefined)?.type;
 
-    return (claims as { type?: unknown } | undefined)?.type === "service";
+    return type === "service" || type === "agent" ? type : undefined;
   }
 
   /**
-   * The machine client acting for the identity, when the verified token is
+   * The AI agent acting for the identity, when the verified token is
    * `delegated`: its `act.sub`, so the check asks both. An empty string for a
-   * delegated token naming no client, which the authorizer refuses; the
+   * delegated token naming no agent, which the authorizer refuses; the
    * verifier refuses such a token first, so this is the second lock.
    */
-  private actingClientOf(request: unknown): string | undefined {
+  private actingAgentOf(request: unknown): string | undefined {
     const attachedAs = this.options.attachTokenAs ?? "canopyToken";
     const claims = (request as Record<string, unknown> | null | undefined)?.[
       attachedAs
