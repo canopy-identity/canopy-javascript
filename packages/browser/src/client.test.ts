@@ -1067,7 +1067,10 @@ describe("errors", () => {
       () =>
         new Response(
           JSON.stringify({ error: "invalid_grant", error_description: "used" }),
-          { status: 400, headers: { "retry-after": "5" } },
+          {
+            status: 400,
+            headers: { "retry-after": "5", "x-correlation-id": "corr-1" },
+          },
         ),
     );
     const answer = await result;
@@ -1077,6 +1080,7 @@ describe("errors", () => {
       description: "used",
       status: 400,
       retryAfterSeconds: 5,
+      correlationId: "corr-1",
     });
   });
 

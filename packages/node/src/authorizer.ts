@@ -1595,12 +1595,12 @@ export class LocalAuthorizer {
     const { parents } = await this.treeEntry();
 
     // The hierarchy we hold has to actually contain the node being asked
-    // about. `GET /api/v1/nodes/parents` answers the hierarchy scoped to the
-    // caller, and a credential that cannot read it gets an empty one — with a
-    // `200`, so nothing looks wrong. Walking off the end of that map would
-    // answer as if the node had no ancestors, which reads as "this identity
-    // lacks the permission here" when the truth is that we cannot see far
-    // enough to say.
+    // about. A credential without `hierarchy.view` is refused the read with a
+    // `403`, which rejects the check before it reaches here; a node outside
+    // this Environment, or created since the tree was read, is simply not in
+    // the map. Walking off the end of the map would answer as if the node had
+    // no ancestors, which reads as "this identity lacks the permission here"
+    // when the truth is that we cannot see far enough to say.
     //
     // Denying would be a silent, total false-deny on every node-scoped route.
     // Undecidable is not denied, so this is raised rather than answered.
@@ -1625,7 +1625,7 @@ export class LocalAuthorizer {
     return new CanopyAuthorizerError(
       "authorizer.hierarchy_incomplete",
       `The hierarchy this client can read does not contain node "${nodeId}", so authorization at that node cannot be decided. ` +
-        "A scoped API key needs the `hierarchy.view` scope to read the tree.",
+        "The node is not in this Environment's hierarchy, or was created since the hierarchy was last read.",
     );
   }
 

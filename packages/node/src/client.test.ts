@@ -279,6 +279,56 @@ describe("errors", () => {
 
     expect(error.retryAfterMs).toBeUndefined();
   });
+
+  it("carries the correlation id from the error body", async () => {
+    const { fetch } = stubFetch([
+      json(
+        {
+          error: {
+            statusCode: 404,
+            code: "rbac.role_not_found",
+            message: "Role not found",
+            correlation_id: "corr-body",
+          },
+        },
+        { status: 404, headers: { "x-correlation-id": "corr-header" } },
+      ),
+    ]);
+
+    const error = (await client(fetch)
+      .request("GET", "/api/v1/roles/role_1")
+      .catch((e: unknown) => e)) as CanopyError;
+
+    expect(error.correlationId).toBe("corr-body");
+  });
+
+  it("falls back to the X-Correlation-Id header when the body has none", async () => {
+    const { fetch } = stubFetch([
+      new Response("<html>502 Bad Gateway</html>", {
+        status: 502,
+        statusText: "Bad Gateway",
+        headers: { "x-correlation-id": "corr-header" },
+      }),
+    ]);
+
+    const error = (await client(fetch, { maxRetries: 0 })
+      .request("GET", "/api/v1/roles")
+      .catch((e: unknown) => e)) as CanopyError;
+
+    expect(error.correlationId).toBe("corr-header");
+  });
+
+  it("leaves the correlation id undefined when the answer carries none", async () => {
+    const { fetch } = stubFetch([
+      new Response("<html>502 Bad Gateway</html>", { status: 502 }),
+    ]);
+
+    const error = (await client(fetch, { maxRetries: 0 })
+      .request("GET", "/api/v1/roles")
+      .catch((e: unknown) => e)) as CanopyError;
+
+    expect(error.correlationId).toBeUndefined();
+  });
 });
 
 /**

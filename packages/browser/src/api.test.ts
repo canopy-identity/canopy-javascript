@@ -41,6 +41,44 @@ describe("apiRequest", () => {
     });
   });
 
+  it("carries the correlation id from the body, else the header", async () => {
+    const fromBody = apiRequest(
+      answering(
+        new Response(
+          JSON.stringify({
+            error: {
+              code: "rbac.role_not_found",
+              message: "Role not found",
+              correlation_id: "corr-body",
+            },
+          }),
+          { status: 404, headers: { "x-correlation-id": "corr-header" } },
+        ),
+      ),
+      "/v1/x",
+      "token",
+      { method: "GET" },
+    );
+    const fromHeader = apiRequest(
+      answering(
+        new Response("<html>Bad gateway</html>", {
+          status: 502,
+          headers: { "x-correlation-id": "corr-header" },
+        }),
+      ),
+      "/v1/x",
+      "token",
+      { method: "GET" },
+    );
+
+    await expect(fromBody).rejects.toMatchObject({
+      correlationId: "corr-body",
+    });
+    await expect(fromHeader).rejects.toMatchObject({
+      correlationId: "corr-header",
+    });
+  });
+
   it("calls a failed answer that is not JSON a server_error with its status", async () => {
     const deps = answering(
       new Response("<html>Bad gateway</html>", { status: 502 }),

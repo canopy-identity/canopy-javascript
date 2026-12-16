@@ -3,8 +3,9 @@ import { getEventListeners } from "node:events";
 import { describe, expect, it, type Mock, vi } from "vitest";
 
 import { LocalAuthorizer, type LocalDecisionEvent } from "./authorizer.js";
-import { isCanopyAuthorizerError } from "./errors.js";
+import { CanopyError, isCanopyAuthorizerError } from "./errors.js";
 import type { CanopyClient } from "./client.js";
+import { authorizationErrorStatus } from "./status.js";
 import { fakeClient } from "./testing/fake-client.js";
 
 /** The `pagination` block of one page of `item_count` rows, 100 to a page. */
@@ -508,10 +509,9 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
   /**
    * The false-deny this exists to prevent.
    *
-   * `GET /api/v1/nodes/parents` answers a hierarchy scoped to the caller,
-   * and a credential without `hierarchy.view` gets an empty one — with a
-   * `200`, so nothing looks broken. Walking off that map would answer `false` on every node-scoped
-   * route: a silent, total denial that reads as ordinary policy.
+   * A node the tree does not contain (outside this Environment, or created
+   * since the tree was read) has no ancestors in the map. Walking off it would
+   * answer `false`: a silent denial that reads as ordinary policy.
    */
   it("refuses to decide when the tree does not contain the node", async () => {
     const request = vi.fn().mockResolvedValue(GRANTS);
@@ -534,6 +534,44 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
     expect((error as { code: string }).code).toBe(
       "authorizer.hierarchy_incomplete",
     );
+  });
+
+  /**
+   * A scoped key without `hierarchy.view` is refused the tree read itself:
+   * `ManagementPermissionGuard` answers `403 authorization.denied` before any
+   * row is read. The check rejects with that error, which
+   * `authorizationErrorStatus` turns into a `500`, never a denial.
+   */
+  it("rejects with the API's 403 when the tree read is refused", async () => {
+    const refusal = new CanopyError(
+      {
+        statusCode: 403,
+        code: "authorization.denied",
+        message: "Authorization denied",
+        data: {
+          denial_reason: "permission_not_granted",
+          permission: "hierarchy.view",
+        },
+      },
+      { method: "GET", path: "/api/v1/nodes/parents" },
+    );
+    const request = vi.fn().mockResolvedValue(GRANTS);
+    const requestConditional = vi.fn().mockRejectedValue(refusal);
+
+    const authorizer = new LocalAuthorizer(
+      fakeClient({
+        request,
+        requestConditional,
+      }),
+    );
+
+    const error = await authorizer
+      .evaluate(check("frontend"))
+      .catch((e: unknown) => e);
+
+    expect(error).toBe(refusal);
+    expect(isCanopyAuthorizerError(error)).toBe(false);
+    expect(authorizationErrorStatus(error).status).toBe(500);
   });
 
   it("still answers from a grant at the node itself, with no tree at all", async () => {

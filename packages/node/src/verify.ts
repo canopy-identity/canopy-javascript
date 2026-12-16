@@ -277,11 +277,20 @@ export interface CanopyTokenClaims {
   /** True when `permissions` was truncated; query the API for the full set. */
   permissions_overflow?: boolean;
   /**
-   * How the session was proven: `pwd`, `otp`, or `sso`, plus `mfa` once a
-   * second factor was verified. Identity tokens carry it; check for `mfa`
+   * How the session was proven: `pwd` (a password), `otp` (an emailed code,
+   * or an authenticator app's code as the second factor), `sso` (an identity
+   * provider), `hwk` (a passkey) or `rba` (a recovery code redeemed for the
+   * second factor), plus `mfa` once a second factor was verified; a passkey
+   * sign-in is `["hwk", "mfa"]`. Identity tokens carry it; check for `mfa`
    * before allowing a sensitive action.
    */
   amr?: string[];
+  /**
+   * The identity session this token belongs to, stable across refreshes: on
+   * every identity token minted with a refresh token. It tells the caller's
+   * own session apart from the others in a session list.
+   */
+  sid?: string;
   /**
    * The organization this session is acting in — present only on identity
    * tokens from an Environment with the organizations container on, for an
@@ -304,6 +313,17 @@ export interface CanopyTokenClaims {
    * organizations. Minted with `org_id` and `org_roles`.
    */
   org_role_ids?: string[];
+  /**
+   * The permission keys the identity holds at its active organization
+   * (`org_id`): what its roles there and above grant, less what a deny there
+   * or above refuses. Emitted beside `permissions`, only when that is and
+   * `org_id` is set. It answers a check at the organization itself; a node
+   * beneath it can carry its own grants and denies, so ask the API (or a
+   * `LocalAuthorizer`) for a check there.
+   */
+  org_permissions?: string[];
+  /** True when `org_permissions` was truncated; query the API for the full set. */
+  org_permissions_overflow?: boolean;
   /**
    * `"all"` on a staff token: the identity holds a role at the Environment
    * root, so it reaches every organization and may enter any that allows

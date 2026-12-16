@@ -73,6 +73,13 @@ interface Route {
    * address the session cookie holds current.
    */
   profile?: true;
+  /**
+   * The call moves the session into another organization. The session's
+   * refresh token is sent in the body, and the answer is read as a
+   * sign-in's: a new session for the same person, kept here, or a second
+   * factor to give first.
+   */
+  switchesOrganization?: true;
   /** Answered here, never sent to Canopy. */
   own?: "sign-out" | "clear-step-up";
 }
@@ -166,6 +173,7 @@ const ROUTES: ReadonlyMap<string, Route> = routeTable([
   ["POST social-links/:provider/start", { kind: "account", stepUp: true }],
   ["POST social-links/complete", { kind: "account" }],
   ["DELETE social-links/:id", { kind: "account", stepUp: true }],
+  ["POST switch-organization", { kind: "account", switchesOrganization: true }],
   // Answered here.
   ["POST logout", { kind: "either", own: "sign-out" }],
   ["DELETE mfa/step-up", { kind: "either", own: "clear-step-up" }],
@@ -395,6 +403,12 @@ export async function direct(
     ? { ...sent }
     : undefined;
 
+  // A switch is keyed by the session's refresh token, which only this
+  // server holds: it is added here, over anything the page sent.
+  if (body && route.switchesOrganization && session?.via === "direct") {
+    body["refresh_token"] = session.rt;
+  }
+
   if (body) {
     for (const field of OWNED_FIELDS) {
       delete body[field];
@@ -481,6 +495,10 @@ export async function direct(
 
   if (route.kind === "sign-in") {
     return signInAnswer(request, config, answer);
+  }
+
+  if (route.switchesOrganization && session?.via === "direct") {
+    return signInAnswer(request, config, answer, { session, writes });
   }
 
   if (route.issuesStepUp && session) {
@@ -737,56 +755,92 @@ async function tryRefresh(
  * Canopy answered it; a session is sealed into this app's cookie, any
  * step-up proof of an earlier session is dropped, and the browser receives
  * who signed in and the next screen.
+ *
+ * `held` is the session a switch into another organization was sent with,
+ * and the cookie writes already made for the call (a refresh's). Canopy's
+ * answer to a switch names no identity: the new session is the same
+ * person's, so it is kept with who the held session names, and replaces
+ * that session's cookies.
  */
 async function signInAnswer(
   request: NextRequest,
   config: CanopyNextConfig,
   answer: CanopyAnswer,
+  held?: { session: DirectSession; writes: CookieWrite[] },
 ): Promise<NextResponse> {
   const data = (answer.body as { data?: unknown }).data;
+  const earlier = held?.writes ?? [];
 
   if (
     !isRecord(data) ||
     !SESSION_FIELDS.some((field) => Object.hasOwn(data, field))
   ) {
     if (carriesCredential(data)) {
-      return refuse(
-        500,
-        "session_not_delivered",
-        "Canopy answered with a credential this server does not keep.",
+      return withCookies(
+        refuse(
+          500,
+          "session_not_delivered",
+          "Canopy answered with a credential this server does not keep.",
+        ),
+        earlier,
+        config,
       );
     }
 
     // A step before any session: a second-factor challenge, an enrollment,
     // a passkey ceremony's options, or a plain acknowledgement.
-    return reply(answer.status, data === undefined ? {} : { data }, null);
+    return withCookies(
+      reply(answer.status, data === undefined ? {} : { data }, null),
+      earlier,
+      config,
+    );
   }
 
-  const session = sessionOf(data);
+  const delivered = held ? { identity: held.session.who, ...data } : data;
+  const session = sessionOf(delivered);
 
   if (!session) {
     // The secret key is not from the publishable key's Environment, so
     // Canopy delivered the session to a browser cookie this server never
     // sees, or only part of it. Nothing of it goes further.
-    return refuse(
-      500,
-      "session_not_delivered",
-      "Canopy did not hand the session to this server. CANOPY_API_KEY must be a secret API key of the publishable key's Environment.",
+    return withCookies(
+      refuse(
+        500,
+        "session_not_delivered",
+        "Canopy did not hand the session to this server. CANOPY_API_KEY must be a secret API key of the publishable key's Environment.",
+      ),
+      earlier,
+      config,
     );
   }
 
+  const chunk = `${cookieNames(config).session}.`;
   const writes: CookieWrite[] = [
-    ...(await sessionWrites(session, request.cookies, config)),
+    ...earlier.filter(
+      (write) =>
+        !write.name.startsWith(chunk) &&
+        write.name !== cookieNames(config).stepUp,
+    ),
+    ...(await sessionWrites(
+      session,
+      {
+        getAll: () => [
+          ...request.cookies.getAll(),
+          ...earlier.map(({ name, value }) => ({ name, value })),
+        ],
+      },
+      config,
+    )),
     stepUpClear(config),
   ];
-  const device = await rememberedDevice(data, config);
+  const device = await rememberedDevice(delivered, config);
 
   if (device) {
     writes.push(device);
   }
 
   return withCookies(
-    reply(answer.status, { data: signedInView(data) }, null),
+    reply(answer.status, { data: signedInView(delivered) }, null),
     writes,
     config,
   );

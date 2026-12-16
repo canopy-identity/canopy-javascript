@@ -300,7 +300,6 @@ describe("the direct route", () => {
       "/auth/direct/",
       "/auth/direct/v1/identity/auth/refresh",
       "/auth/direct/v1/identity/auth/config",
-      "/auth/direct/v1/identity/auth/switch-organization",
       "/auth/direct/v1/identity/auth/organizations",
       "/auth/direct/v1/identity/auth/login/",
       "/auth/direct/v1/identity/auth/LOGIN",
