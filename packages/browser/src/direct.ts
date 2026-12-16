@@ -1744,7 +1744,7 @@ export class CanopyDirectClient {
     return this.#account.confirmEmailChange(code);
   }
 
-  /** One page of the person's sessions (`take` up to 100, default 20); `is_current` marks this one. */
+  /** One page of the person's sessions in this Environment (`take` up to 100, default 20); `is_current` marks this one. */
   listSessions(
     options: { page?: number; take?: number } = {},
   ): Promise<AccountSessionsPage> {
@@ -1756,16 +1756,18 @@ export class CanopyDirectClient {
     return this.#account.revokeSession(sessionId);
   }
 
-  /** End every session but this one. */
+  /** End every session the person holds in this Environment but this one. */
   revokeOtherSessions(): Promise<{ revoked_count: number }> {
     return this.#account.revokeOtherSessions();
   }
 
   /**
-   * End every session, this one with them. The call is sent with
-   * credentials, so the browser applies the answer's cleared refresh
-   * cookie. The session ends here too, as a refused refresh ends it: memory
-   * is cleared and `onSessionEnd` is called with the code `session_revoked`.
+   * End every session the person holds in this Environment, this one with
+   * them. Their sessions in the Account's other Environments go on. The call
+   * is sent with credentials, so the browser applies the answer's cleared
+   * refresh cookie. The session ends here too, as a refused refresh ends it:
+   * memory is cleared and `onSessionEnd` is called with the code
+   * `session_revoked`.
    */
   async revokeAllSessions(): Promise<void> {
     await this.#self("sessions/revoke-all", {
@@ -1776,7 +1778,7 @@ export class CanopyDirectClient {
 
     const ended = new CanopyAuthError(
       "session_revoked",
-      "Every session was ended, this one with them.",
+      "Every session in this Environment was ended, this one with them.",
     );
 
     this.#ended(ended);
@@ -1843,7 +1845,7 @@ export class CanopyDirectClient {
     return this.#account.revokeTrustedDevice(deviceId);
   }
 
-  /** Stop trusting every device, this browser included. */
+  /** Stop trusting every device remembered for this Environment, this browser included. */
   revokeAllTrustedDevices(): Promise<void> {
     return this.#account.revokeAllTrustedDevices();
   }

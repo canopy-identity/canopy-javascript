@@ -64,9 +64,9 @@ interface Route {
   ifMatch?: true;
   /** The query parameters sent on, each a whole number. */
   query?: readonly string[];
-  /** A success ends the session: every one of the person's is ended. */
+  /** A success ends the session: every one the person holds in this Environment is ended. */
   endsSession?: true;
-  /** A success ends every remembered device, this browser's included. */
+  /** A success ends every device remembered for this Environment, this browser's included. */
   endsDevice?: true;
   /**
    * A success answers with the person's profile, which keeps the name and
@@ -254,7 +254,7 @@ const SESSION_OVER_CODES = new Set([
  * The Direct API refresh route's refusals that end the session, each
  * `401` or `403`: the refresh token is unknown, belongs to an OAuth
  * client, or its Account is deleted (`auth.invalid_refresh_token`); it was
- * revoked, or replayed, which revokes every session
+ * revoked, or replayed, which ends the session that token belongs to
  * (`auth.refresh_token_revoked`); it expired (`auth.refresh_token_expired`);
  * the identity is inactive (`auth.user_not_active`), or its Environment or
  * membership is gone (`auth.account_deactivated`); the Environment requires
