@@ -1,4 +1,8 @@
-import { CanopyConnectionError, CanopyError } from "./errors.js";
+import {
+  CanopyConnectionError,
+  CanopyError,
+  type CanopyErrorBody,
+} from "./errors.js";
 import { hostedOrigin } from "./origin.js";
 import { withoutTrailingSlashes } from "./strings.js";
 
@@ -141,8 +145,13 @@ interface Held {
  * `oauth.invalid_client` when the credential does not prove the agent or the
  * agent is suspended, `oauth.invalid_grant` when the person signed out, is no
  * longer a member, or works in an organization the agent is suspended in,
- * and `oauth.invalid_request` with `retryAfterMs` when the agent asked too
- * often. A request that never got an answer throws `CanopyConnectionError`.
+ * and `oauth.invalid_request` with status `429` and `retryAfterMs` when the
+ * agent, or the Account's agents together, asked for too many tokens this
+ * minute, or a Free Account's agents used the month's tokens (the message
+ * says which). One address sending more than the endpoint's own limit is
+ * answered `429` with `request.rate_limited` and `retryAfterMs`. Branch on
+ * `isRateLimited` to catch every one of them. A request that never got an
+ * answer throws `CanopyConnectionError`.
  * Keep the credential on the server; never in a browser.
  */
 export class CanopyAgent {
@@ -338,20 +347,10 @@ export class CanopyAgent {
     > | null;
 
     if (!response.ok) {
-      const error =
-        typeof payload?.["error"] === "string" ? payload["error"] : null;
-      const description =
-        typeof payload?.["error_description"] === "string"
-          ? payload["error_description"]
-          : `The token endpoint answered ${response.status}.`;
       const retryAfter = Number(response.headers.get("retry-after"));
 
       throw new CanopyError(
-        {
-          statusCode: response.status,
-          code: error ? `oauth.${error}` : null,
-          message: description,
-        },
+        refusal(response, payload),
         request,
         Number.isFinite(retryAfter) && retryAfter > 0
           ? retryAfter * 1000
@@ -464,6 +463,58 @@ export class CanopyAgent {
 
     return this.signingKey;
   }
+}
+
+/**
+ * A refusal from the token endpoint, in either of the two shapes it answers
+ * in: the OAuth error (`{ error, error_description }`) for everything the
+ * endpoint decides, the agent's own limits included, and Canopy's envelope
+ * (`{ error: { code, message, correlation_id } }`) when one address sent more
+ * than the route's own limit. Only the header carries the correlation id of
+ * an OAuth error.
+ */
+function refusal(
+  response: Response,
+  payload: Record<string, unknown> | null,
+): CanopyErrorBody {
+  const correlationId = response.headers.get("x-correlation-id");
+  const error = payload?.["error"];
+
+  if (typeof error === "string") {
+    return {
+      statusCode: response.status,
+      code: `oauth.${error}`,
+      message:
+        typeof payload?.["error_description"] === "string"
+          ? payload["error_description"]
+          : `The token endpoint answered ${response.status}.`,
+      correlation_id: correlationId,
+    };
+  }
+
+  if (error !== null && typeof error === "object") {
+    const envelope = error as Partial<CanopyErrorBody>;
+
+    return {
+      statusCode: response.status,
+      code: typeof envelope.code === "string" ? envelope.code : null,
+      message:
+        typeof envelope.message === "string"
+          ? envelope.message
+          : `The token endpoint answered ${response.status}.`,
+      correlation_id:
+        typeof envelope.correlation_id === "string"
+          ? envelope.correlation_id
+          : correlationId,
+    };
+  }
+
+  return {
+    statusCode: response.status,
+    code: null,
+    message: `The token endpoint answered ${response.status}.`,
+    correlation_id: correlationId,
+  };
 }
 
 /**

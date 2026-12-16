@@ -91,3 +91,38 @@ export function withConcurrency(
 
   return { headers: { "If-Match": options.ifMatch } };
 }
+
+/**
+ * Idempotent replay, on the operations whose spec marks
+ * `x-canopy-idempotent`.
+ *
+ * Pass a key you generate once per intended write, and send the same key on
+ * every attempt at it. Canopy answers a repeat with the first attempt's
+ * answer instead of writing twice, so the call is retried after a 5xx or a
+ * dropped connection, and a `409 idempotency.request_in_progress` is asked
+ * again until the first attempt finishes. Without a key the call is sent
+ * once, as any other create.
+ */
+export interface IdempotencyOptions {
+  idempotencyKey?: string;
+}
+
+/**
+ * The `Idempotency-Key` header for a call that supports it, and the
+ * declaration that the call is safe to repeat, shaped to be spread into
+ * `RequestOptions`.
+ */
+export function withIdempotency(
+  options: IdempotencyOptions = {},
+):
+  | { headers: Record<string, string>; idempotent: true }
+  | Record<string, never> {
+  if (options.idempotencyKey === undefined) {
+    return {};
+  }
+
+  return {
+    headers: { "Idempotency-Key": options.idempotencyKey },
+    idempotent: true,
+  };
+}

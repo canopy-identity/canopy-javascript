@@ -378,6 +378,55 @@ describe("CanopyAgent — refusals", () => {
     });
   });
 
+  it("reads the address limit's refusal, which arrives in Canopy's envelope", async () => {
+    const fetch = answering(
+      {
+        error: {
+          statusCode: 429,
+          code: "request.rate_limited",
+          message: "ThrottlerException: Too Many Requests",
+          timestamp: "2026-12-16T12:00:00.000Z",
+          path: "/oauth/token",
+          method: "POST",
+          correlation_id: "corr-body",
+        },
+      },
+      429,
+      { "Retry-After": "30", "X-Correlation-Id": "corr-body" },
+    );
+
+    const error = await withSecret(fetch)
+      .token()
+      .catch((e: unknown) => e);
+
+    expect(isCanopyError(error)).toBe(true);
+    expect(error).toMatchObject({
+      statusCode: 429,
+      code: "request.rate_limited",
+      message: "ThrottlerException: Too Many Requests",
+      retryAfterMs: 30_000,
+      correlationId: "corr-body",
+      isRateLimited: true,
+    });
+  });
+
+  it("takes an OAuth refusal's correlation id from the header", async () => {
+    const fetch = answering(
+      { error: "invalid_client", error_description: "Unknown credential." },
+      401,
+      { "X-Correlation-Id": "corr-header" },
+    );
+
+    const error = await withSecret(fetch)
+      .token()
+      .catch((e: unknown) => e);
+
+    expect(error).toMatchObject({
+      code: "oauth.invalid_client",
+      correlationId: "corr-header",
+    });
+  });
+
   it("keeps nothing after a refusal, so the next call asks again", async () => {
     const fetch = answering({ error: "invalid_client" }, 401);
     const agent = withSecret(fetch);

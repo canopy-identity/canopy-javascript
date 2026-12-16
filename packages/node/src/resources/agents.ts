@@ -1,8 +1,9 @@
 import type { CallOptions, CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
-import { withConcurrency } from "../schema.js";
+import { withConcurrency, withIdempotency } from "../schema.js";
 import type {
   ConcurrencyOptions,
+  IdempotencyOptions,
   QueryParams,
   RequestBody,
   ResponseBody,
@@ -192,18 +193,11 @@ export class Agents {
   addCredential(
     id: string,
     input: RequestBody<"ApiAgentsController_addCredential">,
-    options: { idempotencyKey?: string } = {},
+    options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiAgentsController_addCredential">> {
-    const { idempotencyKey } = options;
-
     return this.client.request("POST", `${agentPath(id)}/credentials`, {
       body: input,
-      ...(idempotencyKey === undefined
-        ? {}
-        : {
-            headers: { "Idempotency-Key": idempotencyKey },
-            idempotent: true,
-          }),
+      ...withIdempotency(options),
     });
   }
 
@@ -231,15 +225,24 @@ export class Agents {
     );
   }
 
-  /** Gives the agent a role at a node, optionally for a window. */
+  /**
+   * Gives the agent a role at a node, optionally for a window. Pass an
+   * `idempotencyKey` to make a retry return the same assignment instead of
+   * a second one.
+   */
   assignRole(
     id: string,
     input: RequestBody<"ApiAgentRolesController_assignRole">,
-    options: AgentEnvironmentOptions = {},
+    options: IdempotencyOptions & AgentEnvironmentOptions = {},
   ): Promise<ResponseBody<"ApiAgentRolesController_assignRole">> {
+    const { idempotencyKey, ...call } = options;
+
     return this.client.request("POST", `${agentPath(id)}/assignments`, {
       body: input,
-      ...options,
+      ...call,
+      ...withIdempotency(
+        idempotencyKey === undefined ? {} : { idempotencyKey },
+      ),
     });
   }
 

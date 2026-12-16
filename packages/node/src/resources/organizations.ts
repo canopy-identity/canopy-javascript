@@ -1,8 +1,9 @@
 import type { CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
-import { withConcurrency } from "../schema.js";
+import { withConcurrency, withIdempotency } from "../schema.js";
 import type {
   ConcurrencyOptions,
+  IdempotencyOptions,
   QueryParams,
   RequestBody,
   ResponseBody,
@@ -34,11 +35,17 @@ export class Organizations {
     return this.client.request("GET", `/api/v1/organizations/${enc(id)}`);
   }
 
+  /**
+   * Pass an `idempotencyKey` to make a retry return the same organization
+   * instead of a second one.
+   */
   create(
     input: RequestBody<"ApiOrganizationsController_createOrganization">,
+    options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationsController_createOrganization">> {
     return this.client.request("POST", "/api/v1/organizations", {
       body: input,
+      ...withIdempotency(options),
     });
   }
 
@@ -143,14 +150,19 @@ export class Organizations {
     );
   }
 
+  /**
+   * Pass an `idempotencyKey` to make a retry return the same invitation
+   * instead of sending a second one.
+   */
   createInvite(
     id: string,
     input: RequestBody<"ApiOrganizationsController_createInvite">,
+    options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationsController_createInvite">> {
     return this.client.request(
       "POST",
       `/api/v1/organizations/${enc(id)}/invites`,
-      { body: input },
+      { body: input, ...withIdempotency(options) },
     );
   }
 
@@ -315,32 +327,38 @@ export class Organizations {
 
   /**
    * The raw token is in this answer and nowhere else, alongside the full
-   * base URL the identity provider's connector needs with it.
+   * base URL the identity provider's connector needs with it. Pass an
+   * `idempotencyKey` to make a retry return the same token instead of
+   * minting a second one.
    */
   mintDirectoryToken(
     id: string,
     input: RequestBody<"ApiOrganizationDirectoryController_mintToken"> = {},
+    options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_mintToken">> {
     return this.client.request(
       "POST",
       `/api/v1/organizations/${enc(id)}/directory/tokens`,
-      { body: input },
+      { body: input, ...withIdempotency(options) },
     );
   }
 
   /**
    * A replacement token, shown once. The old one keeps working for a short
-   * overlap, so the provider can be moved across without an outage.
+   * overlap, so the provider can be moved across without an outage. Pass
+   * an `idempotencyKey` to make a retry return the same replacement instead
+   * of rotating twice.
    */
   rotateDirectoryToken(
     id: string,
     tokenId: string,
     input: RequestBody<"ApiOrganizationDirectoryController_rotateToken"> = {},
+    options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_rotateToken">> {
     return this.client.request(
       "POST",
       `/api/v1/organizations/${enc(id)}/directory/tokens/${enc(tokenId)}/rotate`,
-      { body: input },
+      { body: input, ...withIdempotency(options) },
     );
   }
 
@@ -419,28 +437,35 @@ export class Organizations {
   /**
    * Grant a listed role to every member of a pushed group, at the
    * organization. A role not on the organization's list is refused with
-   * `scim.role_not_grantable`.
+   * `scim.role_not_grantable`. Pass `ifMatch` with the group's `version`: a
+   * concurrent change then answers 409 instead of being overwritten.
    */
   mapDirectoryGroup(
     id: string,
     groupId: string,
     input: RequestBody<"ApiOrganizationDirectoryGroupsController_map">,
+    options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationDirectoryGroupsController_map">> {
     return this.client.request(
       "PUT",
       `/api/v1/organizations/${enc(id)}/directory/groups/${enc(groupId)}/mapping`,
-      { body: input },
+      { body: input, ...withConcurrency(options) },
     );
   }
 
-  /** Members fall back to the arrival role and stay in the organization. */
+  /**
+   * Members fall back to the arrival role and stay in the organization. Pass
+   * `ifMatch` with the group's `version`, as for `mapDirectoryGroup`.
+   */
   unmapDirectoryGroup(
     id: string,
     groupId: string,
+    options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationDirectoryGroupsController_unmap">> {
     return this.client.request(
       "DELETE",
       `/api/v1/organizations/${enc(id)}/directory/groups/${enc(groupId)}/mapping`,
+      withConcurrency(options),
     );
   }
 }

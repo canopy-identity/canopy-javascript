@@ -129,9 +129,10 @@ export type {
   WebhookHeaders,
 } from "./webhooks.js";
 
-export { withConcurrency } from "./schema.js";
+export { withConcurrency, withIdempotency } from "./schema.js";
 export type {
   ConcurrencyOptions,
+  IdempotencyOptions,
   OperationId,
   QueryParams,
   RequestBody,

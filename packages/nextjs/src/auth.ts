@@ -154,8 +154,8 @@ async function can(
       ? fromList(claims.permissions, claims.permissions_overflow, permission)
       : nodeId === claims.org_id
         ? fromList(
-            claims["org_permissions"] as string[] | undefined,
-            claims["org_permissions_overflow"] as boolean | undefined,
+            claims.org_permissions,
+            claims.org_permissions_overflow,
             permission,
           )
         : undefined;

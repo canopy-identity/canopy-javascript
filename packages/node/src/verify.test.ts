@@ -1,4 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  expectTypeOf,
+  it,
+  vi,
+} from "vitest";
 
 import { isCanopyTokenError } from "./errors.js";
 import {
@@ -810,6 +818,52 @@ describe("TokenVerifier — claims the type promises", () => {
 
       expect((await verifier.verify(token)).type).toBe(type);
     }
+  });
+});
+
+describe("TokenVerifier: the claims an identity token carries", () => {
+  it("types the organization's permissions, the session and the methods", () => {
+    expectTypeOf<CanopyTokenClaims["org_permissions"]>().toEqualTypeOf<
+      string[] | undefined
+    >();
+    expectTypeOf<CanopyTokenClaims["org_permissions_overflow"]>().toEqualTypeOf<
+      boolean | undefined
+    >();
+    expectTypeOf<CanopyTokenClaims["sid"]>().toEqualTypeOf<
+      string | undefined
+    >();
+    expectTypeOf<CanopyTokenClaims["amr"]>().toEqualTypeOf<
+      string[] | undefined
+    >();
+  });
+
+  it("returns them as signed", async () => {
+    const signer = await makeSigner("key-1");
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
+
+    const token = await signer.sign(
+      validClaims({
+        sid: "ses_1",
+        amr: ["hwk", "mfa"],
+        org_id: "org_1",
+        org_roles: [],
+        org_role_ids: [],
+        permissions: ["documents.read"],
+        org_permissions: ["documents.read", "documents.share"],
+        org_permissions_overflow: false,
+      }),
+    );
+
+    const claims = await verifier.verify(token);
+
+    expect(claims.sid).toBe("ses_1");
+    expect(claims.amr).toEqual(["hwk", "mfa"]);
+    expect(claims.org_permissions).toEqual([
+      "documents.read",
+      "documents.share",
+    ]);
+    expect(claims.org_permissions_overflow).toBe(false);
   });
 });
 

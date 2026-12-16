@@ -27,6 +27,11 @@ export interface CanopyErrorBody {
   details?: string[];
   /** Structured payload for specific codes — a version conflict carries the current row. */
   data?: unknown;
+  /**
+   * The request's correlation id, the value Canopy also sends as the
+   * `X-Correlation-Id` header. Null when the request had none.
+   */
+  correlation_id?: string | null;
 }
 
 /**
@@ -49,6 +54,13 @@ export class CanopyError extends Error {
    * carries the header. Undefined when the server gave no guidance.
    */
   readonly retryAfterMs: number | undefined;
+  /**
+   * The id Canopy logged the request under: the error body's
+   * `correlation_id`, else the `X-Correlation-Id` header. Quote it when
+   * asking Canopy's support about a failure. Undefined when the answer
+   * carried neither, such as a proxy's error page.
+   */
+  readonly correlationId: string | undefined;
 
   constructor(
     body: CanopyErrorBody,
@@ -63,6 +75,7 @@ export class CanopyError extends Error {
     this.data = body.data;
     this.request = request;
     this.retryAfterMs = retryAfterMs;
+    this.correlationId = body.correlation_id ?? undefined;
   }
 
   /** A 429. `retryAfterMs` is populated when the server said how long to wait. */
@@ -149,10 +162,11 @@ export class CanopyTokenError extends Error {
  * The local authorizer could not answer, and must not pretend otherwise.
  *
  * Distinct from a denial. It is raised when the data a decision needs is not
- * merely absent but *unreadable* — most often a credential that cannot read the
- * hierarchy, which comes back as an empty tree rather than an error. Denying
- * there would be a silent, total false-deny on every node-scoped route while
- * every response still looked healthy.
+ * merely absent but *unreadable*: most often a node the hierarchy it read does
+ * not contain, one outside this Environment or created since the read. Denying
+ * there would be a silent false-deny that looked like ordinary policy. A
+ * credential refused a read outright (a scoped key without `hierarchy.view`)
+ * rejects with the API's `CanopyError` instead.
  *
  * No retry fixes it, so callers should treat it as a misconfiguration rather
  * than an outage.

@@ -97,6 +97,38 @@ describe("invalidationFor", () => {
     ]);
   });
 
+  it("drops each holder a bulk create lists", () => {
+    expect(
+      invalidationFor(
+        change("assignment.bulk_created", {
+          assignment_ids: ["a1", "a2"],
+          succeeded: 2,
+          failed: 0,
+          affected: [
+            { identity_id: "id-1", node_id: "n1", role_id: "r1" },
+            { agent_id: "agt-1", node_id: "n1", role_id: "r1" },
+          ],
+        }),
+      ),
+    ).toEqual([
+      { principalType: "identity", id: "id-1" },
+      { principalType: "agent", id: "agt-1" },
+    ]);
+  });
+
+  it("drops everything for a bulk create with a holder it cannot name", () => {
+    expect(
+      invalidationFor(
+        change("assignment.bulk_created", {
+          affected: [
+            { identity_id: "id-1", node_id: "n1", role_id: "r1" },
+            { node_id: "n1", role_id: "r1" },
+          ],
+        }),
+      ),
+    ).toBe("all");
+  });
+
   it("drops everything for a bulk change whose holders it cannot name", () => {
     expect(
       invalidationFor(change("assignment.bulk_created", { succeeded: 3 })),

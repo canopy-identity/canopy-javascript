@@ -1,7 +1,8 @@
 /**
- * Generate `src/generated/types.ts` from Canopy's published OpenAPI document,
- * and `src/generated/conformance.json` from its published authorization
- * conformance vectors.
+ * Generate `src/generated/types.ts` and
+ * `src/generated/idempotent-operations.json` from Canopy's published OpenAPI
+ * document, and `src/generated/conformance.json` from its published
+ * authorization conformance vectors.
  *
  * Both are fetched from a URL rather than vendored, because this repository
  * is separate from the API's. The alternatives — a git submodule or a job that
@@ -77,25 +78,58 @@ function generateTypes(): string {
   return BANNER + out;
 }
 
+/** A source's text, from a URL or a local path. */
+async function readSource(source: string): Promise<string> {
+  if (!/^https?:\/\//.test(source)) {
+    return readFileSync(source, "utf-8");
+  }
+
+  const response = await fetch(source);
+
+  if (!response.ok) {
+    throw new Error(`${response.status} ${response.statusText}`);
+  }
+
+  return response.text();
+}
+
 /**
  * The vectors, re-serialized so the committed bytes do not depend on how the
  * source happened to format them: the published copy is compact, a local one
  * is not, and the content is what has to match.
  */
 async function generateConformance(): Promise<string> {
-  const raw = /^https?:\/\//.test(conformanceSource)
-    ? await (async () => {
-        const response = await fetch(conformanceSource);
-
-        if (!response.ok) {
-          throw new Error(`${response.status} ${response.statusText}`);
-        }
-
-        return response.text();
-      })()
-    : readFileSync(conformanceSource, "utf-8");
+  const raw = await readSource(conformanceSource);
 
   return `${JSON.stringify(JSON.parse(raw), null, 2)}\n`;
+}
+
+/**
+ * The operations the spec marks `x-canopy-idempotent`, the ones that honour
+ * `Idempotency-Key`, sorted. The generated types cannot carry a vendor
+ * extension, so this list is what `idempotency.test.ts` holds the resource
+ * methods to.
+ */
+async function generateIdempotentOperations(): Promise<string> {
+  const spec = JSON.parse(await readSource(specSource)) as {
+    paths: Record<string, Record<string, unknown>>;
+  };
+  const ids: string[] = [];
+
+  for (const item of Object.values(spec.paths)) {
+    for (const operation of Object.values(item)) {
+      if (
+        operation !== null &&
+        typeof operation === "object" &&
+        "operationId" in operation &&
+        (operation as Record<string, unknown>)["x-canopy-idempotent"] === true
+      ) {
+        ids.push(String(operation.operationId));
+      }
+    }
+  }
+
+  return `${JSON.stringify(ids.sort(), null, 2)}\n`;
 }
 
 const ARTIFACTS: Artifact[] = [
@@ -106,6 +140,17 @@ const ARTIFACTS: Artifact[] = [
     produce: generateTypes,
     staleAdvice:
       "If the API changed in a way that breaks callers, that belongs in a changeset.",
+  },
+  {
+    name: "src/generated/idempotent-operations.json",
+    output: resolve(
+      import.meta.dirname,
+      "../src/generated/idempotent-operations.json",
+    ),
+    source: specSource,
+    produce: generateIdempotentOperations,
+    staleAdvice:
+      "An operation gained or lost `x-canopy-idempotent`: give its resource method `IdempotencyOptions`, or take them away, so `idempotency.test.ts` passes.",
   },
   {
     name: "src/generated/conformance.json",

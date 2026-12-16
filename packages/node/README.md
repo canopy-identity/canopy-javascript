@@ -24,12 +24,12 @@ Despite the name, it is not Node-only: the client is `fetch` and nothing else, s
 - **Typed resource wrappers** for `permissions`, `identities`, `roles`, `assignments` and `organizations` — the ones every integration touches.
 - **AI agents.** `CanopyAgent` signs an agent in with its own credential and obtains tokens for it to act for a signed-in person; `canopy.agents` manages agents, their credentials, roles and suspensions, and every list walks its pages.
 - **The whole API, typed.** Any operation without a wrapper is reachable through `canopy.client.request` with the same envelope handling, error typing and retry policy.
-- **Both credential types.** An API key (`cnpy_…`, sent as `X-API-Key`) for server-to-server calls, or an identity or portal JWT sent as a bearer token.
+- **Both credential types.** An API key (`cnpy_…`, sent as `X-API-Key`) for server-to-server calls, or a Console user's token sent as a bearer token. Any other token is answered `403 auth.wrong_principal_type`, except on the organization routes (`/api/v1/organizations/*` and `/api/v1/access-previews/*`), which also admit an organization administrator's identity token.
 - **Envelope unwrapping.** All five response shapes are handled, so a call returns the payload rather than a wrapper.
 - **Pagination as an async iterator.** One `for await` loop covers both the offset and cursor styles, and `paginate` exposes the same machinery for anything hand-rolled.
 - **A retry policy that knows what is safe to replay** — idempotent methods and 429s only, with `Retry-After` honoured and capped.
-- **Concurrency and idempotency headers.** `withConcurrency` carries a resource's `version` as `If-Match`; `Idempotency-Key` is accepted on the bulk endpoints that support it.
-- **Typed errors.** `CanopyError` carries a stable `code`, `CanopyConnectionError` marks a transport failure, `CanopyTokenError` a rejected token, `CanopyAuthorizerError` a check that could not be decided — each with a type guard.
+- **Concurrency and idempotency headers.** `withConcurrency` carries a resource's `version` as `If-Match`; `idempotencyKey` sends `Idempotency-Key` on the wrapped creates the spec marks `x-canopy-idempotent`, and the call is then retried safely.
+- **Typed errors.** `CanopyError` carries a stable `code` and the `correlationId` Canopy logged the request under (from the error body, else the `X-Correlation-Id` header; quote it to Canopy's support), `CanopyConnectionError` marks a transport failure, `CanopyTokenError` a rejected token, `CanopyAuthorizerError` a check that could not be decided, each with a type guard.
 - **Local access-token verification.** `TokenVerifier` checks Canopy's RS256 signatures against the published key set: one JWKS fetch, then no network on any verification after it.
 - **Local authorization.** `LocalAuthorizer` answers permission checks in-process from an identity's grant roots and a shared copy of your hierarchy, so a check costs a walk up the tree rather than a round trip.
 - **Webhooks wired to the cache.** `verifyWebhookSignature` checks a delivery in constant time, `authorizer.applyEvent` drops exactly what the change made stale, and `authorizer.replayChanges` catches up from the change feed.
@@ -211,8 +211,11 @@ Neither token has a refresh token. A refusal throws `CanopyError` with the
 OAuth error as its code (`oauth.invalid_client` for a credential that does not
 prove the agent or a suspended agent, `oauth.invalid_grant` once the person has
 signed out or works in an organization the agent is suspended in, and
-`oauth.invalid_request` with `retryAfterMs` past the agent's 60 tokens a
-minute). Pass `scope: "permissions"` for tokens that list the permission keys
+`oauth.invalid_request` with status `429` and `retryAfterMs` past the agent's
+60 tokens a minute, the Account's agents' tokens a minute together, or a Free
+Account's month of tokens). One address sending more than the token
+endpoint's own limit is answered `429` with `request.rate_limited`; check
+`isRateLimited` to handle every limit alike. Pass `scope: "permissions"` for tokens that list the permission keys
 held. On a custom auth domain, pass `issuer` instead of `environmentId`.
 
 If Canopy cannot be reached when the cached keys are due for a refresh, the
@@ -371,6 +374,7 @@ await canopy.organizations.createInvite(acme.id, {
   role_id: agentRoleId,
   node_id: euOfficeId,
   effective_to: "2026-12-31T23:59:59.999Z",
+  send_email: true,
 });
 
 // An organization only tightens the Environment: a second factor where the
@@ -379,6 +383,23 @@ await canopy.organizations.updatePolicy(acme.id, {
   mfa_required: true,
   allowed_sign_in_methods: ["password", "sso"],
 });
+```
+
+`create`, `createInvite`, `mintDirectoryToken` and `rotateDirectoryToken` take
+`{ idempotencyKey }` as their last argument, as do `agents.addCredential` and
+`agents.assignRole`. Generate the key once for the write you mean and send it
+on every attempt: Canopy answers a repeat with the first answer, so the SDK
+retries the call after a `5xx` or a dropped connection. Without a key the call
+is sent once.
+
+```ts
+// Stored with the pending write, so a job that runs again sends the same key.
+const idempotencyKey = pendingSignup.organizationRequestId;
+
+const globex = await canopy.organizations.create(
+  { name: "Globex" },
+  { idempotencyKey },
+);
 ```
 
 Directory sync (SCIM) opens when you name the roles an organization's identity
@@ -772,20 +793,32 @@ try {
 ```
 
 The credential needs to be able to read both halves. A `full_access` API key
-already can; a **scoped** one must list `identity.view` (the grant roots) and
-`hierarchy.view` (the tree). Without the latter the tree endpoint answers an
-empty tree and a `200` — it is telling you what you may see, which is nothing —
-so a node-scoped check raises `CanopyAuthorizerError` rather than returning
-`false`. Not being able to see the hierarchy is not the same as the identity
-lacking the permission, and answering `false` there would deny every
-node-scoped request while looking entirely healthy.
+already can; a **scoped** one must list the scope that reads each subject's
+grant roots and `hierarchy.view` (the tree):
+
+- `identity.view` for a person (`GET /api/v1/identities/:id/grants`).
+- `oauth_client.view` for a machine client's service token
+  (`GET /api/v1/oauth-clients/:id/grants`).
+- `rbac.view_assignments` for an AI agent, its own token and a token it acts
+  for a person with (`GET /api/v1/agents/:id/grants`).
+- `hierarchy.view` for every node-scoped check (`GET /api/v1/nodes/parents`).
+  `app_wide` checks never read the tree.
+
+A read the key lacks the scope for is refused `403 authorization.denied`
+before anything is read, and the check rejects with that `CanopyError`;
+`authorizationErrorStatus` turns it into a `500`, because no request can pass
+until the key is fixed. A node the tree does not contain (one outside this
+Environment, or created since the tree was last read) raises
+`CanopyAuthorizerError` with `authorizer.hierarchy_incomplete` rather than
+returning `false`: not being able to see the node is not the same as the
+subject lacking the permission there.
 
 ## What the hand-written layer is for
 
 Writing a `fetch` call against a documented REST API is easy, and an LLM will do it for you. What neither gets reliably right is the part this package owns:
 
 - **Which operations are safe to retry.** GET, HEAD, PUT and DELETE are idempotent by HTTP definition and are retried on a 5xx; POST is not, and a blind retry there can create a second role assignment. A 429 is retried regardless, because the request was refused before anything happened. A caller's own cancellation is never retried — aborting a `signal` rejects with that abort, while timeouts and transport failures throw `CanopyConnectionError`.
-- **The protocol headers that make a write safe.** `If-Match` carries a resource's current `version`, so a concurrent edit answers 409 instead of being silently overwritten; `Idempotency-Key` makes a replayed bulk create return the original result rather than creating rows twice.
+- **The protocol headers that make a write safe.** `If-Match` carries a resource's current `version`, so a concurrent edit answers 409 instead of being silently overwritten; `Idempotency-Key` makes a replayed create return the original result rather than creating twice, on the operations the spec marks `x-canopy-idempotent` (`identities/bulk-create` and `identity-invites/bulk-create` among them; `assignments/bulk-create` is not).
 - **Two pagination styles behind one shape.** The audit log is cursor-paginated; everything else is offset. The top-level response is identical either way, so a hand-rolled loop silently reads only the first page of one of them — or never terminates.
 - **The five-shape response envelope.** `{ data }`, `{ items }`, `{ items, pagination }`, `{ summary, results }` for partial success, `{ error }`, and bare 204.
 - **Typed error codes.** `catch (e) { if (e.code === "rbac.assignment_conflict") }` branches on a contract rather than on a message that may be reworded.

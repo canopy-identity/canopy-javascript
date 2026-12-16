@@ -40,6 +40,13 @@ export class CanopyAuthError extends Error {
    * carries.
    */
   readonly data: Record<string, unknown> | undefined;
+  /**
+   * The id Canopy logged the request under, when the error came from an
+   * endpoint: the error body's `correlation_id`, else the
+   * `X-Correlation-Id` header. Quote it when asking Canopy's support about a
+   * failure.
+   */
+  readonly correlationId: string | undefined;
 
   constructor(
     code: string,
@@ -47,6 +54,7 @@ export class CanopyAuthError extends Error {
     status?: number,
     retryAfterSeconds?: number,
     data?: Record<string, unknown>,
+    correlationId?: string,
   ) {
     super(description ? `${code}: ${description}` : code);
 
@@ -55,6 +63,7 @@ export class CanopyAuthError extends Error {
     this.status = status;
     this.retryAfterSeconds = retryAfterSeconds;
     this.data = data;
+    this.correlationId = correlationId;
   }
 
   /**

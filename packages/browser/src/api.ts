@@ -76,6 +76,8 @@ export async function readJson(
         undefined,
         response.status,
         retryAfterOf(response),
+        undefined,
+        correlationIdOf(response),
       );
     }
 
@@ -108,7 +110,7 @@ export function tokenAnswerOf<T extends { access_token: string }>(
 
 /**
  * The API's refusal as a `CanopyAuthError`: its `{ error: { code, message } }`
- * envelope, the status, and any `Retry-After`.
+ * envelope, the status, any `Retry-After`, and the correlation id.
  */
 export function refusalOf(
   response: Response,
@@ -116,12 +118,18 @@ export function refusalOf(
 ): CanopyAuthError {
   const failure = (
     parsed as {
-      error?: { code?: unknown; message?: unknown; data?: unknown } | null;
+      error?: {
+        code?: unknown;
+        message?: unknown;
+        data?: unknown;
+        correlation_id?: unknown;
+      } | null;
     } | null
   )?.error;
   const code = failure?.code;
   const message = failure?.message;
   const data = failure?.data;
+  const correlationId = failure?.correlation_id;
 
   return new CanopyAuthError(
     typeof code === "string" ? code : "server_error",
@@ -131,7 +139,18 @@ export function refusalOf(
     typeof data === "object" && data !== null && !Array.isArray(data)
       ? (data as Record<string, unknown>)
       : undefined,
+    typeof correlationId === "string" && correlationId !== ""
+      ? correlationId
+      : correlationIdOf(response),
   );
+}
+
+/**
+ * A response's `X-Correlation-Id`, which Canopy sends on every answer and
+ * exposes to a page on another origin.
+ */
+export function correlationIdOf(response: Response): string | undefined {
+  return response.headers.get("x-correlation-id") || undefined;
 }
 
 /** A response's `Retry-After`, in seconds, when it gives a positive number of them. */

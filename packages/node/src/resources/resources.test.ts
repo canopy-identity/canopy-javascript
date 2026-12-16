@@ -332,7 +332,113 @@ describe("identity assignments", () => {
 });
 
 /**
- * The spec declares `If-Match` on exactly these four wrapped operations. Without
+ * Answers a 503 first, then the given body, so a test can see whether a call
+ * is repeated after a failure.
+ */
+function failingOnce(body: unknown = { data: { ok: true } }) {
+  const calls: { method: string; headers: Record<string, string> }[] = [];
+
+  const fetch = vi.fn((_url: string | URL | Request, init?: RequestInit) => {
+    calls.push({
+      method: init?.method ?? "GET",
+      headers: (init?.headers ?? {}) as Record<string, string>,
+    });
+
+    return Promise.resolve(
+      calls.length === 1
+        ? new Response(
+            JSON.stringify({
+              error: { statusCode: 503, code: "request.unavailable" },
+            }),
+            { status: 503, headers: { "content-type": "application/json" } },
+          )
+        : new Response(JSON.stringify(body), {
+            status: 201,
+            headers: { "content-type": "application/json" },
+          }),
+    );
+  });
+
+  const canopy = new Canopy({
+    apiKey: "cnpy_test",
+    baseUrl: "https://api.test",
+    timeoutMs: 0,
+    maxBackoffMs: 0,
+    fetch,
+  });
+
+  return { canopy, calls };
+}
+
+/**
+ * The creates the spec marks `x-canopy-idempotent` take an `idempotencyKey`.
+ * With one the call is safe to repeat, so a failure is retried with the same
+ * key; without one it is sent once, because a blind retry could create twice.
+ */
+describe("idempotent creates", () => {
+  it("sends the key and retries a failed create with it", async () => {
+    const { canopy, calls } = failingOnce();
+
+    await canopy.organizations.create(
+      { name: "Globex" },
+      { idempotencyKey: "org-globex" },
+    );
+
+    expect(calls.map((call) => call.headers["Idempotency-Key"])).toEqual([
+      "org-globex",
+      "org-globex",
+    ]);
+  });
+
+  it("sends a create without a key once", async () => {
+    const { canopy, calls } = failingOnce();
+
+    const error = await canopy.organizations
+      .create({ name: "Globex" })
+      .catch((e: unknown) => e);
+
+    expect((error as { statusCode: number }).statusCode).toBe(503);
+    expect(calls).toHaveLength(1);
+    expect("Idempotency-Key" in (calls[0]?.headers ?? {})).toBe(false);
+  });
+
+  it("sends the key on every wrapped create that honours one", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.organizations.createInvite(
+      "org_1",
+      { email: "lee@acme.example", role_id: "role_1", send_email: false },
+      { idempotencyKey: "k1" },
+    );
+    await canopy.organizations.mintDirectoryToken(
+      "org_1",
+      {},
+      { idempotencyKey: "k2" },
+    );
+    await canopy.organizations.rotateDirectoryToken(
+      "org_1",
+      "tok_1",
+      {},
+      { idempotencyKey: "k3" },
+    );
+    await canopy.agents.assignRole(
+      "agt_1",
+      { node_id: "n1", role_id: "r1" },
+      { idempotencyKey: "k4", environmentId: "env_1" },
+    );
+
+    expect(calls.map((call) => call.headers["Idempotency-Key"])).toEqual([
+      "k1",
+      "k2",
+      "k3",
+      "k4",
+    ]);
+    expect(calls[3]?.headers["X-Canopy-Environment"]).toBe("env_1");
+  });
+});
+
+/**
+ * The spec declares `If-Match` on each of these wrapped operations. Without
  * it a read-modify-write silently clobbers a concurrent edit, so the header
  * reaching the wire is the whole point of the option.
  */
@@ -386,6 +492,37 @@ describe("optimistic concurrency", () => {
     await canopy.permissions.delete("perm_1", { ifMatch: "6" });
 
     expect(calls[0]?.headers["If-Match"]).toBe("6");
+  });
+
+  it("sends If-Match when replacing a role's permissions", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.roles.setPermissions(
+      "role_1",
+      { permission_keys: ["documents.read"] },
+      { ifMatch: "9" },
+    );
+
+    expect(calls[0]?.method).toBe("PUT");
+    expect(calls[0]?.headers["If-Match"]).toBe("9");
+  });
+
+  it("sends If-Match when mapping and unmapping a directory group", async () => {
+    const { canopy, calls } = harness();
+
+    await canopy.organizations.mapDirectoryGroup(
+      "org_1",
+      "grp_1",
+      { role_id: "role_1" },
+      { ifMatch: "10" },
+    );
+    await canopy.organizations.unmapDirectoryGroup("org_1", "grp_1", {
+      ifMatch: "11",
+    });
+
+    expect(calls.map((call) => call.method)).toEqual(["PUT", "DELETE"]);
+    expect(calls[0]?.headers["If-Match"]).toBe("10");
+    expect(calls[1]?.headers["If-Match"]).toBe("11");
   });
 
   /** Omitting it must send no header at all, not an empty or "undefined" one. */
