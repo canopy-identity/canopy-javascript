@@ -136,8 +136,8 @@ export class Identities {
   }
 
   /**
-   * Every session the identity holds that is neither revoked nor expired,
-   * newest first: when and where it was signed in, when it expires, and the
+   * Every session the identity holds in this Environment that is neither
+   * revoked nor expired, newest first: when and where it was signed in, when it expires, and the
    * organization it is acting in. Read it back after a revoke to confirm,
    * from your own side, that a sign-out took.
    *
@@ -178,9 +178,10 @@ export class Identities {
   }
 
   /**
-   * Ends every session the identity holds, so the next refresh on any device
-   * fails and the person signs in again. Access tokens already issued keep
-   * working until their short lifetime runs out. For a suspected compromise;
+   * Ends every session the identity holds in this Environment, so the next
+   * refresh on any device fails and the person signs in again there. Its
+   * sessions in the Account's other Environments go on. Access tokens
+   * already issued keep working until their short lifetime runs out. For a suspected compromise;
    * `delete` also takes the identity out of this Environment.
    */
   revokeSessions(id: string): Promise<void> {
