@@ -1,5 +1,12 @@
 # @canopy-io/angular
 
+## 0.4.2
+
+### Patch Changes
+
+- Updated dependencies [4be8f49]
+  - @canopy-io/browser@0.8.2
+
 ## 0.4.1
 
 ### Patch Changes
