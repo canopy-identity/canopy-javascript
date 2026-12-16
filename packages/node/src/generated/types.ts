@@ -97,7 +97,7 @@ export interface paths {
         put?: never;
         /**
          * Evaluate authorization
-         * @description Evaluates whether a target identity (`identity_id`) or AI agent (`agent_id`) holds a `permission`, returning a boolean decision plus who was evaluated (`principal_type`), the `scope_evaluated`, `effective_node_id`, `granting_roles`, and any `denial_reason`. Send exactly one of `identity_id` and `agent_id`: both or neither is refused with `400`. To check a token an AI agent obtained for a person, send the person as `identity_id` and the agent as `acting_agent_id`: the check passes only when both hold the permission there. The person is decided first, and when refused their answer stands (`refused_by: identity`, `acting_agent_allowed: null`); otherwise the agent is decided by its own rules, and when it refuses the answer is `allowed: false` with `acting_agent_allowed: false`, `refused_by: agent` and the agent's reason (`ACTING_AGENT_NOT_GRANTED`, `AGENT_INACTIVE`, `AGENT_NOT_ENV_MEMBER`, `AGENT_SUSPENDED_IN_ENVIRONMENT`, `AGENT_SUSPENDED_IN_ORGANIZATION`, `STAFF_ENTRY_REFUSED`, or `DENIED` with its `deny_id`). An id that is no agent of the Account is answered as an agent that cannot act, never with `404`. `acting_agent_id` without `identity_id` or beside `agent_id` is refused with `400`. An agent's roles count only while the agent is active (`AGENT_INACTIVE` otherwise), a member of the Environment (`AGENT_NOT_ENV_MEMBER`) not suspended there (`AGENT_SUSPENDED_IN_ENVIRONMENT`), and nowhere inside an organization it is suspended in (`AGENT_SUSPENDED_IN_ORGANIZATION`, naming the organization in `effective_node_id`), and a deny on a role it holds refuses it as it refuses a person, as does an organization that refuses staff (`STAFF_ENTRY_REFUSED`: the agent's role at the Environment root grants nothing inside it). With `scope: node` the engine walks the node's hierarchy lineage so a permission granted on an ancestor is inherited at `node_id`; `scope: app_wide` answers the coarse 'anywhere in the Application' question (returns `effective_node_id: null`) and must never be used for resource-scoped enforcement. Scoped API keys must carry the evaluate scope or the call returns `403`. Rate-limited to 1000 requests/minute.
+         * @description Evaluates whether a target identity (`identity_id`) or AI agent (`agent_id`) holds a `permission`, returning a boolean decision plus who was evaluated (`principal_type`), the `scope_evaluated`, `effective_node_id`, `granting_roles`, and any `denial_reason`. Send exactly one of `identity_id` and `agent_id`: both or neither is refused with `400`. To check a token an AI agent obtained for a person, send the person as `identity_id` and the agent as `acting_agent_id`: the check passes only when both hold the permission there. The person is decided first, and when refused their answer stands (`refused_by: identity`, `acting_agent_allowed: null`); otherwise the agent is decided by its own rules, and when it refuses the answer is `allowed: false` with `acting_agent_allowed: false`, `refused_by: agent` and the agent's reason (`ACTING_AGENT_NOT_GRANTED`, `AGENT_INACTIVE`, `AGENT_NOT_ENV_MEMBER`, `AGENT_SUSPENDED_IN_ENVIRONMENT`, `AGENT_SUSPENDED_IN_ORGANIZATION`, `STAFF_ENTRY_REFUSED`, or `DENIED` with its `deny_id`). An id that is no agent of the Account is answered as an agent that cannot act (`AGENT_NOT_ENV_MEMBER`), never with `404`. `acting_agent_id` without `identity_id` or beside `agent_id` is refused with `400`. An agent's roles count only while the agent is a member of the Environment (`AGENT_NOT_ENV_MEMBER` otherwise, also for an id that names no agent of the Account or one elsewhere in it), active (`AGENT_INACTIVE`), not suspended there (`AGENT_SUSPENDED_IN_ENVIRONMENT`), and nowhere inside an organization it is suspended in (`AGENT_SUSPENDED_IN_ORGANIZATION`, naming the organization in `effective_node_id`), and a deny on a role it holds refuses it as it refuses a person, as does an organization that refuses staff (`STAFF_ENTRY_REFUSED`: the agent's role at the Environment root grants nothing inside it). With `scope: node` the engine walks the node's hierarchy lineage so a permission granted on an ancestor is inherited at `node_id`; `scope: app_wide` answers the coarse 'anywhere in the Application' question (returns `effective_node_id: null`) and must never be used for resource-scoped enforcement. Scoped API keys must carry the evaluate scope or the call returns `403`. The answer names the identity's granting roles, so an admin's token needs `env_permissions.view` and `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 1000 requests/minute.
          */
         post: operations["ApiPermissionsController_evaluate"];
         delete?: never;
@@ -117,7 +117,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk evaluate authorization
-         * @description Evaluates up to 100 permission checks in a single request (more is refused with `400`), returning a `{ items }` array of decisions in the same order as the input `checks`, each with the same shape as the single evaluate endpoint. Every check is resolved independently against its own `identity_id` or `agent_id` (exactly one of the two), `permission`, and `scope` (`node` lineage walk or `app_wide`), and a check may name the AI agent acting for its identity (`acting_agent_id`) exactly as on the single evaluate endpoint. Scoped API keys must carry the evaluate scope (`403` otherwise). Rate-limited to 500 requests/minute.
+         * @description Evaluates up to 100 permission checks in a single request (more is refused with `400`), returning a `{ items }` array of decisions in the same order as the input `checks`, each with the same shape as the single evaluate endpoint. Every check is resolved independently against its own `identity_id` or `agent_id` (exactly one of the two), `permission`, and `scope` (`node` lineage walk or `app_wide`), and a check may name the AI agent acting for its identity (`acting_agent_id`) exactly as on the single evaluate endpoint. Scoped API keys must carry the evaluate scope (`403` otherwise). The answers name each identity's granting roles, so an admin's token needs `env_permissions.view` and `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 500 requests/minute.
          */
         post: operations["ApiPermissionsController_evaluateBulk"];
         delete?: never;
@@ -137,7 +137,7 @@ export interface paths {
         put?: never;
         /**
          * Explain a node-scoped authorization decision
-         * @description Returns a full authorization trace explaining why an identity (`identity_id`) or an AI agent (`agent_id`, in its place: exactly one of the two) is or isn't granted a `permission` at a `node_id`. An agent's assignments are listed with `agent_inactive` while the agent is not active or not an active member of the Environment, and with `agent_suspended_in_organization` on a lineage through an organization the agent is suspended in. With `identity_id` and `acting_agent_id` together it explains a person an AI agent acts for: the trace is the person's own, `acting_agent` holds the agent's verdict and its own lineage of assignments, and `refused_by` says which of the two refuses the check (`identity`, `agent`, or `null` when both allow it); `acting_agent_id` without `identity_id` or beside `agent_id` is refused with `400`. In addition to the verdict (copied verbatim from the evaluate engine), the response includes the resolved `lineage` from the node up its ancestors, each node's role assignments, and which assignments actually grant the permission, useful for debugging inherited access. An assignment that does not count is listed with its `not_in_effect_reason`, `staff_entry_refused` for one at the Environment root read inside an organization that refuses staff. Returns `404` when the identity or node cannot be found; scoped API keys must carry the evaluate scope (`403`). The trace names who holds which roles, so an admin's token also needs `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 200 requests/minute.
+         * @description Returns a full authorization trace explaining why an identity (`identity_id`) or an AI agent (`agent_id`, in its place: exactly one of the two) is or isn't granted a `permission` at a `node_id`. An agent's assignments are listed with `agent_inactive` while the agent is not active or not an active member of the Environment, and with `agent_suspended_in_organization` on a lineage through an organization the agent is suspended in. With `identity_id` and `acting_agent_id` together it explains a person an AI agent acts for: the trace is the person's own, `acting_agent` holds the agent's verdict and its own lineage of assignments, and `refused_by` says which of the two refuses the check (`identity`, `agent`, or `null` when both allow it); `acting_agent_id` without `identity_id` or beside `agent_id` is refused with `400`. In addition to the verdict (copied verbatim from the evaluate engine), the response includes the resolved `lineage` from the node up its ancestors, each node's role assignments, and which assignments actually grant the permission, useful for debugging inherited access. An assignment that does not count is listed with its `not_in_effect_reason`, `staff_entry_refused` for one at the Environment root read inside an organization that refuses staff. Returns `404` when the identity or node cannot be found; scoped API keys must carry the evaluate scope (`403`). The trace names who holds which roles, so an admin's token needs `env_permissions.view` and `env_identities.view`, and in a production Environment `production_identities.access` (`403`). Rate-limited to 200 requests/minute.
          */
         post: operations["ApiPermissionsController_explain"];
         delete?: never;
@@ -246,7 +246,7 @@ export interface paths {
         post?: never;
         /**
          * Remove an identity
-         * @description Removes an identity from the current Environment without hard-deleting the Identity row (the same person may belong to other Environments in the Account). The Environment membership is flipped to `deactivated` so it stays reversible, every role assignment at nodes in this Environment is dropped, its organization memberships here end (each firing `organization.member.removed`), and any still-pending invite for that email into this Environment is revoked. Assignments and memberships in other Environments are untouched. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
+         * @description Removes an identity from the current Environment without hard-deleting the Identity row (the same person may belong to other Environments in the Account). The Environment membership is flipped to `deactivated` so it stays reversible, every role assignment at nodes in this Environment is dropped, its organization memberships here end (each firing `organization.member.removed`), and any still-pending invite for that email into this Environment is revoked. Assignments and memberships in other Environments are untouched. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment, and `409` (`organization.last_admin`) when it is the last administrator of an organization in this Environment, with nothing removed.
          */
         delete: operations["ApiIdentitiesController_removeIdentity"];
         options?: never;
@@ -289,7 +289,7 @@ export interface paths {
         put?: never;
         /**
          * Set an identity's password (admin)
-         * @description Sets an identity's password directly (server-to-server admin), primarily for migrating users off a legacy store without the user present. Reuses the argon2id + HaveIBeenPwned path, so a breached password returns `400`; any active failed-login lockout is cleared, and the identity's active sessions are revoked so a rotated credential can't keep a stale session alive. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
+         * @description Sets an identity's password directly (server-to-server admin), primarily for migrating users off a legacy store without the user present. Reuses the argon2id + HaveIBeenPwned path, so a breached password returns `400`; any active failed-login lockout is cleared, and the identity's active sessions are revoked so a rotated credential can't keep a stale session alive, and each application left holding no session for the identity that registered a back-channel logout URI is sent a logout token. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
          */
         post: operations["ApiIdentitiesController_setIdentityPassword"];
         delete?: never;
@@ -369,7 +369,7 @@ export interface paths {
         put?: never;
         /**
          * Revoke all of an identity's sessions (admin)
-         * @description Revokes all of an identity's sessions in the caller's Environment (server-to-server admin) by marking every active refresh token it holds there revoked, so the next refresh on any device returns `401` and the user must sign in again. Sessions in the identity's other Environments are left alone; the Console's account route is the one that signs a person out everywhere. In-flight access tokens remain valid until their short TTL lapses. Idempotent — revoking when no tokens are active is a no-op. Audits twice: `identity.sessions.admin_revoked` for the identity's own security log, and `session.all_revoked`, the subscribable webhook event, so a revoke made here reaches subscribers exactly as one made from the Console does. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
+         * @description Revokes all of an identity's sessions in the caller's Environment (server-to-server admin) by marking every active refresh token it holds there revoked, so the next refresh on any device returns `401` and the user must sign in again. Each application that held one of those sessions and registered a back-channel logout URI is sent a logout token. Sessions in the identity's other Environments are left alone; the Console's account route is the one that signs a person out everywhere. In-flight access tokens remain valid until their short TTL lapses. Idempotent — revoking when no tokens are active is a no-op. Audits twice: `identity.sessions.admin_revoked` for the identity's own security log, and `session.all_revoked`, the subscribable webhook event, so a revoke made here reaches subscribers exactly as one made from the Console does. Returns `204 No Content`; returns `404` when the identity has no membership in this Environment.
          */
         post: operations["ApiIdentitiesController_revokeIdentitySessions"];
         delete?: never;
@@ -573,7 +573,7 @@ export interface paths {
         put?: never;
         /**
          * Create an invite
-         * @description Creates a single identity invite in the active Environment and returns it along with a tokenized `accept_url`. The effective intent is derived server-side from existing identity state — a net-new email becomes `activate`, an existing identity without active access becomes `add_to_app`, and `password_reset` is honored only for an existing identity. An optional `role_id` + `node_id` pair (both or neither) seeds an initial role assignment applied at acceptance. Invites expire after 7 days, or 24 hours for `password_reset`; the email is sent unless `send_email: false`, in which case the caller delivers `accept_url` itself. A duplicate pending invite for the same recipient returns `409`.
+         * @description Creates a single identity invite in the active Environment and returns it along with a tokenized `accept_url`. The effective intent is derived server-side from existing identity state — a net-new email becomes `activate`, an existing identity without active access becomes `add_to_app`, and `password_reset` is honored only for an existing identity. An optional `role_id` + `node_id` pair (both or neither) seeds an initial role assignment applied at acceptance. Invites expire after 7 days, or 24 hours for `password_reset`; the email is sent unless `send_email: false`, in which case the caller delivers `accept_url` itself. `accept_url` and `send_email: false` are for an API key and a Console user: a caller signed in with an identity access token is never returned `accept_url`, is refused `send_email: false` with `400 invite.send_email_required`, and reads `intent: activate` for every invitation but a `password_reset`. A duplicate pending invite for the same recipient returns `409`.
          */
         post: operations["ApiIdentityInvitesController_createInvite"];
         delete?: never;
@@ -613,7 +613,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk-create invites
-         * @description Creates many identity invites in one call against the active Environment. This is a partial-success endpoint: each row is processed independently, so per-row business errors (including same-batch duplicates) fold into a `failures` array rather than aborting the batch. Returns `200` when every row succeeds and `207 Multi-Status` when any row fails, with successful rows carrying their own `accept_url`. Authorization is evaluated once up front. Supports an optional `Idempotency-Key` header for safe retries.
+         * @description Creates many identity invites in one call against the active Environment. This is a partial-success endpoint: each row is processed independently, so per-row business errors (including same-batch duplicates) fold into a `failures` array rather than aborting the batch. Returns `200` when every row succeeds and `207 Multi-Status` when any row fails, with successful rows carrying their own `accept_url` (never for a caller signed in with an identity access token). Authorization is evaluated once up front. Supports an optional `Idempotency-Key` header for safe retries.
          */
         post: operations["ApiIdentityInvitesController_bulkCreateInvites"];
         delete?: never;
@@ -633,7 +633,7 @@ export interface paths {
         put?: never;
         /**
          * Resend an invite
-         * @description Resends the email for a `pending` invite in the active Environment, generating a fresh token, invalidating the previous one, and resetting the expiry (7 days, or 24 hours for `password_reset`). Returns the new tokenized `accept_url`. Subject to a 5-minute cooldown between resends. Returns `404` when the invite is not found and `400` when it is not in `pending` status or the cooldown has not elapsed.
+         * @description Resends the email for a `pending` invite in the active Environment, generating a fresh token, invalidating the previous one, and resetting the expiry (7 days, or 24 hours for `password_reset`). Returns the new tokenized `accept_url` to an API key or a Console user; a caller signed in with an identity access token is not returned it. Subject to a 5-minute cooldown between resends. Returns `404` when the invite is not found and `400` when it is not in `pending` status or the cooldown has not elapsed.
          */
         post: operations["ApiIdentityInvitesController_resendInvite"];
         delete?: never;
@@ -963,7 +963,7 @@ export interface paths {
         };
         /**
          * List who holds a role at a node in the organization
-         * @description Who holds a role at the node, directly or inherited from a node above it inside the organization: one row per assignment with the identity, the role, where it was granted and its window. Paginated; filtered and sorted as the developer's node identities listing is. Requires `hierarchy.view` at the node, or `canopy:organization.manage` at the organization, or `canopy:access.manage` at the node or above it. It names the Environment's people, so the developer's key also needs `identity.view` (an admin in a production Environment also needs `production_identities.access`).
+         * @description Who holds a role at the node, directly or inherited from a node above it, the Environment root included, so the developer's staff show with their organization-wide roles (`not_in_effect_reason: staff_entry_refused` while the organization refuses staff): one row per assignment with the identity, the role, where it was granted and its window. Paginated; filtered and sorted as the developer's node identities listing is. Requires `hierarchy.view` at the node, or `canopy:organization.manage` at the organization, or `canopy:access.manage` at the node or above it. It names the Environment's people, so the developer's key also needs `identity.view` (an admin in a production Environment also needs `production_identities.access`).
          */
         get: operations["ApiOrganizationAccessController_listAccess"];
         put?: never;
@@ -1065,7 +1065,7 @@ export interface paths {
         put?: never;
         /**
          * Grant a role at a node beneath the organization
-         * @description Grants `role_id` to `identity_id` at `node_id`, the organization node or one beneath it. The identity must be a member of the organization (`409 organization.membership_required` otherwise). Requires `rbac.manage_assignments` at the node, `canopy:organization.manage` at the organization, or `canopy:access.manage` at the node or above it for a node beneath the organization (at the organization node it takes `canopy:organization.manage`), within the grant ceiling. Emits `assignment.created`.
+         * @description Grants `role_id` to `identity_id` at `node_id`, the organization node or one beneath it. Beneath the organization node the identity must be a member of the organization (`409 organization.membership_required` otherwise); at the organization node the developer's key and Console users admit the person by granting. A caller signed in with an identity access token gives roles only to people already active members of the organization, at its node or beneath it: anyone else is refused with `403 organization.member_add_requires_invite`, the same answer for an id that names no identity, and is invited instead. Requires `rbac.manage_assignments` at the node, `canopy:organization.manage` at the organization, or `canopy:access.manage` at the node or above it for a node beneath the organization (at the organization node it takes `canopy:organization.manage`), within the grant ceiling. Emits `assignment.created`.
          */
         post: operations["ApiOrganizationAccessController_createAssignment"];
         delete?: never;
@@ -1485,7 +1485,7 @@ export interface paths {
         put?: never;
         /**
          * Bind an SSO connection to an organization
-         * @description Binds an `end_user` SSO connection to the organization: a login through the connection lands in this organization, joining as a member with `default_role_id` when the identity is provisioned or is not yet a member, and the session starts here. The connection must already be bound to the organization's Environment (that binding routes the email domain), and the role must be an active, non-system role of the Environment (`400` otherwise: `rbac.role_inactive` or `rbac.role_system_not_assignable`). A connection binds to one organization per Environment (`409`). Requires the `hierarchy.manage` permission at the organization and emits `organization.sso_connection.bound`.
+         * @description Binds an `end_user` SSO connection to the organization: a login through the connection lands in this organization, joining as a member with `default_role_id` when the identity is provisioned or is not yet a member, and the session starts here. The connection must already be bound to the organization's Environment (that binding routes the email domain), and the role must be an active, non-system role of the Environment (`400` otherwise: `rbac.role_inactive` or `rbac.role_system_not_assignable`). A connection binds to one organization per Environment (`409`). Binding a connection the organization did not set up is the developer's act: a caller signed in with an identity access token, the organization's own administrator included, may bind only the organization's own connection, and is refused any other id, one that names no connection included, with `403 organization.sso_connection_developer_only`. Requires the `hierarchy.manage` permission at the organization and emits `organization.sso_connection.bound`.
          */
         post: operations["ApiOrganizationsController_bindSsoConnection"];
         delete?: never;
@@ -1506,7 +1506,7 @@ export interface paths {
         post?: never;
         /**
          * Unbind an SSO connection from an organization
-         * @description Removes the binding; logins through the connection fall back to the Environment's placement. Existing memberships are untouched. Returns `404` when the connection is not bound to this organization, `409` (`organization.sso_connection_owned_cannot_unbind`) when the organization set the connection up itself: an owned connection stays with its organization, so disable or delete it instead; and `409` (`organization.sso_requirement_needs_connection`) while the organization requires single sign-on and this is its only active connection: turn `require_sso` off first. Requires the `hierarchy.manage` permission at the organization and emits `organization.sso_connection.unbound`.
+         * @description Removes the binding; logins through the connection fall back to the Environment's placement. Existing memberships are untouched. Returns `404` when the connection is not bound to this organization, `409` (`organization.sso_connection_owned_cannot_unbind`) when the organization set the connection up itself: an owned connection stays with its organization, so disable or delete it instead; and `409` (`organization.sso_requirement_needs_connection`) while the organization requires single sign-on and this is its only active connection: turn `require_sso` off first. A caller signed in with an identity access token is refused a connection the organization did not set up with `403 organization.sso_connection_developer_only`: unbinding the developer's connection is the developer's act. Requires the `hierarchy.manage` permission at the organization and emits `organization.sso_connection.unbound`.
          */
         delete: operations["ApiOrganizationsController_unbindSsoConnection"];
         options?: never;
@@ -1717,7 +1717,7 @@ export interface paths {
         put?: never;
         /**
          * Reset a member's multi-factor authentication
-         * @description The organization's own administrator, or the developer, clears a member's multi-factor enrolment: every factor and the recovery codes, held once per identity, and the devices trusted in this Environment, so the person enrols afresh at their next sign-in. For a member who lost their authenticator. Sessions already open are left alone. Audited as `identity.mfa.admin.forced_reset`. Returns `404` when the identity is not a member. Responds `204 No Content`; requires `hierarchy.manage` or `canopy:organization.manage` at the organization.
+         * @description The organization's own administrator, or the developer, clears a member's multi-factor enrolment: every factor and the recovery codes, held once per identity, and the devices trusted in this Environment, so the person enrols afresh at their next sign-in. For a member who lost their authenticator. Sessions already open are left alone. Audited as `identity.mfa.admin.forced_reset`. Returns `404` when the identity is not a member. The organization's own administrator resets only a member whose sign-in is this organization's alone: one who also belongs to another organization, holds a role outside this one (one that has not ended), or signs in to another Environment of the Account is refused with `409 organization.member_mfa_shared`. Responds `204 No Content`; requires `hierarchy.manage` or `canopy:organization.manage` at the organization.
          */
         post: operations["ApiOrganizationsController_resetMemberMfa"];
         delete?: never;
@@ -1741,7 +1741,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a member into an organization
-         * @description Invites an email into the organization. `role_id` is held on acceptance at `node_id`, the organization node (the default) or an office or team beneath it, for the `effective_from` to `effective_to` window when given; with no `role_id` the invitation admits a member holding nothing, which only the organization node allows (`400 invite.malformed_assignment` beneath it). Acceptance creates what is missing in one transaction: the identity, its Environment membership, the organization membership and the role. For someone who already holds an active membership in this Environment the invitation is a request to join (`intent: grant`): accepting is their consent, proven by their password or their own sign-in. Requires the `identity.manage` permission, or for the organization's own administrators `canopy:organization.manage` at the organization or `canopy:access.manage` at a place beneath it (an invitation to the organization node takes `canopy:organization.manage`), and emits `invite.created`.
+         * @description Invites an email into the organization. `role_id` is held on acceptance at `node_id`, the organization node (the default) or an office or team beneath it, for the `effective_from` to `effective_to` window when given; with no `role_id` the invitation admits a member holding nothing, which only the organization node allows (`400 invite.malformed_assignment` beneath it). Acceptance creates what is missing in one transaction: the identity, its Environment membership, the organization membership and the role. For someone who already holds an active membership in this Environment the invitation is a request to join (`intent: grant`): accepting is their consent, proven by their password or their own sign-in. The invitation is returned with a tokenized `accept_url` and its email can be skipped with `send_email: false` only for an API key or a Console user: called with an identity access token the email always goes (`400 invite.send_email_required` for `send_email: false`), no `accept_url` is returned, `intent` reads `activate` whoever the address belongs to, and `first_name` and `last_name` are as the caller sent them. Requires the `identity.manage` permission, or for the organization's own administrators `canopy:organization.manage` at the organization or `canopy:access.manage` at a place beneath it (an invitation to the organization node takes `canopy:organization.manage`), and emits `invite.created`.
          */
         post: operations["ApiOrganizationsController_createInvite"];
         delete?: never;
@@ -1895,7 +1895,7 @@ export interface paths {
         };
         /**
          * List the connection's recent sign-ins
-         * @description The last 100 sign-in attempts through this organization's connection, newest first, read from the audit log. Each row carries the outcome, the email the provider sent, the failure reason when there was one, and the address it came from.
+         * @description The last 100 sign-in attempts through this organization's connection, newest first, read from the audit log. Each row carries the outcome, the email the provider sent, the failure reason when there was one, and the address it came from. Only the attempts headed into this organization in this Environment are listed: a connection linked to other Environments, or bound elsewhere before, keeps those attempts in the developer's history.
          */
         get: operations["ApiOrganizationSsoConnectionController_recentLogins"];
         put?: never;
@@ -2673,7 +2673,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk remove assignments
-         * @description Removes multiple assignments in a single atomic transaction given an array of `assignment_ids`. Every id is resolved and individually authorized as `rbac.manage_assignments` at its node before any deletion occurs — if any id is missing or unauthorized the whole batch fails and nothing is removed (all-or-nothing). Responds `204 No Content` and emits one `assignment.bulk_removed` audit event listing the affected identities, nodes, and roles.
+         * @description Removes multiple assignments in a single atomic transaction given an array of `assignment_ids`, each named once (a repeated id is a `400`). Every id is resolved and individually authorized as `rbac.manage_assignments` at its node before any deletion occurs — if any id is missing or unauthorized the whole batch fails and nothing is removed (all-or-nothing). Responds `204 No Content` and emits one `assignment.bulk_removed` audit event listing the affected identities, nodes, and roles.
          */
         post: operations["ApiAssignmentsController_bulkRemove"];
         delete?: never;
@@ -2693,7 +2693,7 @@ export interface paths {
         put?: never;
         /**
          * Bulk change role on assignments
-         * @description Reassigns a batch of existing assignments (`assignment_ids`) to a single new `role_id` in one atomic transaction. The target role must be active and non-system (`400` otherwise); each assignment is authorized as `rbac.manage_assignments` at its node, and a change that would collide with an existing identity + role + node triple returns `409`, as does one whose assignment changed role or node after it was read (`assignment.version_mismatch`); only `role_id` is written, so an assignment's window stays as it stands. All-or-nothing: any failure aborts the batch. Returns `200` with a `{ message }` confirmation.
+         * @description Reassigns a batch of existing assignments (`assignment_ids`, each named once: a repeated id is a `400`) to a single new `role_id` in one atomic transaction. The target role must be active and non-system (`400` otherwise); each assignment is authorized as `rbac.manage_assignments` at its node, and a change that would collide with an existing identity + role + node triple returns `409`, as does one whose assignment changed role or node after it was read (`assignment.version_mismatch`); only `role_id` is written, so an assignment's window stays as it stands. All-or-nothing: any failure aborts the batch. Returns `200` with a `{ message }` confirmation.
          */
         post: operations["ApiAssignmentsController_bulkChangeRole"];
         delete?: never;
@@ -2757,7 +2757,7 @@ export interface paths {
         put?: never;
         /**
          * Create an identity audit-events export job (CSV / NDJSON)
-         * @description Enqueues an asynchronous export of the filtered window and returns the `pending` job immediately — rendering happens off-request in a background worker that writes the file to object storage. Accepts the same filter DSL as the query endpoint in the request body; `cursor` and `limit` do not apply. `format: csv` (default) folds metadata into a single JSON column for spreadsheet review; `format: ndjson` emits one JSON object per line for SIEM ingestion (Splunk, Datadog, Elastic). Customer-visible rows only, scoped to this surface; the same 30-day default window applies when `from`/`to` are omitted. The dashboard is notified in realtime when the job completes. Writes an `audit.export.requested` row (who asked) and, on completion, an `audit.export.executed` row recording format, filter, and row count — never the row contents.
+         * @description Enqueues an asynchronous export of the filtered window and returns the `pending` job immediately — rendering happens off-request in a background worker that writes the file to object storage. Accepts the same filter DSL as the query endpoint in the request body; `cursor` and `limit` do not apply. `format: csv` (default) folds metadata into a single JSON column for spreadsheet review; `format: ndjson` emits one JSON object per line for SIEM ingestion (Splunk, Datadog, Elastic). Customer-visible rows only, scoped to this surface; the same 30-day default window applies when `from`/`to` are omitted, resolved when the job is requested and stored with it, so the file covers the window the `audit.export.requested` row records. The dashboard is notified in realtime when the job completes. Writes an `audit.export.requested` row (who asked) and, on completion, an `audit.export.executed` row recording format, filter, and row count — never the row contents.
          */
         post: operations["ApiAuditEventsController_createExport"];
         delete?: never;
@@ -2819,7 +2819,7 @@ export interface paths {
         };
         /**
          * Poll the permission-relevant change feed
-         * @description Forward, cursor-paginated catch-up feed of permission- and identity-relevant changes (role assignments, roles, permissions, hierarchy, membership, identity lifecycle, session revocation) — the pull complement to webhooks. Events are returned oldest-first as `{ id, event, data }`, byte-identical to the webhook delivery body so the same handler can process pushed and replayed events. Store `pagination.next_cursor` and pass it back as `?cursor=` to resume; an empty page echoes your cursor so you can keep polling. Every read is for one Environment: an Environment key's own, the one an account key names in `X-Canopy-Environment`, or the Application's default Environment for an administrator's token. It serves what that Environment's webhook subscription receives: the changes recorded in the Environment, and the Account-level changes that name it (an identity deactivated or erased at the Account, a whole AI agent suspended or resumed), merged in one order. Each event reads as that Environment's delivery: its `environment_id` and `application_id`, and no `metadata.environment_ids`, so it never names another Environment. Replay reaches only as far back as audit rows are retained.
+         * @description Forward, cursor-paginated catch-up feed of permission- and identity-relevant changes (role assignments, roles, permissions, hierarchy, membership, identity lifecycle, session revocation) — the pull complement to webhooks. Events are returned in the order they became readable as `{ id, event, data }`, byte-identical to the webhook delivery body so the same handler can process pushed and replayed events. An event's `data.timestamp` is when its change began, so it can be earlier than the timestamp of the event before it. Store `pagination.next_cursor`, an opaque value, and pass it back as `?cursor=` to resume; an empty page echoes your cursor so you can keep polling. Every read is for one Environment: an Environment key's own, the one an account key names in `X-Canopy-Environment`, or the Application's default Environment for an administrator's token. It serves what that Environment's webhook subscription receives: the changes recorded in the Environment, and the Account-level changes that name it (an identity deactivated or erased at the Account, a whole AI agent suspended or resumed), merged in one order. Each event reads as that Environment's delivery: its `environment_id` and `application_id`, and no `metadata.environment_ids`, so it never names another Environment. Replay reaches only as far back as audit rows are retained.
          */
         get: operations["ApiChangesController_query"];
         put?: never;
@@ -2849,7 +2849,7 @@ export interface paths {
         head?: never;
         /**
          * Update hierarchy schema for the active Environment
-         * @description Replaces the active Environment's hierarchy schema wholesale with the supplied `node_types`, `allowed_children` map, `max_depth` (1–16), and `root_node_type` (which must be one of `node_types`). The update targets the Environment resolved from the principal context. Pass the Environment's current `version` in the `If-Match` header for optimistic locking — a stale value returns `409`. The persisted schema is re-read and returned in the response. Requires the `hierarchy.manage` permission.
+         * @description Replaces the active Environment's hierarchy schema wholesale with the supplied `node_types`, `allowed_children` map, `max_depth` (1–16), and `root_node_type` (the type a root is created with when the Environment has none). The update targets the Environment resolved from the principal context. Pass the Environment's current `version` in the `If-Match` header for optimistic locking — a stale value returns `409`. The persisted schema is re-read and returned in the response. Requires the `hierarchy.manage` permission.
          */
         patch: operations["ApiHierarchySchemaController_updateSchema"];
         trace?: never;
@@ -3177,7 +3177,7 @@ export interface paths {
         put?: never;
         /**
          * Replace an Environment's configuration from a JSON payload (destructive)
-         * @description Replaces the configuration of the Environment `:id` with the supplied export document. This is destructive: existing roles, permissions, nodes, OAuth clients, webhook subscriptions, and pending invites in the target are wiped before the payload is applied within a single transaction; organization role templates are matched by name, a template the target already has updated in place so its organizations' copies keep naming it, and the target's others deleted; identities, memberships, and assignments survive except where cascading role/node deletes remove dangling rows. The payload must declare a supported `format_version` (`400` otherwise) and contain exactly one root node, with duplicate keys, cyclic parents, orphaned nodes, and unknown permission references each rejected as `400`. Every imported role lands as a custom role whatever the payload's `is_system_role` says, as a permission lands as custom unless its key is reserved. Returns `200` with one-time OAuth client and webhook signing-secret rotation receipts and emits an `environment.imported` audit event; `404` when no Environment of the Account has that id.
+         * @description Replaces the configuration of the Environment `:id` with the supplied export document. This is destructive: existing roles, permissions, nodes, OAuth clients, webhook subscriptions, and pending invites in the target are wiped before the payload is applied within a single transaction; organization role templates are matched by name, a template the target already has updated in place so its organizations' copies keep naming it, and the target's others deleted; identities, memberships, and assignments survive except where cascading role/node deletes remove dangling rows. The payload must declare a supported `format_version` and contain exactly one root node, every part of it is checked as its own create or save checks it, and duplicate keys, cyclic parents, orphaned nodes and unknown permission references are refused, each as `400`. Every imported role lands as a custom role whatever the payload's `is_system_role` says, as a permission lands as custom unless its key is reserved. Returns `200` with one-time OAuth client and webhook signing-secret rotation receipts and emits an `environment.imported` audit event; `404` when no Environment of the Account has that id.
          */
         post: operations["ApiEnvironmentsController_import"];
         delete?: never;
@@ -3397,7 +3397,7 @@ export interface paths {
         put?: never;
         /**
          * Revert this Environment from hierarchy to flat
-         * @description Collapses the request's Environment, in hierarchy mode, back to flat. Without organizations: surviving assignments are rebased onto the single root node and de-duplicated by identity and role (with effective-date windows merged so no identity loses access), expired assignments are dropped, and all non-root nodes are deleted bottom-up. With organizations enabled: the organizations and their memberships stay untouched, the nodes beneath them are deleted bottom-up, and the assignments made at those nodes are dropped (`assignments_dropped_scoped`) rather than widened to the organization or the root. Either way the `hierarchy_schema` is cleared and the access model is set to `flat`. Returns `200` with the summary; `400` when the Environment is already flat. Emits an `application.hierarchy_reverted` audit event.
+         * @description Collapses the request's Environment, in hierarchy mode, back to flat. Without organizations: surviving assignments, whether a person, a machine client or an agent holds them, are rebased onto the single root node and de-duplicated by holder and role (with effective-date windows merged so no holder loses access), expired assignments are dropped, and all non-root nodes are deleted bottom-up. With organizations enabled: the organizations and their memberships stay untouched, the nodes beneath them are deleted bottom-up, and the assignments made at those nodes are dropped (`assignments_dropped_scoped`) rather than widened to the organization or the root. Either way the `hierarchy_schema` is cleared and the access model is set to `flat`. Returns `200` with the summary; `400` when the Environment is already flat. Emits an `application.hierarchy_reverted` audit event.
          */
         post: operations["ApiAccessModelController_revertToFlat"];
         delete?: never;
@@ -4225,7 +4225,7 @@ export interface paths {
         head?: never;
         /**
          * Update a webhook subscription
-         * @description Updates a webhook subscription's `url`, `event_types`, `description`, and/or `is_active` flag by `id`; omitted fields are left unchanged. When `event_types` is provided it is re-validated against the Environment's registry, and an unsupported type returns `400` (wildcard rules apply). Returns `404` for a subscription outside this Environment and requires the `webhook.manage` permission; the signing secret is not affected or returned. Send the subscription's `version` as `If-Match` to refuse an update made over a newer change (`409`, `version_mismatch`).
+         * @description Updates a webhook subscription's `url`, `event_types`, `description`, and/or `is_active` flag by `id`; omitted fields are left unchanged. When `event_types` is provided it is re-validated against the Environment's registry, and an empty list or an unsupported type returns `400` (wildcard rules apply). Returns `404` for a subscription outside this Environment and requires the `webhook.manage` permission; the signing secret is not affected or returned. Send the subscription's `version` as `If-Match` to refuse an update made over a newer change (`409`, `version_mismatch`).
          */
         patch: operations["ApiWebhooksController_update"];
         trace?: never;
@@ -4609,7 +4609,7 @@ export interface paths {
         head?: never;
         /**
          * Update a webhook subscription
-         * @description Updates a webhook subscription's `url`, `event_types`, `description`, and/or `is_active` flag by `id`; omitted fields are left unchanged. When `event_types` is provided it is re-validated against the account-scope registry, and an unsupported type returns `400` (wildcard rules apply). Returns `404` for a subscription outside the Account and requires the `account_webhook.manage` scope; the signing secret is not affected or returned. Send the subscription's `version` as `If-Match` to refuse an update made over a newer change (`409`, `version_mismatch`).
+         * @description Updates a webhook subscription's `url`, `event_types`, `description`, and/or `is_active` flag by `id`; omitted fields are left unchanged. When `event_types` is provided it is re-validated against the account-scope registry, and an empty list or an unsupported type returns `400` (wildcard rules apply). Returns `404` for a subscription outside the Account and requires the `account_webhook.manage` scope; the signing secret is not affected or returned. Send the subscription's `version` as `If-Match` to refuse an update made over a newer change (`409`, `version_mismatch`).
          */
         patch: operations["ApiAccountWebhooksController_update"];
         trace?: never;
@@ -5726,10 +5726,10 @@ export interface components {
             id: string;
             email: string;
             /**
-             * @description Final intent stamped on the invite at create time. `activate` is the auto-derived default for net-new identities; `add_to_app` is auto-derived when the email matches an existing account-level identity that has no membership in this App; `password_reset` is admin-explicit. `onboard` may appear on rows created before the rename.
+             * @description Final intent stamped on the invite at create time. `activate` is the auto-derived default for net-new identities; `add_to_app` is auto-derived when the email matches an existing account-level identity that has no membership in this App; `grant` when someone already in the Environment is invited into an organization; `password_reset` is admin-explicit. `onboard` may appear on rows created before the rename. A caller signed in with an identity access token reads `activate` for every invitation but a `password_reset`, so the answer never says whether the address has an account elsewhere.
              * @enum {string}
              */
-            intent: "activate" | "add_to_app" | "password_reset" | "onboard";
+            intent: "activate" | "add_to_app" | "grant" | "password_reset" | "onboard";
             first_name: string;
             last_name: string;
             name: string;
@@ -5778,10 +5778,10 @@ export interface components {
             id: string;
             email: string;
             /**
-             * @description Final intent stamped on the invite at create time. `activate` is the auto-derived default for net-new identities; `add_to_app` is auto-derived when the email matches an existing account-level identity that has no membership in this App; `password_reset` is admin-explicit. `onboard` may appear on rows created before the rename.
+             * @description Final intent stamped on the invite at create time. `activate` is the auto-derived default for net-new identities; `add_to_app` is auto-derived when the email matches an existing account-level identity that has no membership in this App; `grant` when someone already in the Environment is invited into an organization; `password_reset` is admin-explicit. `onboard` may appear on rows created before the rename. A caller signed in with an identity access token reads `activate` for every invitation but a `password_reset`, so the answer never says whether the address has an account elsewhere.
              * @enum {string}
              */
-            intent: "activate" | "add_to_app" | "password_reset" | "onboard";
+            intent: "activate" | "add_to_app" | "grant" | "password_reset" | "onboard";
             first_name: string;
             last_name: string;
             name: string;
@@ -5816,8 +5816,8 @@ export interface components {
             invited_by_identity_id?: string | null;
             /** Format: date-time */
             created_at: string;
-            /** @description Tokenized URL the invitee would land on. Returned so callers that pass send_email=false can deliver it themselves. */
-            accept_url: string;
+            /** @description Tokenized URL the invitee would land on, returned to an API key and a Console user so a caller that passes `send_email: false` can deliver it itself. Never returned to a caller signed in with an identity access token, whose invitations always go by email. */
+            accept_url?: string;
         };
         CreateIdentityInviteDto: {
             /** @description OAuth client ID — determines which app the invite links to. If omitted, uses Canopy hosted fallback. */
@@ -5842,7 +5842,7 @@ export interface components {
             /** @description Node ID — required if role_id is provided */
             node_id?: string;
             /**
-             * @description Whether Canopy should send the invite email. Set false to suppress delivery and handle it yourself — the API response includes accept_url with the tokenized link. Defaults to true.
+             * @description Whether Canopy should send the invite email. Set false to suppress delivery and handle it yourself: the API response includes accept_url with the tokenized link. Defaults to true. A caller signed in with an identity access token cannot set it false (`400 invite.send_email_required`).
              * @default true
              */
             send_email: boolean;
@@ -5862,8 +5862,8 @@ export interface components {
         };
         ApiIdentityInviteResendResponseDto: {
             message: string;
-            /** @description Tokenized URL for the regenerated invite. Resend rotates the token, which invalidates any accept_url returned from the original create call. Self-delivery callers must replace the stored URL with this one. */
-            accept_url: string;
+            /** @description Tokenized URL for the regenerated invite. Resend rotates the token, which invalidates any accept_url returned from the original create call. Self-delivery callers must replace the stored URL with this one. Returned to an API key and a Console user only, never to a caller signed in with an identity access token. */
+            accept_url?: string;
         };
         NodeResponseDto: {
             id: string;
@@ -5952,8 +5952,11 @@ export interface components {
             description?: string | null;
             /** @description Updated slug */
             slug?: string;
-            /** @description Updated status (active/inactive) */
-            status?: string;
+            /**
+             * @description Updated status. Neither status changes what is granted or denied at the node; delete a node with the delete endpoint.
+             * @enum {string}
+             */
+            status?: "active" | "inactive";
             /** @description Updated metadata */
             metadata?: Record<string, unknown>;
             /** @description New parent node ID (reparent) */
@@ -6907,7 +6910,7 @@ export interface components {
             first_name?: string;
             last_name?: string;
             /**
-             * @description Set false to skip the email and deliver the returned accept URL yourself.
+             * @description Set false to skip the email and deliver the returned `accept_url` yourself. Only an API key or a Console user may: a caller signed in with an identity access token is refused with `400 invite.send_email_required`, and is never returned `accept_url`.
              * @default true
              */
             send_email: boolean;
@@ -7652,9 +7655,11 @@ export interface components {
             effective_to?: string;
         };
         BulkRemoveAssignmentsDto: {
+            /** @description The assignments to act on, each once. A repeated id is refused with `400`: the batch is all-or-nothing, so a second pass over one assignment could only fail. */
             assignment_ids: string[];
         };
         BulkChangeRoleDto: {
+            /** @description The assignments to act on, each once. A repeated id is refused with `400`: the batch is all-or-nothing, so a second pass over one assignment could only fail. */
             assignment_ids: string[];
             role_id: string;
         };
@@ -7890,7 +7895,7 @@ export interface components {
             /** @description Allowed node types (e.g. ['region', 'district', 'team']). Order is informational, not structural — parent/child rules are governed by `allowed_children`. Names starting with `canopy:` are reserved; with organizations enabled the list starts with `canopy:organization`. */
             node_types: string[];
             /**
-             * @description Map from node type to allowed child node types. An empty array makes that type a leaf: nothing may be created or moved beneath it. A type the map does not mention accepts any child.
+             * @description Map from node type to allowed child node types. An empty array makes that type a leaf: nothing may be created or moved beneath it. A type the map does not mention accepts any child. Every type it names, as a parent or a child, must be one of `node_types` when that list names any.
              * @example {
              *       "region": [
              *         "district"
@@ -7904,7 +7909,7 @@ export interface components {
             allowed_children: Record<string, unknown>;
             /** @description Maximum nesting depth (root counts as depth 1). */
             max_depth: number;
-            /** @description Node type used when the root node is auto-created. Must be one of `node_types`. */
+            /** @description Node type a root node is created with when the Environment has none. It must be one of `node_types` when that list names any. With organizations enabled it must be `canopy:organization`; otherwise it may not start with `canopy:`. */
             root_node_type: string;
         };
         SignupFieldChoiceResponseDto: {
@@ -9315,9 +9320,9 @@ export interface components {
             enabled: boolean;
         };
         RevertToFlatResponseDto: {
-            /** @description Number of unique (identity, role) pairs reseated at the root node. */
+            /** @description Number of (holder, role) pairs given a new assignment at the root node, the holder being a person, a machine client or an agent. A pair already held at the root keeps that assignment and counts toward `assignments_deduplicated` instead. */
             assignments_moved: number;
-            /** @description Number of duplicate assignments collapsed during the dedupe pass. */
+            /** @description Number of assignments folded into another assignment of the same holder and role at the root during the dedupe pass. The holder keeps the role, with the date windows merged. */
             assignments_deduplicated: number;
             /** @description Number of expired assignments (those whose `effective_to` was already in the past) that were discarded during the flatten. Expired rows grant no access; preserving them as unbounded root rows would silently reinstate dead access, so they're dropped. Surfaced explicitly so the admin sees the cleanup actually happened. */
             assignments_expired_dropped: number;
@@ -9762,7 +9767,9 @@ export interface components {
             event_type: string;
             /** @enum {string} */
             status: "pending" | "success" | "failed";
+            /** @description The HTTP status the receiver answered the latest attempt with; null when no receiver answered it (a timeout, a connection failure, or a delivery Canopy refused to send). */
             response_status?: number | null;
+            /** @description The first 1,000 characters of the receiver's answer to the latest attempt, success or failure; for an attempt no receiver answered, what went wrong instead. Null when the answer was empty. */
             response_body?: string | null;
             attempts: number;
             /** Format: date-time */
@@ -10590,7 +10597,7 @@ export interface components {
              */
             grace_ends_at?: string | null;
             /**
-             * @description Count of consecutive failed payment attempts on the current open invoice. Resets to 0 on a successful charge. Renders the `N of 4 attempts` copy in the dunning banner.
+             * @description How many attempts to pay the invoice now owed have failed, each counted once, scheduled retries and manual attempts alike. 0 once that invoice is paid; a failure on another invoice starts its own count. Renders the attempt count in the dunning banner.
              * @example 0
              */
             payment_retry_count: number;
@@ -12517,7 +12524,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12528,7 +12535,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions",
                      *         "method": "GET"
@@ -12609,7 +12616,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12620,7 +12627,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions",
                      *         "method": "GET"
@@ -12720,7 +12727,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -12731,7 +12738,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions",
                      *         "method": "GET"
@@ -13099,7 +13106,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13110,7 +13117,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions",
                      *         "method": "GET"
@@ -13212,7 +13219,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or a scoped API key is missing the `permissions.evaluate` scope (full_access keys and admin JWTs are unrestricted) */
+            /** @description The bearer token is not an admin's, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_permissions.view` or `env_identities.view` (and, in a production Environment, `production_identities.access`), because the answer names the identity's granting roles */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13223,7 +13230,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or a scoped API key is missing the `permissions.evaluate` scope (full_access keys and admin JWTs are unrestricted)",
+                     *         "message": "The bearer token is not an admin's, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_permissions.view` or `env_identities.view` (and, in a production Environment, `production_identities.access`), because the answer names the identity's granting roles",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions/evaluate",
                      *         "method": "POST"
@@ -13325,7 +13332,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or a scoped API key is missing the `permissions.evaluate` scope (full_access keys and admin JWTs are unrestricted) */
+            /** @description The bearer token is not an admin's, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_permissions.view` or `env_identities.view` (and, in a production Environment, `production_identities.access`), because the answer names the identity's granting roles */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13336,7 +13343,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or a scoped API key is missing the `permissions.evaluate` scope (full_access keys and admin JWTs are unrestricted)",
+                     *         "message": "The bearer token is not an admin's, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_permissions.view` or `env_identities.view` (and, in a production Environment, `production_identities.access`), because the answer names the identity's granting roles",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions/evaluate/bulk",
                      *         "method": "POST"
@@ -13438,7 +13445,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_identities.view` (and, in a production Environment, `production_identities.access`), because the trace names who holds which roles */
+            /** @description The bearer token is not an admin's, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_permissions.view` or `env_identities.view` (and, in a production Environment, `production_identities.access`), because the trace names who holds which roles */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13449,7 +13456,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_identities.view` (and, in a production Environment, `production_identities.access`), because the trace names who holds which roles",
+                     *         "message": "The bearer token is not an admin's, a scoped API key is missing the `permissions.evaluate` scope, or an admin lacks `env_permissions.view` or `env_identities.view` (and, in a production Environment, `production_identities.access`), because the trace names who holds which roles",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/permissions/evaluate/explain",
                      *         "method": "POST"
@@ -13582,7 +13589,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13593,7 +13600,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -13674,7 +13681,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13685,7 +13692,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -13820,7 +13827,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13831,7 +13838,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -13908,7 +13915,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -13919,7 +13926,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14058,7 +14065,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14069,7 +14076,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14211,7 +14218,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14222,7 +14229,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14318,7 +14325,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14329,7 +14336,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14351,6 +14358,27 @@ export interface operations {
                      *         "statusCode": 404,
                      *         "code": "identity.not_found",
                      *         "message": "Identity not found",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/identities/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The identity is the last administrator of an organization in the Environment (`organization.last_admin`); make someone else one first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The identity is the last administrator of an organization in the Environment (`organization.last_admin`); make someone else one first",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities/{id}",
                      *         "method": "DELETE"
@@ -14435,7 +14463,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14446,7 +14474,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14567,7 +14595,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14578,7 +14606,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14678,7 +14706,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14689,7 +14717,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14790,7 +14818,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14801,7 +14829,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -14970,7 +14998,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -14981,7 +15009,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15078,7 +15106,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15089,7 +15117,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15185,7 +15213,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15196,7 +15224,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15296,7 +15324,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15307,7 +15335,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15403,7 +15431,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15414,7 +15442,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15514,7 +15542,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15525,7 +15553,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15621,7 +15649,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15632,7 +15660,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15744,7 +15772,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15755,7 +15783,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15858,7 +15886,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15869,7 +15897,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -15972,7 +16000,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -15983,7 +16011,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -16088,7 +16116,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16099,7 +16127,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -16222,7 +16250,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16233,7 +16261,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identities",
                      *         "method": "GET"
@@ -16345,7 +16373,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16356,7 +16384,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "GET"
@@ -16400,7 +16428,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email with no identity; or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email with no identity; `send_email: false` came with an identity access token (`invite.send_email_required`); or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16411,7 +16439,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email with no identity; or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email with no identity; `send_email: false` came with an identity access token (`invite.send_email_required`); or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "POST"
@@ -16442,7 +16470,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16453,7 +16481,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "GET"
@@ -16593,7 +16621,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16604,7 +16632,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "GET"
@@ -16743,7 +16771,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16754,7 +16782,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "GET"
@@ -16901,7 +16929,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -16912,7 +16940,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "GET"
@@ -17071,7 +17099,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17082,7 +17110,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "GET"
@@ -17201,7 +17229,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17212,7 +17240,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -17298,7 +17326,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17309,7 +17337,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -17466,7 +17494,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17477,7 +17505,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -17556,7 +17584,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17567,7 +17595,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -17665,7 +17693,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17676,7 +17704,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -17761,7 +17789,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or the change breaks the hierarchy rules: the node is an organization (use the organizations API), `status: deleted` was sent (use the delete endpoint), or the new parent may not hold this type, is one of the node's descendants, sits at the organization tier or in another organization while organizations are on, or no hierarchy schema is configured; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation (among them a `status` other than `active` or `inactive`: a node is deleted through the delete endpoint), or the change breaks the hierarchy rules: the node is an organization (use the organizations API), or the new parent may not hold this type, is one of the node's descendants, sits at the organization tier or in another organization while organizations are on, or no hierarchy schema is configured; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -17772,7 +17800,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or the change breaks the hierarchy rules: the node is an organization (use the organizations API), `status: deleted` was sent (use the delete endpoint), or the new parent may not hold this type, is one of the node's descendants, sits at the organization tier or in another organization while organizations are on, or no hierarchy schema is configured; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation (among them a `status` other than `active` or `inactive`: a node is deleted through the delete endpoint), or the change breaks the hierarchy rules: the node is an organization (use the organizations API), or the new parent may not hold this type, is one of the node's descendants, sits at the organization tier or in another organization while organizations are on, or no hierarchy schema is configured; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes/{id}",
                      *         "method": "PATCH"
@@ -17803,7 +17831,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -17814,7 +17842,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -18235,7 +18263,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18246,7 +18274,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -18371,7 +18399,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18382,7 +18410,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -18482,7 +18510,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18493,7 +18521,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes",
                      *         "method": "GET"
@@ -18613,7 +18641,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18624,7 +18652,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes/{id}/identities",
                      *         "method": "GET"
@@ -18742,7 +18770,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18753,7 +18781,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes/{id}/holders",
                      *         "method": "GET"
@@ -18853,7 +18881,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -18864,7 +18892,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks a permission this operation checks: `hierarchy.view` on the node, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`. Also returned for a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/nodes/{id}/identities/summary",
                      *         "method": "GET"
@@ -19812,7 +19840,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`) */
+            /** @description The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`); or an identity caller gave a role to someone who is not an active member of the organization, or to an id that names no identity (`organization.member_add_requires_invite`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -19823,7 +19851,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`)",
+                     *         "message": "The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`); or an identity caller gave a role to someone who is not an active member of the organization, or to an id that names no identity (`organization.member_add_requires_invite`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/assignments",
                      *         "method": "POST"
@@ -20082,7 +20110,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`) */
+            /** @description The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`); or an identity caller gave a role to someone who is not an active member of the organization, or to an id that names no identity (`organization.member_add_requires_invite`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -20093,7 +20121,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`)",
+                     *         "message": "The token is not an admin, API key or identity token, or the caller holds none of the keys the operation needs at the node, or is an identity outside the grant ceiling for the role (`assignment.grant_ceiling`); or an identity caller gave a role to someone who is not an active member of the organization, or to an id that names no identity (`organization.member_add_requires_invite`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/assignments/{assignmentId}",
                      *         "method": "PATCH"
@@ -23535,7 +23563,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan */
+            /** @description The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan; or a caller signed in with an identity access token named a connection the organization did not set up, or no connection (`organization.sso_connection_developer_only`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23546,7 +23574,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan",
+                     *         "message": "The caller lacks the permission this route checks, or the Account's plan does not include SSO (`plan_feature_unavailable`); an organization's own administrator, signed in with their own token, is answered `auth.not_available` instead, which names no plan; or a caller signed in with an identity access token named a connection the organization did not set up, or no connection (`organization.sso_connection_developer_only`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connections",
                      *         "method": "POST"
@@ -23664,7 +23692,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller lacks the permission this route checks */
+            /** @description The caller lacks the permission this route checks, or is signed in with an identity access token and the connection is not the organization's own (`organization.sso_connection_developer_only`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -23675,7 +23703,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The caller lacks the permission this route checks",
+                     *         "message": "The caller lacks the permission this route checks, or is signed in with an identity access token and the connection is not the organization's own (`organization.sso_connection_developer_only`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/sso-connections/{connectionId}",
                      *         "method": "DELETE"
@@ -24095,7 +24123,7 @@ export interface operations {
                 to?: string;
                 /** @description Only the entries about a person (an exchange for them, or a refused exchange that named them) whose first name, last name or email contains this text, ignoring case and surrounding spaces. An entry naming no person, an erased person or one no longer in the Account never matches. */
                 search?: string;
-                /** @description Opaque base64url cursor from the previous response's `pagination.next_cursor`. Omit for the first page. */
+                /** @description Opaque base64url cursor from the previous response's `pagination.next_cursor`. Omit for the first page. It carries the window the first page resolved, so a later page reads the same window unless it names `from` or `to` itself. */
                 cursor?: string;
                 /** @description Entries per page. Defaults to 50; max 200. */
                 limit?: number;
@@ -25293,7 +25321,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The caller is an organization administrator and the member also belongs to another organization, or holds an active membership in another Environment of the Account; the second factor is held once per identity, so only the application's administrators may reset it (`organization.member_mfa_shared`) */
+            /** @description The caller is an organization administrator and the member also belongs to another organization, holds a role outside this organization (at the Environment root or another place, as the developer's staff do), or holds an active membership in another Environment of the Account; the second factor is held once per identity, so only the application's administrators may reset it (`organization.member_mfa_shared`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25304,7 +25332,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The caller is an organization administrator and the member also belongs to another organization, or holds an active membership in another Environment of the Account; the second factor is held once per identity, so only the application's administrators may reset it (`organization.member_mfa_shared`)",
+                     *         "message": "The caller is an organization administrator and the member also belongs to another organization, holds a role outside this organization (at the Environment root or another place, as the developer's staff do), or holds an active membership in another Environment of the Account; the second factor is held once per identity, so only the application's administrators may reset it (`organization.member_mfa_shared`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/members/{identityId}/mfa/reset",
                      *         "method": "POST"
@@ -25475,7 +25503,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation; a place beneath the organization was named with no role (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); or an organization's own role is placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; `invited_by_identity_id` names someone outside the organization (`invite.inviter_not_member`) or came with an identity access token (`invite.inviter_not_accepted`). */
+            /** @description The request failed validation; a place beneath the organization was named with no role (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); or an organization's own role is placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; `invited_by_identity_id` names someone outside the organization (`invite.inviter_not_member`) or came with an identity access token (`invite.inviter_not_accepted`); or `send_email: false` came with an identity access token (`invite.send_email_required`). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -25486,7 +25514,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation; a place beneath the organization was named with no role (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); or an organization's own role is placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; `invited_by_identity_id` names someone outside the organization (`invite.inviter_not_member`) or came with an identity access token (`invite.inviter_not_accepted`).",
+                     *         "message": "The request failed validation; a place beneath the organization was named with no role (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); or an organization's own role is placed outside that organization (`rbac.role_outside_organization`), or a role carrying `canopy:roles.manage` is placed beneath the organization node (`rbac.roles_manage_below_organization`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; `invited_by_identity_id` names someone outside the organization (`invite.inviter_not_member`) or came with an identity access token (`invite.inviter_not_accepted`); or `send_email: false` came with an identity access token (`invite.send_email_required`).",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/organizations/{id}/invites",
                      *         "method": "POST"
@@ -31319,7 +31347,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -31330,7 +31358,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -31432,7 +31460,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -31443,7 +31471,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -31564,7 +31592,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -31575,7 +31603,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -31811,7 +31839,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -31822,7 +31850,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -31943,7 +31971,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -31954,7 +31982,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -32060,7 +32088,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32071,7 +32099,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -32196,7 +32224,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32207,7 +32235,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/roles",
                      *         "method": "GET"
@@ -32326,7 +32354,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32337,7 +32365,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/denies",
                      *         "method": "GET"
@@ -32418,7 +32446,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`) */
+            /** @description The bearer token is not an admin's, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32429,7 +32457,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`)",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/denies",
                      *         "method": "POST"
@@ -32536,7 +32564,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`) */
+            /** @description The bearer token is not an admin's, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`) */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32547,7 +32575,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`)",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks `deny.manage` (an admin's `env_denies.manage`); or the target is a person and the caller may not see the Environment's people (`identity.view`, and for an admin in a production Environment `production_identities.access`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/denies/preview",
                      *         "method": "POST"
@@ -32626,7 +32654,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32637,7 +32665,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/denies",
                      *         "method": "GET"
@@ -32733,7 +32761,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32744,7 +32772,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/denies",
                      *         "method": "GET"
@@ -32849,7 +32877,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32860,7 +32888,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/denies",
                      *         "method": "GET"
@@ -32974,7 +33002,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an administrator's, an organization administrator's or a platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an administrator's or an organization administrator's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -32985,7 +33013,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an administrator's, an organization administrator's or a platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an administrator's or an organization administrator's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/access-previews/{previewId}/people",
                      *         "method": "GET"
@@ -33104,7 +33132,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an administrator's, an organization administrator's or a platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an administrator's or an organization administrator's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33115,7 +33143,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an administrator's, an organization administrator's or a platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an administrator's or an organization administrator's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an administrator without the Account capability that covers it, an organization administrator who no longer holds the organization's key at the places the preview names, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/access-previews/{previewId}/people",
                      *         "method": "GET"
@@ -33252,7 +33280,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33263,7 +33291,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -33340,7 +33368,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33351,7 +33379,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -33432,7 +33460,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33443,7 +33471,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -33560,7 +33588,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33571,7 +33599,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -33698,7 +33726,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33709,7 +33737,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -33740,7 +33768,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
+            /** @description The identity already holds this role at this node, or a bulk change names two of one identity's assignments at one node, which would hold the role there twice (`rbac.assignment_conflict`), the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -33751,7 +33779,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
+                     *         "message": "The identity already holds this role at this node, or a bulk change names two of one identity's assignments at one node, which would hold the role there twice (`rbac.assignment_conflict`), the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/{id}",
                      *         "method": "PATCH"
@@ -33828,7 +33856,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33839,7 +33867,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -33962,7 +33990,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -33973,7 +34001,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -34004,7 +34032,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
+            /** @description The identity already holds this role at this node, or a bulk change names two of one identity's assignments at one node, which would hold the role there twice (`rbac.assignment_conflict`), the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -34015,7 +34043,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The identity already holds this role at this node, the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
+                     *         "message": "The identity already holds this role at this node, or a bulk change names two of one identity's assignments at one node, which would hold the role there twice (`rbac.assignment_conflict`), the assignment has been modified since the version named in If-Match was read (`assignment.version_mismatch`), or the role is the last administrator's at an organization node and the change would take it away: a new role, or dates that take it out of effect now (`organization.last_admin`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/bulk-change-role",
                      *         "method": "POST"
@@ -34149,7 +34177,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
+            /** @description The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access` */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -34160,7 +34188,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
+                     *         "message": "The bearer token is not an admin's, the caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or an admin reading a production Environment's people lacks `production_identities.access`",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/assignments/app-wide",
                      *         "method": "GET"
@@ -34199,7 +34227,7 @@ export interface operations {
                 environment_id?: string;
                 /** @description Full-text query against action, actor_label, resource_label (trigram), and metadata (GIN). */
                 q?: string;
-                /** @description Opaque base64url cursor returned by the previous response. Omit for the first page. */
+                /** @description Opaque base64url cursor returned by the previous response. Omit for the first page. It carries the window the first page resolved, so a later page reads the same window unless it names `from` or `to` itself. */
                 cursor?: string;
                 /** @description Page size. Defaults to 50; max 200. */
                 limit?: number;
@@ -34402,7 +34430,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Enqueues an asynchronous export of the filtered window and returns the `pending` job immediately — rendering happens off-request in a background worker that writes the file to object storage. Accepts the same filter DSL as the query endpoint in the request body; `cursor` and `limit` do not apply. `format: csv` (default) folds metadata into a single JSON column for spreadsheet review; `format: ndjson` emits one JSON object per line for SIEM ingestion (Splunk, Datadog, Elastic). Customer-visible rows only, scoped to this surface; the same 30-day default window applies when `from`/`to` are omitted. The dashboard is notified in realtime when the job completes. Writes an `audit.export.requested` row (who asked) and, on completion, an `audit.export.executed` row recording format, filter, and row count — never the row contents. */
+            /** @description Enqueues an asynchronous export of the filtered window and returns the `pending` job immediately — rendering happens off-request in a background worker that writes the file to object storage. Accepts the same filter DSL as the query endpoint in the request body; `cursor` and `limit` do not apply. `format: csv` (default) folds metadata into a single JSON column for spreadsheet review; `format: ndjson` emits one JSON object per line for SIEM ingestion (Splunk, Datadog, Elastic). Customer-visible rows only, scoped to this surface; the same 30-day default window applies when `from`/`to` are omitted, resolved when the job is requested and stored with it, so the file covers the window the `audit.export.requested` row records. The dashboard is notified in realtime when the job completes. Writes an `audit.export.requested` row (who asked) and, on completion, an `audit.export.executed` row recording format, filter, and row count — never the row contents. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -34902,7 +34930,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description Cursor is malformed (bad base64, bad JSON shape, or invalid timestamp/UUID). Drop the cursor and start from the beginning of the retained window; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description Cursor is malformed (bad base64, bad JSON shape, or an invalid position). Drop the cursor and start from the beginning of the retained window; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -34913,7 +34941,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "Cursor is malformed (bad base64, bad JSON shape, or invalid timestamp/UUID). Drop the cursor and start from the beginning of the retained window; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "Cursor is malformed (bad base64, bad JSON shape, or an invalid position). Drop the cursor and start from the beginning of the retained window; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/changes",
                      *         "method": "GET"
@@ -35032,7 +35060,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -35043,7 +35071,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/hierarchy-schema",
                      *         "method": "GET"
@@ -35105,7 +35133,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or the schema is refused: it names a node type Canopy reserves, it is not rooted at "canopy:organization" while organizations are on, or it removes a node type that nodes still use; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation, or the schema is refused: it names a node type Canopy reserves, it is not rooted at "canopy:organization" while organizations are on, its `root_node_type` is not one of its `node_types` (`hierarchy.root_node_type_not_listed`), its `allowed_children` names a parent or child type that is not one of its `node_types` (`hierarchy.allowed_children_type_not_listed`, naming the type), or it removes a node type that nodes still use; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -35116,7 +35144,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or the schema is refused: it names a node type Canopy reserves, it is not rooted at \"canopy:organization\" while organizations are on, or it removes a node type that nodes still use; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation, or the schema is refused: it names a node type Canopy reserves, it is not rooted at \"canopy:organization\" while organizations are on, its `root_node_type` is not one of its `node_types` (`hierarchy.root_node_type_not_listed`), its `allowed_children` names a parent or child type that is not one of its `node_types` (`hierarchy.allowed_children_type_not_listed`, naming the type), or it removes a node type that nodes still use; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/hierarchy-schema",
                      *         "method": "PATCH"
@@ -35147,7 +35175,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -35158,7 +35186,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/hierarchy-schema",
                      *         "method": "GET"
@@ -35256,7 +35284,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -35267,7 +35295,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/branding",
                      *         "method": "GET"
@@ -36020,7 +36048,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36031,7 +36059,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/token-claims",
                      *         "method": "GET"
@@ -36114,7 +36142,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36125,7 +36153,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/token-claims",
                      *         "method": "GET"
@@ -36220,7 +36248,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36231,7 +36259,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36309,7 +36337,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36320,7 +36348,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36417,7 +36445,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36428,7 +36456,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36521,7 +36549,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36532,7 +36560,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36636,7 +36664,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36647,7 +36675,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36772,7 +36800,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36783,7 +36811,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36901,7 +36929,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -36912,7 +36940,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications",
                      *         "method": "GET"
@@ -36977,7 +37005,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or `copy_from` names an Environment whose configuration no longer passes the checks a clone applies, as an import does: creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), or languages a save on the auth settings would now refuse: a default with no catalogue (`environment.default_language_invalid`), a list naming a language with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation, or `copy_from` names an Environment whose configuration a clone refuses, as an import does: every part is checked as its own create or save checks it and refused with the code that route gives, and creating an organization on sign-up or requiring organization membership turned on while organizations are off is refused (`environment.import_organization_signup_without_organizations`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -36988,7 +37016,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or `copy_from` names an Environment whose configuration no longer passes the checks a clone applies, as an import does: creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), or languages a save on the auth settings would now refuse: a default with no catalogue (`environment.default_language_invalid`), a list naming a language with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation, or `copy_from` names an Environment whose configuration a clone refuses, as an import does: every part is checked as its own create or save checks it and refused with the code that route gives, and creating an organization on sign-up or requiring organization membership turned on while organizations are off is refused (`environment.import_organization_signup_without_organizations`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/applications/{id}/environments",
                      *         "method": "POST"
@@ -37190,7 +37218,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37201,7 +37229,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}",
                      *         "method": "GET"
@@ -37294,7 +37322,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37305,7 +37333,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}",
                      *         "method": "GET"
@@ -37409,7 +37437,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37420,7 +37448,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}",
                      *         "method": "GET"
@@ -37538,7 +37566,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37549,7 +37577,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}",
                      *         "method": "GET"
@@ -37616,7 +37644,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or the payload cannot be applied: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks, orphaned or cyclic `parent_ref` chains, or duplicate keys. Its role templates must also be importable: a template named like one of the payload's roles (`role_template.name_taken`), more than one default admin or default member (`environment.import_duplicate_role_template_default`), a default admin without `canopy:organization.manage` (`role_template.admin_requires_organization_manage`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`). Its languages are checked as a save on the auth settings is: a default with no catalogue (`environment.default_language_invalid`), a list naming a language twice or one with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation, or the payload cannot be applied. Every part of the file is checked as its own create or save checks it (the hierarchy schema, the auth settings and languages, the custom claims, and each permission, role, role template, node, OAuth client and webhook) and refused with the code that route gives; a refusal of one entry names it in its message and in `data`. The checks only an import makes: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks (each listed in `data.unknown_references`), orphaned or cyclic `parent_ref` chains, duplicate keys, more than one default admin or default member template (`environment.import_duplicate_role_template_default`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -37627,7 +37655,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or the payload cannot be applied: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks, orphaned or cyclic `parent_ref` chains, or duplicate keys. Its role templates must also be importable: a template named like one of the payload's roles (`role_template.name_taken`), more than one default admin or default member (`environment.import_duplicate_role_template_default`), a default admin without `canopy:organization.manage` (`role_template.admin_requires_organization_manage`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`). Its languages are checked as a save on the auth settings is: a default with no catalogue (`environment.default_language_invalid`), a list naming a language twice or one with no catalogue (`environment.languages_invalid`), or a default the list leaves out (`environment.default_language_not_offered`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation, or the payload cannot be applied. Every part of the file is checked as its own create or save checks it (the hierarchy schema, the auth settings and languages, the custom claims, and each permission, role, role template, node, OAuth client and webhook) and refused with the code that route gives; a refusal of one entry names it in its message and in `data`. The checks only an import makes: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks (each listed in `data.unknown_references`), orphaned or cyclic `parent_ref` chains, duplicate keys, more than one default admin or default member template (`environment.import_duplicate_role_template_default`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}/import",
                      *         "method": "POST"
@@ -37830,7 +37858,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -37841,7 +37869,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-settings",
                      *         "method": "GET"
@@ -38033,7 +38061,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38044,7 +38072,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/social-providers",
                      *         "method": "GET"
@@ -38129,7 +38157,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38140,7 +38168,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/social-providers",
                      *         "method": "GET"
@@ -38259,7 +38287,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38270,7 +38298,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/social-providers",
                      *         "method": "GET"
@@ -38389,7 +38417,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38400,7 +38428,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/signing-keys",
                      *         "method": "GET"
@@ -38486,7 +38514,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38497,7 +38525,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/signing-keys",
                      *         "method": "GET"
@@ -38637,7 +38665,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38648,7 +38676,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/publishable-keys",
                      *         "method": "GET"
@@ -38734,7 +38762,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38745,7 +38773,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/publishable-keys",
                      *         "method": "GET"
@@ -38883,7 +38911,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -38894,7 +38922,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/publishable-keys",
                      *         "method": "GET"
@@ -39000,7 +39028,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39011,7 +39039,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/publishable-keys",
                      *         "method": "GET"
@@ -39130,7 +39158,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39141,7 +39169,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/access-model",
                      *         "method": "GET"
@@ -39224,7 +39252,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39235,7 +39263,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/access-model",
                      *         "method": "GET"
@@ -39450,7 +39478,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -39461,7 +39489,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/access-model",
                      *         "method": "GET"
@@ -42564,7 +42592,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -42575,7 +42603,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-domain",
                      *         "method": "GET"
@@ -42677,7 +42705,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -42688,7 +42716,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-domain",
                      *         "method": "GET"
@@ -42782,7 +42810,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -42793,7 +42821,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-domain",
                      *         "method": "GET"
@@ -42891,7 +42919,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -42902,7 +42930,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-domain",
                      *         "method": "GET"
@@ -45508,7 +45536,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -45519,7 +45547,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -45605,7 +45633,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -45616,7 +45644,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -45756,7 +45784,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -45767,7 +45795,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -45858,7 +45886,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -45869,7 +45897,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -45969,7 +45997,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -45980,7 +46008,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -46076,7 +46104,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46087,7 +46115,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -46193,7 +46221,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46204,7 +46232,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -46334,7 +46362,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46345,7 +46373,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/webhooks",
                      *         "method": "GET"
@@ -46520,7 +46548,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46531,7 +46559,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -46617,7 +46645,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46628,7 +46656,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -46773,7 +46801,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46784,7 +46812,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -46864,7 +46892,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46875,7 +46903,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -46972,7 +47000,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -46983,7 +47011,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -47232,7 +47260,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -47243,7 +47271,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -47419,7 +47447,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -47430,7 +47458,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -47540,7 +47568,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -47551,7 +47579,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -47712,7 +47740,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -47723,7 +47751,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -47852,7 +47880,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -47863,7 +47891,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -48008,7 +48036,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -48019,7 +48047,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "GET"
@@ -48129,7 +48157,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
             403: {
                 headers: {
                     [name: string]: unknown;
@@ -48140,7 +48168,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 403,
                      *         "code": "auth.forbidden",
-                     *         "message": "The bearer token is not an admin or platform token, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/api-keys",
                      *         "method": "GET"
