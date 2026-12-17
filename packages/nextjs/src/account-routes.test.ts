@@ -371,7 +371,7 @@ function answerFor(route: string): Promise<Response> {
 
 describe("the direct route's account calls", () => {
   it("forwards each call with its method to the same path, with the session's bearer and only the allowed headers", async () => {
-    const proxy = canopyProxy();
+    const proxy = canopyProxy({ trustedProxyHops: 1 });
     const session = await directSession();
     const cookies = [
       ...(await cookiesOf(session)),

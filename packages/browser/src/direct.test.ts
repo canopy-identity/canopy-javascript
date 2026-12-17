@@ -469,12 +469,10 @@ describe("passkeys", () => {
       get.mock.calls[0] as unknown as [CredentialRequestOptions]
     )[0].publicKey as PublicKeyCredentialRequestOptions;
 
-    expect(new TextDecoder().decode(asked.challenge as Uint8Array)).toBe(
-      "challenge",
+    expect(new TextDecoder().decode(asked.challenge)).toBe("challenge");
+    expect(new TextDecoder().decode(asked.allowCredentials?.[0]?.id)).toBe(
+      "cred-1",
     );
-    expect(
-      new TextDecoder().decode(asked.allowCredentials?.[0]?.id as Uint8Array),
-    ).toBe("cred-1");
     expect(step.status).toBe("signed-in");
     expect(h.calls[0]?.credentials).toBeUndefined();
     expect(h.calls[1]?.credentials).toBe("include");
@@ -638,9 +636,7 @@ describe("passkeys", () => {
       create.mock.calls[0] as unknown as [CredentialCreationOptions]
     )[0].publicKey as PublicKeyCredentialCreationOptions;
 
-    expect(new TextDecoder().decode(asked.user.id as Uint8Array)).toBe(
-      "user-1",
-    );
+    expect(new TextDecoder().decode(asked.user.id)).toBe("user-1");
     expect(step).toMatchObject({
       status: "signed-in",
       recoveryCodes: ["code-1"],

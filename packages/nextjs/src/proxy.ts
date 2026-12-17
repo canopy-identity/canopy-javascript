@@ -1,3 +1,5 @@
+import { isIP } from "node:net";
+
 import { NextResponse, type NextRequest } from "next/server";
 
 import {
@@ -54,15 +56,22 @@ export interface CanopyProxyOptions extends CanopyNextOptions {
    * `X-Forwarded-For`: the browser's address is the entry this many places
    * from the right end of the header, the one your outermost proxy saw.
    * Entries further left are whatever the caller sent. A positive whole
-   * number; default `1`, the address the nearest proxy saw. With fewer
-   * entries than this, or no header, no address is forwarded at all.
+   * number. With fewer entries than this, no header, or an entry that is
+   * not an IP address, no address is forwarded.
+   *
+   * On Vercel, with neither this nor `clientAddress` set, the proxy reads
+   * the header as `1`: Vercel replaces it with the address it saw. On any
+   * other host, with neither set, no address is forwarded, and Canopy
+   * counts every visitor as one caller, so they share one sign-in limit.
    */
   trustedProxyHops?: number;
   /**
-   * The browser's address, which the direct route forwards so Canopy
-   * records and rate-limits the person rather than this server. Replaces
-   * the `X-Forwarded-For` reading `trustedProxyHops` describes, for a host
-   * that provides the address some other way.
+   * The browser's address, which the proxy forwards with its calls to
+   * Canopy so Canopy records and rate-limits the person rather than this
+   * server. Replaces the `X-Forwarded-For` reading `trustedProxyHops`
+   * describes, and wins when both are set, for a host that provides the
+   * address some other way. An answer that is not an IP address is not
+   * forwarded.
    */
   clientAddress?: (request: NextRequest) => string | undefined;
 }
@@ -89,21 +98,34 @@ export function canopyProxy(
     );
   }
 
-  const hops = options.trustedProxyHops ?? 1;
+  const hops = options.trustedProxyHops;
 
-  if (!Number.isInteger(hops) || hops < 1) {
+  if (hops !== undefined && (!Number.isInteger(hops) || hops < 1)) {
     throw new CanopyConfigError(
       `trustedProxyHops must be a positive whole number, the proxies in front of the app; ${String(options.trustedProxyHops)} is not one.`,
     );
   }
 
   let config: CanopyNextConfig | undefined;
+  const warned = new Set<AddressWarning>();
+
+  // Each kind of warning prints once for this proxy, and only in
+  // production: in development the app runs without a proxy in front, and
+  // no address is expected.
+  const warn = (kind: AddressWarning, message: string): void => {
+    if (process.env.NODE_ENV !== "production" || warned.has(kind)) {
+      return;
+    }
+
+    warned.add(kind);
+    console.warn(message);
+  };
 
   return async (request) => {
     config ??= resolveConfig(options);
 
     const { pathname } = request.nextUrl;
-    const client = clientOf(request, hops, options.clientAddress);
+    const client = clientOf(request, options, warn);
 
     if (
       pathname === config.routes.direct ||
@@ -383,23 +405,82 @@ async function pass(
   return response;
 }
 
+/** Why no address was forwarded: nothing says where to read it, or what it names gave none. */
+type AddressWarning = "unset" | "unusable";
+
 /**
  * The browser's address and user agent, which Canopy records for a call
- * this server makes on its behalf.
+ * this server makes on its behalf. The address is read the first time a
+ * call to Canopy carries it, so a request that sends nothing never warns.
  */
 function clientOf(
   request: NextRequest,
-  hops: number,
-  clientAddress: CanopyProxyOptions["clientAddress"],
+  options: CanopyProxyOptions,
+  warn: (kind: AddressWarning, message: string) => void,
 ): ClientOrigin {
-  const ip = (
-    clientAddress ? clientAddress(request) : forwardedFor(request, hops)
-  )?.trim();
+  let address: { ip: string | undefined } | undefined;
 
   return {
-    ip: ip === "" ? undefined : ip,
+    get ip() {
+      address ??= { ip: addressOf(request, options, warn) };
+
+      return address.ip;
+    },
     userAgent: request.headers.get("user-agent") ?? undefined,
   };
+}
+
+/**
+ * The browser's address as the app's settings say to read it, and only
+ * when it is an IP address. Anything else is dropped rather than repaired:
+ * the caller may have written it. The warnings never quote it, for the
+ * same reason.
+ */
+function addressOf(
+  request: NextRequest,
+  { clientAddress, trustedProxyHops }: CanopyProxyOptions,
+  warn: (kind: AddressWarning, message: string) => void,
+): string | undefined {
+  if (clientAddress) {
+    const ip = clientAddress(request);
+
+    if (ip !== undefined && isIP(ip) !== 0) {
+      return ip;
+    }
+
+    warn(
+      "unusable",
+      "@canopy-io/nextjs: clientAddress gave no IP address, so no client address is sent to Canopy for this request, and Canopy counts it as this server's own call.",
+    );
+
+    return undefined;
+  }
+
+  // Vercel replaces X-Forwarded-For with the address it saw, so the one
+  // entry it leaves is the browser's.
+  const hops = trustedProxyHops ?? (process.env.VERCEL ? 1 : undefined);
+
+  if (hops === undefined) {
+    warn(
+      "unset",
+      "@canopy-io/nextjs: no client address is sent to Canopy, so Canopy counts every visitor as one caller and they share one sign-in limit. In canopyProxy, set trustedProxyHops to the number of your own proxies that add to X-Forwarded-For, or clientAddress to read the address your host provides.",
+    );
+
+    return undefined;
+  }
+
+  const ip = forwardedFor(request, hops);
+
+  if (ip !== undefined && isIP(ip) !== 0) {
+    return ip;
+  }
+
+  warn(
+    "unusable",
+    `@canopy-io/nextjs: the X-Forwarded-For entry ${hops} from the right is missing or not an IP address, so no client address is sent to Canopy for this request, and Canopy counts it as this server's own call. Set trustedProxyHops to the number of your own proxies that add to X-Forwarded-For.`,
+  );
+
+  return undefined;
 }
 
 /**

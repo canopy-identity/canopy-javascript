@@ -97,6 +97,8 @@ CANOPY_API_KEY=<secret API key>
 CANOPY_ENVIRONMENT_ID=<environment_id>
 ```
 
+4. On Vercel, nothing more. On any other host, set `trustedProxyHops` or `clientAddress` on `canopyProxy`, so Canopy rate-limits each visitor by their own address (see **The browser's address**).
+
 **Example**
 
 ```ts
@@ -148,7 +150,7 @@ The form's Profile tab shows the person's answers to the Environment's own sign-
 
 **Server** (`@canopy-io/nextjs`)
 
-- `canopyProxy(options)` answers `/auth/sign-in`, `/auth/callback`, `/auth/sign-out` and the form's `/auth/direct` (`routes` renames them). On every other request it opens the session cookie, refreshes the access token shortly before it expires, and sends a signed-out visitor from a `protect`ed path to sign in, coming back to the page they asked for. A string in `protect` covers that path and everything under it; a function decides for itself. `signInPage` sends them to your own page instead of Hosted Login. `trustedProxyHops` and `clientAddress` say where the browser's address is read (see **The browser's address**).
+- `canopyProxy(options)` answers `/auth/sign-in`, `/auth/callback`, `/auth/sign-out` and the form's `/auth/direct` (`routes` renames them). On every other request it opens the session cookie, refreshes the access token shortly before it expires, and sends a signed-out visitor from a `protect`ed path to sign in, coming back to the page they asked for. A string in `protect` covers that path and everything under it; a function decides for itself. `signInPage` sends them to your own page instead of Hosted Login. `trustedProxyHops` and `clientAddress` say where the browser's address is read: on Vercel neither is needed, and on any other host the proxy forwards no address until one is set (see **The browser's address**).
 - Only Canopy's refusal of the refresh token ends a session: on the Direct API, a `401` or `403` with `auth.invalid_refresh_token`, `auth.refresh_token_revoked`, `auth.refresh_token_expired`, `auth.user_not_active`, `auth.account_deactivated`, `auth.organization_membership_required` or `organization.staff_entry_refused`, or a successful refresh that delivers no new refresh token to this server; on Hosted Login, `400` `invalid_grant`. Any other failure (a `429`, a server error, a timeout, an answer that is not Canopy's) keeps the session and its cookies: the request goes on with the access token while it is valid, and once it has expired a protected page and the form's account calls are answered `429` (with `Retry-After`) or `502`, and an open page renders signed out for that request. The next request tries the refresh again.
 - `auth()`, in a server component, route handler or server action, returns `isSignedIn`, `userId`, `user` (for display), `claims` (the verified access token's), `organization` (`{ orgId, orgRoles, orgScope }`), `accessToken` for calling your own API, and `can(permission, { nodeId })`.
 - `signInFormProps()` and `accountFormProps()` (both async) return what each form needs from the server: the publishable key, Canopy's origin, the proxy's route, and `identity`, who the session cookie names (`{ id, email, first_name, last_name }`, or `null`), read from the cookie with no request. Never a token, the secret key or the cookie secret. The cookie's name and address follow Canopy's answer whenever the account form reads or saves the profile.
@@ -251,13 +253,18 @@ export default async function RootLayout({
 
 ## The browser's address
 
-Canopy records each sign-in, session and audit entry with the browser's address and rate-limits each person by it, so the proxy forwards it with every call (`X-Canopy-Client-IP`, honoured only beside the secret key). It reads it from `X-Forwarded-For`, where each proxy in front of the app adds the address it saw to the right end. Everything left of what your own proxies added is whatever the caller sent, so the proxy counts from the right: `trustedProxyHops` (default `1`) is how many proxies of yours add to the header, and the address is the entry that many places from the right end. With fewer entries than that, or no header, it forwards no address, and Canopy records and rate-limits the call by this server's own address, as one caller for every person on the app.
+Canopy records each sign-in, session and audit entry with the browser's address and rate-limits each person by it, so the proxy forwards it with every call (`X-Canopy-Client-IP`, honoured only beside the secret key). It forwards only the address the app's settings point to, and only when that is an IP address. Anything else is dropped, not repaired.
 
-- Vercel, and other platforms that replace the header with the address they saw: `1`.
+On Vercel there is nothing to set. Vercel replaces `X-Forwarded-For` with the address it saw, so the proxy reads that entry. On any other host, set `trustedProxyHops` or `clientAddress`. Without either, the proxy forwards no address, whatever headers arrive. The app keeps working, but Canopy records and rate-limits every call by this server's own address: it counts every visitor as one caller, so they share one sign-in limit. In production the proxy says so once, through `console.warn`, the first time it calls Canopy for a visitor.
+
+`trustedProxyHops` reads `X-Forwarded-For`, where each proxy in front of the app adds the address it saw to the right end. Everything left of what your own proxies added is whatever the caller sent, so the proxy counts from the right: `trustedProxyHops` is how many proxies of yours add to the header, and the address is the entry that many places from the right end. With fewer entries than that, no header, or an entry that is not an IP address, it forwards no address, and in production it warns once.
+
+- Vercel: nothing to set. The proxy reads the header as `1` there.
+- Other platforms that replace the header with the address they saw: `1`.
 - One reverse proxy (nginx with `$proxy_add_x_forwarded_for`, a cloud load balancer) that appends to it: `1`.
 - A CDN in front of such a reverse proxy, both appending: `2`.
 
-Set too low, the address is one of your own proxies' (the CDN's edge), so many people share one rate limit and the records name the proxy. Set too high, it is an entry the caller wrote, so a caller picks a new address for every request, escapes the per-person limits and writes the address the records keep. Where the app can also be reached without passing through your proxies, the caller writes the whole header: close that path, or pass `clientAddress: (request) => …` with the address your host provides some other way, which replaces the header's reading.
+Set too low, the address is one of your own proxies' (the CDN's edge), so many people share one rate limit and the records name the proxy. Set too high, it is an entry the caller wrote, so a caller picks a new address for every request, escapes the per-person limits and writes the address the records keep. Where the app can also be reached without passing through your proxies, the caller writes the whole header: close that path, or pass `clientAddress: (request) => …` with the address your host provides some other way, which replaces the header's reading. `clientAddress` wins when both are set. An answer that is not an IP address is not forwarded, and in production the proxy warns once.
 
 ## Permissions
 
