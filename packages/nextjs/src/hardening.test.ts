@@ -1,5 +1,13 @@
 import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 
 import { CanopyConfigError, resolveConfig } from "./config";
 import { accountFormProps } from "./form-props";
@@ -392,12 +400,27 @@ describe("a Hosted Login refresh", () => {
 });
 
 describe("the client address sent to Canopy", () => {
-  async function sentAddress(
-    options: CanopyProxyOptions,
+  // The address a caller writes into X-Forwarded-For when nothing stands in
+  // front of the app.
+  const FORGED = "6.6.6.6";
+
+  let warn: MockInstance<typeof console.warn>;
+
+  beforeEach(() => {
+    vi.stubEnv("VERCEL", undefined);
+    vi.stubEnv("NODE_ENV", "production");
+    warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** One call through the direct route to Canopy, and what it carried of the browser. */
+  async function sendThrough(
+    proxy: ReturnType<typeof canopyProxy>,
     headers: Record<string, string | null>,
   ): Promise<{ ip: string | null; userAgent: string | null }> {
-    const proxy = canopyProxy(options);
-
     canopy.directAnswer = () => Promise.resolve(json({ data: {} }));
 
     await proxy(
@@ -415,22 +438,68 @@ describe("the client address sent to Canopy", () => {
     };
   }
 
-  it("is the entry the nearest proxy added, never one the caller wrote in front of it", async () => {
+  function sentAddress(
+    options: CanopyProxyOptions,
+    headers: Record<string, string | null>,
+  ): Promise<{ ip: string | null; userAgent: string | null }> {
+    return sendThrough(canopyProxy(options), headers);
+  }
+
+  function warnings(): string[] {
+    return warn.mock.calls.map(([message]) => String(message));
+  }
+
+  it("with nothing set off Vercel: sends no address, whatever the caller wrote, and still the user agent", async () => {
     expect(
-      await sentAddress({}, { "x-forwarded-for": "6.6.6.6, 203.0.113.7" }),
+      await sentAddress({}, { "x-forwarded-for": `${FORGED}, 203.0.113.7` }),
+    ).toEqual({ ip: null, userAgent: "Browser/1.0" });
+    expect(await sentAddress({}, { "x-forwarded-for": FORGED })).toEqual({
+      ip: null,
+      userAgent: "Browser/1.0",
+    });
+    expect(await sentAddress({}, {})).toEqual({
+      ip: null,
+      userAgent: "Browser/1.0",
+    });
+  });
+
+  it("with nothing set on Vercel: is the right-hand entry, the one Vercel wrote", async () => {
+    vi.stubEnv("VERCEL", "1");
+
+    expect(
+      await sentAddress({}, { "x-forwarded-for": `${FORGED}, 203.0.113.7` }),
     ).toEqual({ ip: "203.0.113.7", userAgent: "Browser/1.0" });
     expect(await sentAddress({}, { "x-forwarded-for": "203.0.113.7" })).toEqual(
       { ip: "203.0.113.7", userAgent: "Browser/1.0" },
     );
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it("counts trustedProxyHops from the right", async () => {
+  it("counts trustedProxyHops from the right, never taking an entry the caller wrote in front", async () => {
+    expect(
+      await sentAddress(
+        { trustedProxyHops: 1 },
+        { "x-forwarded-for": `${FORGED}, 203.0.113.7` },
+      ),
+    ).toEqual({ ip: "203.0.113.7", userAgent: "Browser/1.0" });
     expect(
       await sentAddress(
         { trustedProxyHops: 2 },
-        { "x-forwarded-for": "6.6.6.6, 203.0.113.7, 198.51.100.2" },
+        { "x-forwarded-for": `${FORGED}, 203.0.113.7, 198.51.100.2` },
       ),
     ).toEqual({ ip: "203.0.113.7", userAgent: "Browser/1.0" });
+  });
+
+  it("forwards an IPv6 address", async () => {
+    expect(
+      await sentAddress(
+        { trustedProxyHops: 1 },
+        { "x-forwarded-for": `${FORGED}, 2001:db8::7` },
+      ),
+    ).toEqual({ ip: "2001:db8::7", userAgent: "Browser/1.0" });
+    expect(
+      await sentAddress({ clientAddress: () => "2001:db8::9" }, {}),
+    ).toEqual({ ip: "2001:db8::9", userAgent: "Browser/1.0" });
   });
 
   it("sends no address, and still the user agent, with fewer entries than hops or no header", async () => {
@@ -440,19 +509,137 @@ describe("the client address sent to Canopy", () => {
         { "x-forwarded-for": "203.0.113.7" },
       ),
     ).toEqual({ ip: null, userAgent: "Browser/1.0" });
-    expect(await sentAddress({}, {})).toEqual({
+    expect(await sentAddress({ trustedProxyHops: 1 }, {})).toEqual({
       ip: null,
       userAgent: "Browser/1.0",
     });
   });
 
-  it("is what clientAddress says, when the host provides one", async () => {
+  it.each([
+    "not-an-address",
+    "203.0.113.7:443",
+    "[2001:db8::7]",
+    "203.0.113.7 <script>",
+    "unknown",
+  ])(
+    "never forwards %j from the header or from clientAddress",
+    async (value) => {
+      expect(
+        await sentAddress(
+          { trustedProxyHops: 1 },
+          { "x-forwarded-for": `203.0.113.7, ${value}` },
+        ),
+      ).toEqual({ ip: null, userAgent: "Browser/1.0" });
+      expect(await sentAddress({ clientAddress: () => value }, {})).toEqual({
+        ip: null,
+        userAgent: "Browser/1.0",
+      });
+    },
+  );
+
+  it("is what clientAddress says, when the host provides one, over trustedProxyHops", async () => {
     expect(
       await sentAddress(
         { clientAddress: () => "192.0.2.9" },
-        { "x-forwarded-for": "6.6.6.6, 203.0.113.7" },
+        { "x-forwarded-for": `${FORGED}, 203.0.113.7` },
       ),
     ).toEqual({ ip: "192.0.2.9", userAgent: "Browser/1.0" });
+    expect(
+      await sentAddress(
+        { clientAddress: () => "192.0.2.9", trustedProxyHops: 1 },
+        { "x-forwarded-for": "203.0.113.7" },
+      ),
+    ).toEqual({ ip: "192.0.2.9", userAgent: "Browser/1.0" });
+  });
+
+  it("with nothing set off Vercel, in production: warns once, naming both settings and the shared limit", async () => {
+    const proxy = canopyProxy();
+
+    await sendThrough(proxy, { "x-forwarded-for": FORGED });
+    await sendThrough(proxy, { "x-forwarded-for": FORGED });
+
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain("trustedProxyHops");
+    expect(warnings()[0]).toContain("clientAddress");
+    expect(warnings()[0]).toContain("X-Forwarded-For");
+    expect(warnings()[0]).toContain("share one sign-in limit");
+    expect(warnings()[0]).not.toContain(FORGED);
+  });
+
+  it("with a setting that yields no IP address, in production: warns once, without the value it received", async () => {
+    const proxy = canopyProxy({ trustedProxyHops: 1 });
+
+    await sendThrough(proxy, { "x-forwarded-for": "evil-value" });
+    await sendThrough(proxy, {});
+
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toContain("not an IP address");
+    expect(warnings()[0]).not.toContain("evil-value");
+
+    const fromHost = canopyProxy({ clientAddress: () => "evil-value" });
+
+    await sendThrough(fromHost, {});
+    await sendThrough(fromHost, {});
+
+    expect(warnings()).toHaveLength(2);
+    expect(warnings()[1]).toContain("clientAddress");
+    expect(warnings()[1]).not.toContain("evil-value");
+  });
+
+  it("warns once for each proxy", async () => {
+    await sendThrough(canopyProxy(), {});
+    await sendThrough(canopyProxy(), {});
+
+    expect(warnings()).toHaveLength(2);
+  });
+
+  it("does not warn outside production", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+
+    await sentAddress({}, { "x-forwarded-for": FORGED });
+    await sentAddress({ trustedProxyHops: 1 }, { "x-forwarded-for": "bad" });
+    await sentAddress({ clientAddress: () => "bad" }, {});
+
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("does not warn for a page view that sends nothing to Canopy", async () => {
+    const proxies = [
+      canopyProxy(),
+      canopyProxy({ trustedProxyHops: 1 }),
+      canopyProxy({ clientAddress: () => "bad" }),
+    ];
+
+    for (const proxy of proxies) {
+      const response = await proxy(
+        delivered("GET", "/reports", {
+          cookies: await cookiesOf(await directSession()),
+          headers: { "x-forwarded-for": FORGED },
+        }),
+      );
+
+      expect(response.status).toBe(200);
+      await proxy(delivered("GET", "/"));
+    }
+
+    expect(canopy.requests).toHaveLength(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("warns for a page view whose refresh does call Canopy", async () => {
+    const proxy = canopyProxy();
+
+    await proxy(
+      delivered("GET", "/reports", {
+        cookies: await cookiesOf(await directSession({ exp: inSec(30) })),
+      }),
+    );
+
+    expect(directCalls().map((r) => r.url.pathname)).toEqual([
+      "/v1/identity/auth/refresh",
+    ]);
+    expect(directCalls()[0]?.headers.get("x-canopy-client-ip")).toBeNull();
+    expect(warnings()).toHaveLength(1);
   });
 
   it("refuses a trustedProxyHops that is not a positive whole number", () => {

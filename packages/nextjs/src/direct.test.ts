@@ -214,7 +214,7 @@ function directCalls() {
 
 describe("the direct route", () => {
   it("forwards each call the form makes to the same path at Canopy, with the configured key and only the allowed headers", async () => {
-    const proxy = canopyProxy();
+    const proxy = canopyProxy({ trustedProxyHops: 1 });
 
     canopy.directAnswer = () => Promise.resolve(json({ data: { ok: true } }));
 
@@ -821,7 +821,7 @@ describe("a Direct API session", () => {
   });
 
   it("refreshes through the Direct API shortly before expiry, keeps who signed in, and re-seals", async () => {
-    const proxy = canopyProxy();
+    const proxy = canopyProxy({ trustedProxyHops: 1 });
     const cookies = await sessionCookies(
       await directSession({ exp: Math.floor(Date.now() / 1000) + 30 }),
     );
