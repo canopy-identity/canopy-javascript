@@ -1,5 +1,12 @@
 # @canopy-io/react
 
+## 0.4.3
+
+### Patch Changes
+
+- Updated dependencies [4612996]
+  - @canopy-io/browser@0.9.0
+
 ## 0.4.2
 
 ### Patch Changes
