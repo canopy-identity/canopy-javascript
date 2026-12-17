@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "cases": [
     {
       "name": "sign-in-password-web",
@@ -40581,7 +40581,11 @@
                 "state": {
                   "capture": "state-1"
                 },
-                "language": "fr"
+                "language": "fr",
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
               }
             },
             "session": {
@@ -40616,7 +40620,11 @@
                 "credentials": true,
                 "json": {
                   "publishable_key": "pk_conformance_native",
-                  "sso_token": "sso-token-1"
+                  "sso_token": "sso-token-1",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
                 }
               },
               "response": {
@@ -40666,6 +40674,117 @@
                 "jwt": "access-1"
               },
               "refresh_token": "refresh-token-1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "sso-return-verifier-refused",
+      "description": "An installed app binds each return to itself with PKCE: it leaves with a code_challenge and redeems the return with the code_verifier it kept. A return whose sso_token was minted for a start that named no challenge of the client's, such as one another app on the device started and handed it, is refused with 401 auth.sso_token_invalid, reported by start as the error state; no session opens.",
+      "requires": [
+        "body_refresh_token"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-1"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-1",
+                "state": {
+                  "captured": "state-1"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-1",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
+                }
+              },
+              "response": {
+                "status": 401,
+                "body": {
+                  "error": {
+                    "statusCode": 401,
+                    "code": "auth.sso_token_invalid",
+                    "message": "This sign-in link is invalid or has already been used. Start signing in again.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000002"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "auth.sso_token_invalid",
+                "status": 401
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
             }
           }
         }
@@ -41770,6 +41889,10 @@
                 "return_url": "https://app.example.test/sso-return",
                 "state": {
                   "capture": "state-1"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
                 }
               }
             },
@@ -41805,7 +41928,11 @@
                 "credentials": true,
                 "json": {
                   "publishable_key": "pk_conformance_native",
-                  "sso_token": "sso-token-1"
+                  "sso_token": "sso-token-1",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
                 }
               },
               "response": {
@@ -42006,6 +42133,10 @@
                 "return_url": "https://app.example.test/sso-return",
                 "state": {
                   "capture": "state-2"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-2",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
                 }
               }
             },
@@ -42043,6 +42174,10 @@
                 "json": {
                   "publishable_key": "pk_conformance_native",
                   "sso_token": "sso-token-2",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-2"
+                  },
                   "trusted_device_token": "trusted-device-token-1"
                 }
               },
@@ -42102,6 +42237,9 @@
     {
       "name": "sso-return-organization-refused",
       "description": "A return is redeemed under the organization's rules once the identity provider has vouched for the person, each refusal reported by start as the error state: naming an organization the person does not belong to is refused with 403 organization.not_a_member, staff naming one that refuses staff with 403 organization.staff_entry_refused, a member naming one that does not allow single sign-on with 403 organization.sign_in_method_not_allowed, and a person in no organization where the Environment requires one with 403 auth.organization_membership_required. The client sends organization only when sign_in_with_sso was given one.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_conformance_web"
@@ -42486,8 +42624,428 @@
       ]
     },
     {
+      "name": "sso-return-organization-refused-native",
+      "description": "An installed app's return is redeemed under the organization's rules as a browser's is, its code_verifier sent beside the organization: naming an organization the person does not belong to is refused with 403 organization.not_a_member, staff naming one that refuses staff with 403 organization.staff_entry_refused, a member naming one that does not allow single sign-on with 403 organization.sign_in_method_not_allowed, and a person in no organization where the Environment requires one with 403 auth.organization_membership_required, each reported by start as the error state.",
+      "requires": [
+        "body_refresh_token"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return",
+              "organization": "00000000-0000-4000-8000-000000000002"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-1"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-1",
+                "state": {
+                  "captured": "state-1"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-1",
+                  "organization": "00000000-0000-4000-8000-000000000002",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "organization.not_a_member",
+                    "message": "The identity does not belong to that organization",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000003"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "organization.not_a_member",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return",
+              "organization": "00000000-0000-4000-8000-000000000004"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-2"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-2",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-2",
+                "state": {
+                  "captured": "state-2"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-2",
+                  "organization": "00000000-0000-4000-8000-000000000004",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-2"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "organization.staff_entry_refused",
+                    "message": "This organization does not let staff enter it",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000005"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "organization.staff_entry_refused",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return",
+              "organization": "00000000-0000-4000-8000-000000000002"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-3"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-3",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-3",
+                "state": {
+                  "captured": "state-3"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-3",
+                  "organization": "00000000-0000-4000-8000-000000000002",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-3"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "organization.sign_in_method_not_allowed",
+                    "message": "This organization does not allow signing in this way. Use one of the methods it allows",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000006",
+                    "data": {
+                      "method": "sso",
+                      "allowed_methods": [
+                        "password"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "organization.sign_in_method_not_allowed",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-4"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-4",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-4",
+                "state": {
+                  "captured": "state-4"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-4",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-4"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "auth.organization_membership_required",
+                    "message": "This environment requires membership in an organization. Ask an administrator to add you to one.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000007"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "auth.organization_membership_required",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "sso-unknown-publishable-key",
       "description": "A publishable key that names no Environment: resolve_sso answers sso_available false and no methods, so it says nothing of the key; a return redeemed with it is refused with 401 auth.sso_token_invalid, as any token the Environment never minted is; and an SSO recovery code is refused with 401 organization.sso_recovery_code_invalid.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_unknown_key"
@@ -42684,6 +43242,9 @@
     {
       "name": "sso-validation-refused",
       "description": "An email field that is not an email address, and a return whose sso_token is empty, are refused by validation with 400 request.validation_failed, its details naming the problem, on every single sign-on call that sends a request.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_conformance_web"
@@ -43108,6 +43669,9 @@
     {
       "name": "sso-custom-domain-key-mismatch",
       "description": "On a custom auth domain that serves another Environment than the publishable key names, resolving an address, redeeming a return and signing in with an SSO recovery code are refused with 401 auth.domain_host_key_mismatch before anything else is weighed.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.direct-conformance.example.com",
         "publishable_key": "pk_conformance_web"
@@ -43314,6 +43878,9 @@
     {
       "name": "sso-rate-limited",
       "description": "Too many requests from one caller to a single sign-on route are refused with 429 request.rate_limited and a Retry-After naming the route's own window: resolve_sso and sign_in_with_sso_recovery_code fail with it, and start reports it as the error state with its retry_after_seconds. The test API runs without rate limits, so these answers are written by hand in the shape the API gives.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_conformance_web"

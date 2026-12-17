@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
 
@@ -104,7 +105,7 @@ const BUNDLE = JSON.parse(
 ) as { version: number; cases: DirectCase[] };
 
 /** The format version this replay understands. */
-const VERSION = 1;
+const VERSION = 2;
 
 /** Every capability the format names, as this replay knows them. */
 const KNOWN_CAPABILITIES = new Set([
@@ -122,7 +123,9 @@ const KNOWN_CAPABILITIES = new Set([
  * WebAuthn ceremonies through `navigator.credentials`. Its sign-in form is
  * drawn in a web page and styled with the stylesheet Canopy serves, so it is
  * a `web_form` client. It keeps no refresh token or remembered device of its
- * own, so it is not a `body_refresh_token` client, and it draws no native
+ * own, and its single sign-on returns to an https page the Environment
+ * registered, so it sends no `code_challenge` or `code_verifier` and is not a
+ * `body_refresh_token` client. It draws no native
  * form, so it is not a `native_form` client and never reads the theme a
  * phone form is drawn from.
  */
@@ -145,7 +148,7 @@ const REFERENCE_KEYS = [
   "served_time",
   "captured",
 ];
-const RULE_KEYS = ["absent", "capture", "pattern"];
+const RULE_KEYS = ["absent", "capture", "pattern", "verifies_challenge"];
 
 /** Headers a client may never add where the case does not name them. */
 const GUARDED_HEADERS = ["authorization", "cookie", "x-api-key"];
@@ -892,6 +895,25 @@ class Replay {
 
       if (typeof pattern === "string" && !new RegExp(pattern).test(text)) {
         this.problems.push(`${where}: ${text} does not match ${pattern}`);
+      }
+
+      const challenge = matcher["verifies_challenge"];
+
+      if (typeof challenge === "string") {
+        const expected = this.#captured.get(challenge);
+
+        if (expected === undefined) {
+          this.problems.push(
+            `${where}: nothing was captured as ${JSON.stringify(challenge)}`,
+          );
+        } else if (
+          createHash("sha256").update(text, "ascii").digest("base64url") !==
+          expected
+        ) {
+          this.problems.push(
+            `${where}: ${text} is not the verifier for the challenge captured as ${JSON.stringify(challenge)}`,
+          );
+        }
       }
 
       const capture = matcher["capture"];
