@@ -1,5 +1,6 @@
 import type { CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
+import { segment } from "../path.js";
 import { withConcurrency } from "../schema.js";
 import type {
   ConcurrencyOptions,
@@ -22,14 +23,11 @@ export class Roles {
     );
   }
 
-  get(id: string): Promise<ResponseBody<"ApiRolesController_getRole">> {
-    return this.client.request(
-      "GET",
-      `/api/v1/roles/${encodeURIComponent(id)}`,
-    );
+  async get(id: string): Promise<ResponseBody<"ApiRolesController_getRole">> {
+    return this.client.request("GET", `/api/v1/roles/${segment(id, "id")}`);
   }
 
-  create(
+  async create(
     input: RequestBody<"ApiRolesController_createRole">,
   ): Promise<ResponseBody<"ApiRolesController_createRole">> {
     return this.client.request("POST", "/api/v1/roles", { body: input });
@@ -40,32 +38,31 @@ export class Roles {
    * read-modify-write safe — a concurrent edit answers 409 instead of being
    * silently overwritten.
    */
-  update(
+  async update(
     id: string,
     input: RequestBody<"ApiRolesController_updateRole">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiRolesController_updateRole">> {
-    return this.client.request(
-      "PATCH",
-      `/api/v1/roles/${encodeURIComponent(id)}`,
-      { body: input, ...withConcurrency(options) },
-    );
+    return this.client.request("PATCH", `/api/v1/roles/${segment(id, "id")}`, {
+      body: input,
+      ...withConcurrency(options),
+    });
   }
 
-  delete(id: string, options: ConcurrencyOptions = {}): Promise<void> {
+  async delete(id: string, options: ConcurrencyOptions = {}): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/roles/${encodeURIComponent(id)}`,
+      `/api/v1/roles/${segment(id, "id")}`,
       withConcurrency(options),
     );
   }
 
-  permissions(
+  async permissions(
     id: string,
   ): Promise<ResponseBody<"ApiRolesController_getRolePermissions">> {
     return this.client.request(
       "GET",
-      `/api/v1/roles/${encodeURIComponent(id)}/permissions`,
+      `/api/v1/roles/${segment(id, "id")}/permissions`,
     );
   }
 
@@ -75,14 +72,14 @@ export class Roles {
    * and pass `ifMatch` with the role's `version` from that read: a concurrent
    * edit then answers 409 instead of being silently overwritten.
    */
-  setPermissions(
+  async setPermissions(
     id: string,
     input: RequestBody<"ApiRolesController_setRolePermissions">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiRolesController_setRolePermissions">> {
     return this.client.request(
       "PUT",
-      `/api/v1/roles/${encodeURIComponent(id)}/permissions`,
+      `/api/v1/roles/${segment(id, "id")}/permissions`,
       { body: input, ...withConcurrency(options) },
     );
   }

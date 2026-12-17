@@ -81,7 +81,10 @@ export interface VerifyWebhookSignatureInput {
    * How far `X-Canopy-Timestamp` may be from this machine's clock, in
    * seconds, before the delivery is refused as a replay. Default 300. Each
    * retry is signed again with its own timestamp, so a retried delivery is
-   * never refused for its age.
+   * never refused for its age. Must be a finite number of 0 or more: any
+   * other value (`NaN` from an unset environment variable read through
+   * `Number()`, or `Infinity`) rejects with a `TypeError`, since it would
+   * accept a delivery of any age.
    */
   toleranceSeconds?: number;
   /** The current time in milliseconds, for tests. Default `Date.now`. */
@@ -98,6 +101,13 @@ const SIGNATURE_PREFIX = "v1,";
 const SIGNATURE_HEX = /^[0-9a-f]{64}$/i;
 
 /**
+ * The most signature values checked. Canopy sends at most two (one per
+ * secret in force during a rotation); the cap keeps a header stuffed with
+ * values from costing one HMAC each.
+ */
+const MAX_SIGNATURES = 5;
+
+/**
  * Whether a webhook delivery is Canopy's, unaltered and recent.
  *
  * Canopy signs `{X-Canopy-Webhook-Id}.{X-Canopy-Timestamp}.{raw body}` with
@@ -108,8 +118,12 @@ const SIGNATURE_HEX = /^[0-9a-f]{64}$/i;
  * Web Crypto HMAC verify, which runs in constant time, so this works in
  * Node, Deno, Bun and edge workers alike.
  *
- * Resolves `false`, never rejects, for a missing header, a timestamp outside
- * the tolerance, or no match, so a handler refuses with one status:
+ * Only the first five well-formed `v1` values in the header are considered.
+ *
+ * Resolves `false` for a missing header, a timestamp outside the tolerance,
+ * or no match, so a handler refuses with one status. It rejects only for a
+ * programming error: a `toleranceSeconds` that is not a finite number of 0
+ * or more rejects with a `TypeError`.
  *
  *   app.post(
  *     "/webhooks/canopy",
@@ -133,6 +147,19 @@ const SIGNATURE_HEX = /^[0-9a-f]{64}$/i;
 export async function verifyWebhookSignature(
   input: VerifyWebhookSignatureInput,
 ): Promise<boolean> {
+  const tolerance =
+    input.toleranceSeconds ?? WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS;
+
+  if (
+    typeof tolerance !== "number" ||
+    !Number.isFinite(tolerance) ||
+    tolerance < 0
+  ) {
+    throw new TypeError(
+      `toleranceSeconds must be a finite number of 0 or more; got ${String(tolerance)}.`,
+    );
+  }
+
   const id = header(input.headers, "x-canopy-webhook-id");
   const timestamp = header(input.headers, "x-canopy-timestamp");
   const signature = header(input.headers, "x-canopy-signature");
@@ -141,8 +168,6 @@ export async function verifyWebhookSignature(
     return false;
   }
 
-  const tolerance =
-    input.toleranceSeconds ?? WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS;
   const nowSeconds = Math.floor((input.now ?? Date.now)() / 1000);
 
   if (Math.abs(nowSeconds - Number(timestamp)) > tolerance) {
@@ -157,6 +182,7 @@ export async function verifyWebhookSignature(
     .filter((value) => value.startsWith(SIGNATURE_PREFIX))
     .map((value) => value.slice(SIGNATURE_PREFIX.length))
     .filter((hex) => SIGNATURE_HEX.test(hex))
+    .slice(0, MAX_SIGNATURES)
     .map(hexToBytes);
 
   if (secrets.length === 0 || received.length === 0) {

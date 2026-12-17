@@ -1191,3 +1191,133 @@ describe("errors", () => {
     ).toThrow(TypeError);
   });
 });
+
+describe("returnTo", () => {
+  /** Start a sign-in with `returnTo` and answer it as Canopy would. */
+  async function returned(
+    returnTo: string,
+    answer: Record<string, string> = { code: "code-1" },
+  ) {
+    const h = harness();
+
+    await h.client.signIn({ returnTo });
+
+    const authorize = new URL(h.navigations.at(-1) as string);
+    const url = new URL(REDIRECT_URI);
+
+    url.search = new URLSearchParams({
+      ...answer,
+      state: authorize.searchParams.get("state") as string,
+    }).toString();
+
+    const stored = [...h.storage.items.values()].map(
+      (raw) => (JSON.parse(raw) as { returnTo?: string }).returnTo,
+    );
+    const result = await h.client.handleRedirect(url.toString());
+
+    return { stored, result };
+  }
+
+  it.each([
+    "//evil.example/x",
+    "/\\evil.example",
+    "/\t/evil.example",
+    "https://other.example/x",
+    "javascript:alert(1)",
+  ])("stores and hands back / for %j", async (returnTo) => {
+    const signedIn = await returned(returnTo);
+    const refused = await returned(returnTo, { error: "access_denied" });
+
+    expect(signedIn.stored).toEqual(["/"]);
+    expect(signedIn.result).toEqual({ status: "signed-in", returnTo: "/" });
+    expect(refused.result).toMatchObject({ status: "error", returnTo: "/" });
+  });
+
+  it("turns an address on the app's own origin into its path", async () => {
+    const { result } = await returned("https://app.test/reports?tab=2#notes");
+
+    expect(result).toEqual({
+      status: "signed-in",
+      returnTo: "/reports?tab=2#notes",
+    });
+  });
+
+  it("keeps an ordinary path with its query and hash", async () => {
+    const { result } = await returned("/reports/42?tab=2#notes");
+
+    expect(result).toEqual({
+      status: "signed-in",
+      returnTo: "/reports/42?tab=2#notes",
+    });
+  });
+
+  it("hands back a path even when storage held another origin's address", async () => {
+    const h = harness();
+
+    await h.client.signIn({ returnTo: "/reports" });
+
+    const authorize = new URL(h.navigations.at(-1) as string);
+    const state = authorize.searchParams.get("state") as string;
+    const [key] = [...h.storage.items.keys()];
+    const pending = JSON.parse(h.storage.items.get(key as string) as string);
+
+    h.storage.items.set(
+      key as string,
+      JSON.stringify({ ...pending, returnTo: "//evil.example/x" }),
+    );
+
+    const result = await h.client.handleRedirect(
+      `${REDIRECT_URI}?code=code-1&state=${state}`,
+    );
+
+    expect(result).toEqual({ status: "signed-in", returnTo: "/" });
+  });
+});
+
+describe("another provider's return", () => {
+  const SLACK = "https://app.test/integrations/slack?code=slack-1&state=s-1";
+
+  it("is left in the address, and start() goes on as on any page", async () => {
+    const h = harness();
+    const result = await h.client.start({ url: SLACK });
+
+    expect(result).toEqual({ status: "redirecting" });
+    expect(h.replaced).toEqual([]);
+    expect(h.calls.some((call) => call.url === DISCOVERY.token_endpoint)).toBe(
+      false,
+    );
+  });
+
+  it("is not finished by handleRedirect()", async () => {
+    const h = harness();
+    const result = await h.client.handleRedirect(
+      "https://app.test/integrations/slack?error=access_denied&state=s-1",
+    );
+
+    expect(result).toEqual({ status: "signed-out" });
+    expect(h.replaced).toEqual([]);
+  });
+
+  it("is not Canopy's on the same path at another origin", async () => {
+    const h = harness();
+    const result = await h.client.handleRedirect(
+      "https://other.test/callback?code=x&state=s-1",
+    );
+
+    expect(result).toEqual({ status: "signed-out" });
+    expect(h.replaced).toEqual([]);
+  });
+
+  it("does not stop the redirect page answering with or without its trailing slash", async () => {
+    const h = harness();
+    const { url } = await callback(h);
+    const slashed = new URL(url);
+
+    slashed.pathname = "/callback/";
+
+    expect(await h.client.handleRedirect(slashed.toString())).toEqual({
+      status: "signed-in",
+      returnTo: "/reports",
+    });
+  });
+});

@@ -9,11 +9,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   CanopyAuthorizerError,
-  type LocalAuthorizer,
+  type CanopyClient,
+  LocalAuthorizer,
   type LocalDecisionEvent,
 } from "@canopy-io/node";
 
 import { CanopyGuard } from "./canopy.guard.js";
+import { CANOPY_ALLOW_DELEGATED_TOKENS, CANOPY_PERMISSION } from "./tokens.js";
 import type { CanopyModuleOptions } from "./options.js";
 import type { PermissionRequirement } from "./require-permission.decorator.js";
 
@@ -26,6 +28,7 @@ import type { PermissionRequirement } from "./require-permission.decorator.js";
 
 interface FakeRequest {
   user?: { sub?: string };
+  headers?: Record<string, string>;
   params?: { nodeId?: string; orgId?: string };
   /** What `CanopyTokenGuard` attaches, under its default property. */
   canopyToken?: {
@@ -98,6 +101,10 @@ function harness(config: {
   attachTokenAs?: string;
   onDecision?: (event: LocalDecisionEvent) => void;
   onDenied?: (event: LocalDecisionEvent) => void;
+  /** A real authorizer in place of the stubbed `evaluate`. */
+  authorizer?: LocalAuthorizer;
+  /** What `@AllowDelegatedTokens()` records on the route. */
+  allowDelegatedTokens?: boolean;
 }) {
   const evaluate = vi.fn(
     config.evaluate ?? (() => Promise.resolve({ allowed: true })),
@@ -105,10 +112,19 @@ function harness(config: {
 
   // The guard now asks the authorizer, which answers from its own caches and
   // only reaches the network on a miss.
-  const authorizer = { evaluate } as unknown as LocalAuthorizer;
+  const authorizer =
+    config.authorizer ?? ({ evaluate } as unknown as LocalAuthorizer);
 
   const reflector = {
-    getAllAndOverride: () => config.requirement,
+    getAllAndOverride: (key: string) => {
+      if (key === CANOPY_PERMISSION) {
+        return config.requirement;
+      }
+
+      return key === CANOPY_ALLOW_DELEGATED_TOKENS
+        ? config.allowDelegatedTokens
+        : undefined;
+    },
   } as unknown as Reflector;
 
   const options: CanopyModuleOptions<unknown> = {
@@ -1344,5 +1360,170 @@ describe("reporting the guard's own refusals to the hooks", () => {
     expect((error as Error).name).toBe("AbortError");
     expect(onDecision).not.toHaveBeenCalled();
     expect(onDenied).not.toHaveBeenCalled();
+  });
+});
+
+describe("a node Canopy does not have", () => {
+  const meta = (count: number) => ({
+    page: 1,
+    take: 100,
+    item_count: count,
+    page_count: 1,
+    has_previous_page: false,
+    has_next_page: false,
+  });
+
+  /** Canopy, answering the grants and the hierarchy from memory. */
+  function canopy() {
+    const grants = {
+      model_version: 1,
+      items: [{ permission: "orders.refund", node_id: "root" }],
+      pagination: meta(1),
+      refused_organizations: [],
+    };
+    const tree = {
+      model_version: 1,
+      items: [{ id: "root", parent_node_id: null }],
+      pagination: meta(1),
+    };
+
+    return {
+      request: () => Promise.reject(new Error("not read")),
+      requestConditional: (_method: string, path: string) =>
+        Promise.resolve({
+          modified: true,
+          etag: null,
+          data: path.endsWith("/grants") ? grants : tree,
+        }),
+    } as unknown as CanopyClient;
+  }
+
+  it("is refused 403 with node_unknown, and no error is logged", async () => {
+    const logged = vi
+      .spyOn(Logger.prototype, "error")
+      .mockImplementation(() => undefined);
+    const onDenied = vi.fn();
+    const { guard, context } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: { user: { sub: "idn_1" }, params: { nodeId: "nod_edited" } },
+      // The module hands the hooks to the authorizer, which reports its own
+      // verdicts.
+      authorizer: new LocalAuthorizer(canopy(), { onDenied }),
+    });
+
+    const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(onDenied).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: expect.objectContaining({ reason: "node_unknown" }),
+      }),
+    );
+    expect(logged).not.toHaveBeenCalled();
+
+    logged.mockRestore();
+  });
+});
+
+/**
+ * An application that verifies tokens itself (Passport, its own middleware)
+ * and skips `CanopyTokenGuard` attaches no claims, so the guard reads the
+ * bearer token's payload to learn whether an AI agent acts for the person.
+ */
+describe("a delegated token behind the application's own verifier", () => {
+  const encode = (value: unknown): string =>
+    Buffer.from(JSON.stringify(value)).toString("base64url");
+  const jwt = (claims: Record<string, unknown>): string =>
+    `${encode({ alg: "RS256", typ: "JWT", kid: "k1" })}.${encode(claims)}.c2ln`;
+  const DELEGATED = jwt({
+    sub: "idn_1",
+    type: "delegated",
+    act: { sub: "agt_1", sub_profile: "ai_agent" },
+  });
+
+  /** What a Passport strategy leaves: `request.user`, and the header as sent. */
+  const passport = (authorization: string): FakeRequest => ({
+    user: { sub: "idn_1" },
+    params: { nodeId: "nod_1" },
+    headers: { authorization },
+  });
+
+  it("refuses it on a route that does not admit delegated tokens", async () => {
+    const onDenied = vi.fn();
+    const { guard, context, evaluate } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: passport(`Bearer ${DELEGATED}`),
+      onDenied,
+    });
+
+    const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(evaluate).not.toHaveBeenCalled();
+    expect(onDenied).toHaveBeenCalledWith(
+      expect.objectContaining({
+        decision: expect.objectContaining({
+          reason: "acting_agent_not_granted",
+        }),
+      }),
+    );
+  });
+
+  it("reads a lower-case bearer scheme", async () => {
+    const { guard, context, evaluate } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: passport(`bearer  ${DELEGATED}`),
+    });
+
+    const error = await guard.canActivate(context).catch((e: unknown) => e);
+
+    expect(error).toBeInstanceOf(ForbiddenException);
+    expect(evaluate).not.toHaveBeenCalled();
+  });
+
+  it("asks about the person and the agent on a route that admits it", async () => {
+    const { guard, context, evaluate } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: passport(`Bearer ${DELEGATED}`),
+      allowDelegatedTokens: true,
+    });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(evaluate.mock.calls[0]?.[0]).toEqual({
+      identity_id: "idn_1",
+      acting_agent_id: "agt_1",
+      permission: "orders.refund",
+      scope: "node",
+      node_id: "nod_1",
+    });
+  });
+
+  it("names an empty acting agent when the token names none", async () => {
+    const { guard, context, evaluate } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: passport(`Bearer ${jwt({ sub: "idn_1", type: "delegated" })}`),
+      allowDelegatedTokens: true,
+    });
+
+    await guard.canActivate(context);
+
+    expect(evaluate.mock.calls[0]?.[0]).toMatchObject({
+      acting_agent_id: "",
+    });
+  });
+
+  it.each([
+    ["an identity token", `Bearer ${jwt({ sub: "idn_1", type: "identity" })}`],
+    ["an opaque token", "Bearer opaque_session_token_value"],
+    ["a token that does not decode", "Bearer a.%%%.c"],
+    ["another scheme", `Basic ${DELEGATED}`],
+  ])("changes nothing for %s", async (_title, authorization) => {
+    const { guard, context, evaluate } = harness({
+      requirement: NODE_REQUIREMENT,
+      request: passport(authorization),
+    });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(evaluate.mock.calls[0]?.[0]).not.toHaveProperty("acting_agent_id");
   });
 });

@@ -250,6 +250,75 @@ describe("signing in", () => {
   });
 });
 
+describe("returnTo that a URL parser reads as another site", () => {
+  const RETURNS = [
+    "/\t/evil.example",
+    "/\n/evil.example",
+    "/\r\\evil.example",
+    "/\t\\evil.example",
+    "/x/..//evil.example",
+  ];
+
+  /** Start a sign-in for `returnTo` and come back with `answer`. */
+  async function back(
+    returnTo: string,
+    answer: "code" | "error",
+    cookies: { name: string; value: string }[] = [],
+  ): Promise<string | null> {
+    const proxy = canopyProxy();
+    const started = await proxy(
+      requestTo(
+        `/auth/sign-in?returnTo=${encodeURIComponent(returnTo)}`,
+        cookies,
+      ),
+    );
+    const authorize = new URL(started.headers.get("location") ?? "");
+    const tx = setCookies(started).find(
+      (cookie) => cookie.name === "__Host-canopy_tx",
+    );
+    const state = authorize.searchParams.get("state");
+
+    canopy.nonce = authorize.searchParams.get("nonce") ?? "";
+
+    const response = await proxy(
+      requestTo(
+        answer === "code"
+          ? `/auth/callback?code=code_1&state=${state}`
+          : `/auth/callback?error=access_denied&state=${state}`,
+        [...cookies, { name: "__Host-canopy_tx", value: tx?.value ?? "" }],
+      ),
+    );
+
+    return response.headers.get("location");
+  }
+
+  it.each(RETURNS)("a sign-in for %j comes back home", async (returnTo) => {
+    expect(await back(returnTo, "code")).toBe(`${APP_URL}/`);
+  });
+
+  it.each(RETURNS)(
+    "a sign-in for %j by someone already signed in comes back home",
+    async (returnTo) => {
+      const cookies = await sessionCookies(await validSession());
+
+      expect(await back(returnTo, "code", cookies)).toBe(`${APP_URL}/`);
+    },
+  );
+
+  it.each(RETURNS)(
+    "a cancelled sign-in for %j comes back home",
+    async (returnTo) => {
+      expect(await back(returnTo, "error")).toBe(`${APP_URL}/`);
+    },
+  );
+
+  it("keeps an ordinary path with its query and hash", async () => {
+    expect(await back("/reports/2026?tab=q1#notes", "error")).toBe(
+      `${APP_URL}/reports/2026?tab=q1#notes`,
+    );
+  });
+});
+
 describe("a request with a session", () => {
   it("sends nothing to Canopy while the access token is valid", async () => {
     const proxy = canopyProxy({ protect: ["/reports"] });
@@ -382,6 +451,72 @@ describe("signing out", () => {
         .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
         .every((cookie) => /Max-Age=0/.test(cookie.raw)),
     ).toBe(true);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+  });
+
+  /** A sign-out request carrying a session and `headers`. */
+  async function signOutWith(headers: Record<string, string>) {
+    const proxy = canopyProxy();
+    const cookies = await sessionCookies(await validSession());
+    const request = requestTo("/auth/sign-out", cookies);
+
+    for (const [name, value] of Object.entries(headers)) {
+      request.headers.set(name, value);
+    }
+
+    return proxy(request);
+  }
+
+  it.each([
+    // What Next.js's router sends for a <Link> it prefetches, and when the
+    // <Link> is clicked, once Next has removed its own headers.
+    [
+      "the router's fetch",
+      {
+        "sec-fetch-mode": "cors",
+        "sec-fetch-dest": "empty",
+        "sec-fetch-site": "same-origin",
+        "next-url": "/",
+      },
+    ],
+    [
+      "a speculation rules prefetch",
+      {
+        "sec-fetch-mode": "navigate",
+        "sec-fetch-dest": "document",
+        "sec-purpose": "prefetch",
+      },
+    ],
+    [
+      "a prerender",
+      { "sec-fetch-mode": "navigate", "sec-purpose": "prefetch;prerender" },
+    ],
+    ["a <link rel=prefetch> from an older browser", { purpose: "prefetch" }],
+  ])(
+    "%s: clears nothing, revokes nothing, and answers so the router navigates",
+    async (_name, headers) => {
+      const response = await signOutWith(headers);
+
+      expect(response.status).toBe(403);
+      expect(response.headers.get("location")).toBeNull();
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(setCookies(response)).toEqual([]);
+      expect(canopy.requests).toHaveLength(0);
+    },
+  );
+
+  it("a navigation signs out", async () => {
+    const response = await signOutWith({
+      "sec-fetch-mode": "navigate",
+      "sec-fetch-dest": "document",
+      "sec-fetch-site": "same-origin",
+    });
+
+    expect(response.status).toBe(307);
+    expect(
+      canopy.requests.some((r) => r.url.pathname === "/oauth/revoke"),
+    ).toBe(true);
+    expect(response.headers.get("cache-control")).toBe("no-store");
   });
 });
 

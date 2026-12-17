@@ -15,6 +15,7 @@ import {
   TokenVerifier,
 } from "@canopy-io/node";
 
+import { readBearerToken } from "./bearer.js";
 import type { CanopyModuleOptions } from "./options.js";
 import {
   CANOPY_ALLOW_AGENT_TOKENS,
@@ -150,33 +151,4 @@ export class CanopyTokenGuard implements CanActivate {
 
     return true;
   }
-}
-
-/**
- * The token out of an `Authorization: Bearer …` header.
- *
- * Returns null rather than throwing so the caller owns the message. The scheme
- * is matched case-insensitively because RFC 7235 says it is case-insensitive,
- * and clients do send `bearer`.
- */
-function readBearerToken(header: string | string[] | undefined): string | null {
-  const value = Array.isArray(header) ? header[0] : header;
-
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  // Split by hand rather than with `/^bearer\s+(.+)$/i`: the header is the
-  // caller's to write, and that pattern backtracks on a long run of spaces.
-  const trimmed = value.trim();
-  const scheme = trimmed.slice(0, 6);
-  const separator = trimmed.charAt(6);
-
-  if (scheme.toLowerCase() !== "bearer" || !/\s/.test(separator)) {
-    return null;
-  }
-
-  const token = trimmed.slice(7).trim();
-
-  return token.length > 0 ? token : null;
 }

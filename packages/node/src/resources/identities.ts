@@ -1,5 +1,6 @@
 import type { CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
+import { segment } from "../path.js";
 import { withConcurrency } from "../schema.js";
 import type {
   ConcurrencyOptions,
@@ -22,16 +23,16 @@ export class Identities {
     );
   }
 
-  get(
+  async get(
     id: string,
   ): Promise<ResponseBody<"ApiIdentitiesController_getIdentity">> {
     return this.client.request(
       "GET",
-      `/api/v1/identities/${encodeURIComponent(id)}`,
+      `/api/v1/identities/${segment(id, "id")}`,
     );
   }
 
-  create(
+  async create(
     input: RequestBody<"ApiIdentitiesController_createIdentity">,
   ): Promise<ResponseBody<"ApiIdentitiesController_createIdentity">> {
     return this.client.request("POST", "/api/v1/identities", { body: input });
@@ -42,14 +43,14 @@ export class Identities {
    * read-modify-write safe: a concurrent edit answers 409 instead of being
    * silently overwritten.
    */
-  update(
+  async update(
     id: string,
     input: RequestBody<"ApiIdentitiesController_updateIdentity">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiIdentitiesController_updateIdentity">> {
     return this.client.request(
       "PATCH",
-      `/api/v1/identities/${encodeURIComponent(id)}`,
+      `/api/v1/identities/${segment(id, "id")}`,
       { body: input, ...withConcurrency(options) },
     );
   }
@@ -61,10 +62,10 @@ export class Identities {
    * everywhere is an Account-level action, not available to an
    * Environment-scoped key.
    */
-  delete(id: string): Promise<void> {
+  async delete(id: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/identities/${encodeURIComponent(id)}`,
+      `/api/v1/identities/${segment(id, "id")}`,
     );
   }
 
@@ -87,7 +88,7 @@ export class Identities {
       (params) =>
         this.client.request(
           "GET",
-          `/api/v1/identities/${encodeURIComponent(id)}/assignments`,
+          `/api/v1/identities/${segment(id, "id")}/assignments`,
           { query: params },
         ),
       { ...query },
@@ -101,13 +102,13 @@ export class Identities {
    * question at the node that matters. This is for showing a person what
    * someone can do.
    */
-  permissions(
+  async permissions(
     id: string,
     query: QueryParams<"ApiIdentitiesController_getIdentityPermissions"> = {},
   ): Promise<ResponseBody<"ApiIdentitiesController_getIdentityPermissions">> {
     return this.client.request(
       "GET",
-      `/api/v1/identities/${encodeURIComponent(id)}/permissions`,
+      `/api/v1/identities/${segment(id, "id")}/permissions`,
       { query: { ...query } },
     );
   }
@@ -122,7 +123,7 @@ export class Identities {
    * cache without a call; this is the fresh answer, and the one for a process
    * that does not run the authorizer.
    */
-  accessibleNodes(
+  async accessibleNodes(
     id: string,
     query: QueryParams<"ApiIdentitiesController_getIdentityAccessibleNodes">,
   ): Promise<
@@ -130,7 +131,7 @@ export class Identities {
   > {
     return this.client.request(
       "GET",
-      `/api/v1/identities/${encodeURIComponent(id)}/accessible-nodes`,
+      `/api/v1/identities/${segment(id, "id")}/accessible-nodes`,
       { query: { ...query } },
     );
   }
@@ -157,7 +158,7 @@ export class Identities {
       (params) =>
         this.client.request(
           "GET",
-          `/api/v1/identities/${encodeURIComponent(id)}/sessions`,
+          `/api/v1/identities/${segment(id, "id")}/sessions`,
           { query: params },
         ),
       { ...query },
@@ -170,10 +171,10 @@ export class Identities {
    * changes on every refresh, so read it shortly before revoking; or, for a
    * hosted sign-in no application has exchanged a code for yet, its session id.
    */
-  revokeSession(id: string, sessionId: string): Promise<void> {
+  async revokeSession(id: string, sessionId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/identities/${encodeURIComponent(id)}/sessions/${encodeURIComponent(sessionId)}`,
+      `/api/v1/identities/${segment(id, "id")}/sessions/${segment(sessionId, "sessionId")}`,
     );
   }
 
@@ -184,10 +185,10 @@ export class Identities {
    * already issued keep working until their short lifetime runs out. For a suspected compromise;
    * `delete` also takes the identity out of this Environment.
    */
-  revokeSessions(id: string): Promise<void> {
+  async revokeSessions(id: string): Promise<void> {
     return this.client.request(
       "POST",
-      `/api/v1/identities/${encodeURIComponent(id)}/sessions/revoke`,
+      `/api/v1/identities/${segment(id, "id")}/sessions/revoke`,
     );
   }
 }

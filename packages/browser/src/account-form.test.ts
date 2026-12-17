@@ -283,6 +283,14 @@ function fakeClient(setup: Setup = {}) {
 
       return Promise.resolve({ status: "signed-in" } as unknown);
     }),
+    isReturn: vi.fn((url: URL) => {
+      const params = url.searchParams;
+
+      return (
+        params.has("state") &&
+        ["sso_token", "link_code", "error"].some((name) => params.has(name))
+      );
+    }),
     hasStepUp: vi.fn(() => false),
     clearStepUp: vi.fn(),
     getSecurity: answer(() => security(setup.security)),
@@ -2319,6 +2327,22 @@ describe("linked accounts", () => {
 
     expect(client.start).toHaveBeenCalledTimes(1);
     expect(alertText()).toBe("GitHub is linked.");
+  });
+
+  it("opens as usual on another provider's refusal the client does not take as its return", async () => {
+    history.replaceState(
+      null,
+      "",
+      "/account?state=slack-1&error=access_denied",
+    );
+
+    const client = fakeClient();
+
+    client.isReturn.mockReturnValue(false);
+    await mount(client);
+
+    expect(client.isReturn).toHaveBeenCalled();
+    expect(root().querySelector(".hp-slot .hp-alert--error")).toBeNull();
   });
 
   it("shows a link that came back refused", async () => {

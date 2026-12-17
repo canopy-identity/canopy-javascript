@@ -10,7 +10,7 @@ import {
   renderHook,
   screen,
 } from "@testing-library/react";
-import { StrictMode, type ReactNode } from "react";
+import { Component, StrictMode, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Can, RequireAuth, SignedIn, SignedOut } from "./components.js";
@@ -83,6 +83,87 @@ describe("CanopyProvider", () => {
     });
 
     expect(`${location.pathname}${location.hash}`).toBe("/deep/link#part");
+  });
+
+  it("leaves the page where it is when the address cannot be applied, and rejects nothing", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    const fake = new FakeClient();
+
+    process.on("unhandledRejection", record);
+    history.replaceState(null, "", "/callback");
+
+    const { result } = renderHook(() => useAuth(), { wrapper: wrap(fake) });
+
+    await act(async () => {
+      fake.setSignedIn();
+      fake.finishStart({ status: "signed-in", returnTo: "//evil.example/x" });
+      await Promise.resolve();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off("unhandledRejection", record);
+
+    expect(unhandled).toEqual([]);
+    expect(location.href).toBe("http://localhost:3000/callback");
+    expect(result.current.status).toBe("signed-in");
+  });
+
+  it("raises what onRedirectCallback throws to the nearest error boundary, and rejects nothing", async () => {
+    const unhandled: unknown[] = [];
+    const record = (reason: unknown) => unhandled.push(reason);
+    const caught: unknown[] = [];
+    const fake = new FakeClient();
+    const bug = new Error("router not ready");
+    const onRedirectCallback = vi.fn(() => {
+      throw bug;
+    });
+
+    class Boundary extends Component<
+      { children: ReactNode },
+      { failed: boolean }
+    > {
+      override state = { failed: false };
+
+      static getDerivedStateFromError(): { failed: boolean } {
+        return { failed: true };
+      }
+
+      override componentDidCatch(error: unknown): void {
+        caught.push(error);
+      }
+
+      override render(): ReactNode {
+        return this.state.failed ? <p>failed</p> : this.props.children;
+      }
+    }
+
+    process.on("unhandledRejection", record);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+    render(
+      <Boundary>
+        <CanopyProvider
+          client={fake.asClient()}
+          onRedirectCallback={onRedirectCallback}
+        >
+          <span>app</span>
+        </CanopyProvider>
+      </Boundary>,
+    );
+
+    await act(async () => {
+      fake.setSignedIn();
+      fake.finishStart({ status: "signed-in", returnTo: "/reports" });
+      await Promise.resolve();
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    process.off("unhandledRejection", record);
+    vi.mocked(console.error).mockRestore();
+
+    expect(onRedirectCallback).toHaveBeenCalledTimes(1);
+    expect(caught).toEqual([bug]);
+    expect(screen.getByText("failed")).toBeTruthy();
+    expect(unhandled).toEqual([]);
   });
 
   it("passes resume: false to start", () => {

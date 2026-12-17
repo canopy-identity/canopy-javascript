@@ -40,6 +40,8 @@ import {
   type PermissionState,
 } from "./permissions.js";
 import { randomString } from "./pkce.js";
+import { returnPath } from "./return-to.js";
+import { TabSignOut } from "./tab-sign-out.js";
 import {
   refreshEndsSession,
   SESSION_CHANGED,
@@ -572,6 +574,7 @@ export class CanopyDirectClient {
   readonly #permissions: PermissionChecks;
   readonly #organizations: OrganizationList;
   readonly #account: AccountCalls;
+  readonly #tabs: TabSignOut;
   /** The step-up proof: in this object's memory only, never in storage. */
   readonly #stepUp = new StepUpProof();
 
@@ -651,6 +654,12 @@ export class CanopyDirectClient {
       },
     });
 
+    this.#tabs = new TabSignOut(
+      `canopy.direct.${this.#publishableKey}`,
+      (sub) => this.#signedOutElsewhere(sub),
+      () => this.#checkRestored(),
+    );
+
     if (options.identity) {
       if (!this.#serverHeld) {
         throw new TypeError(
@@ -714,7 +723,7 @@ export class CanopyDirectClient {
   async #start(options: { url?: string }): Promise<DirectSignInResult> {
     const url = options.url ?? location.href;
 
-    if (!hasReturn(new URL(url))) {
+    if (!this.isReturn(url)) {
       return this.#restore();
     }
 
@@ -1288,7 +1297,10 @@ export class CanopyDirectClient {
    * Send the browser to a social provider (a `slug` from the configuration's
    * `social_providers`). It comes back to `returnUrl`, which must be one of
    * the Environment's SSO return URLs; call `handleRedirect()` (or `start()`)
-   * there. `returnTo` comes back on that result. `organization` (its id)
+   * there. `returnTo` comes back on that result as a path on the
+   * `returnUrl`'s origin: an address on that origin becomes its path, and
+   * one on another origin, or anything that is not an address on this one
+   * (`//host`, `javascript:`), becomes `/`. `organization` (its id)
    * starts the session in that organization when the return is redeemed.
    * `language` is the language the form is shown in: a person this
    * sign-in creates keeps it.
@@ -1345,7 +1357,7 @@ export class CanopyDirectClient {
     const current = new URL(url);
     const params = current.searchParams;
 
-    if (!hasReturn(current)) {
+    if (!this.isReturn(current)) {
       if (!this.#session) {
         this.#setSnapshot("signed-out", null);
       }
@@ -1357,7 +1369,11 @@ export class CanopyDirectClient {
     // return to answer again.
     this.#replaceUrl(withoutReturn(current));
 
-    const pending = this.#takePending(params.get("state") ?? "");
+    const taken = this.#takePending(params.get("state") ?? "");
+    const pending: Pending | undefined =
+      taken?.returnTo === undefined
+        ? taken
+        : { ...taken, returnTo: returnPath(taken.returnTo, current.origin) };
     const linkCode = params.get("link_code");
 
     // A return answers only the kind of request it was started as: a
@@ -1945,7 +1961,8 @@ export class CanopyDirectClient {
    * `linkable_social_providers`): the browser goes to the provider and comes
    * back to `returnUrl`, which must be one of the Environment's Redirect
    * URLs; `start()` there claims the return's `link_code` for the person
-   * signed in and answers `linked`, or `error`. A person with a
+   * signed in and answers `linked`, or `error`, with `returnTo` as a path,
+   * as `signInWithSocial` hands it back. A person with a
    * password sends it; one without gives a step-up first.
    */
   async linkSocialAccount(
@@ -1967,7 +1984,9 @@ export class CanopyDirectClient {
     );
     const pending: Pending = {
       link: provider,
-      ...(options.returnTo === undefined ? {} : { returnTo: options.returnTo }),
+      ...(options.returnTo === undefined
+        ? {}
+        : { returnTo: returnPath(options.returnTo, options.returnUrl) }),
     };
 
     const authorizationUrl = (data as { authorization_url: string })
@@ -2058,10 +2077,18 @@ export class CanopyDirectClient {
    * means there was no session left to end, so it is not thrown; a call
    * that got no answer is, as the session may still stand there. A session
    * the page's server holds is ended by that server: the same call goes to
-   * it, and it ends the session at Canopy and clears its own cookies.
+   * it, and it ends the session at Canopy and clears its own cookies. The
+   * app's other open tabs signed in as the same person forget their session
+   * too, as a session that ended on its own: `onSessionEnd` is called there
+   * with `login_required`, and they send nothing.
    */
   async signOut(): Promise<void> {
     const token = this.#serverHeld ? null : this.#session?.accessToken;
+    const sub = this.#session?.identity.id;
+
+    if (sub !== undefined) {
+      this.#tabs.announce(sub);
+    }
 
     this.#ended(null);
 
@@ -2297,6 +2324,38 @@ export class CanopyDirectClient {
       : null;
   }
 
+  /**
+   * Another tab of the app signed `sub` out of the session this tab shares
+   * with it (the same cookie): forgotten at once, with no request of this
+   * tab's own.
+   */
+  #signedOutElsewhere(sub: string): void {
+    if (this.#session?.identity.id !== sub) {
+      return;
+    }
+
+    const ended = new CanopyAuthError(
+      "login_required",
+      "The person signed out in another tab of this app.",
+    );
+
+    this.#ended(ended);
+    this.#onSessionEnd?.(ended);
+  }
+
+  /**
+   * The page came back from the back/forward cache, and may have missed a
+   * sign-out in another tab while it was away. A refresh asks the API: one
+   * refused ends the session here, one that could not finish keeps it. A
+   * session the page's server holds is never refreshed here, so it is not
+   * checked.
+   */
+  #checkRestored(): void {
+    if (!this.#serverHeld && this.#session) {
+      this.refresh().catch(() => undefined);
+    }
+  }
+
   #keep(answer: SessionAnswer): void {
     // A refresh that names another person (another tab signed out and in
     // again on the shared cookie) is another session: a proof earned in the
@@ -2316,6 +2375,7 @@ export class CanopyDirectClient {
     // for the old one no longer stand.
     this.#permissions.clear();
     this.#organizations.clear();
+    this.#tabs.open();
     this.#setSnapshot("signed-in", null);
   }
 
@@ -2363,6 +2423,7 @@ export class CanopyDirectClient {
       expiresAt: 0,
       identity,
     };
+    this.#tabs.open();
     this.#setSnapshot("signed-in", null);
   }
 
@@ -2384,6 +2445,7 @@ export class CanopyDirectClient {
   #ended(error: CanopyAuthError | null): void {
     this.#generation += 1;
     this.#session = undefined;
+    this.#tabs.close();
     this.#starting = undefined;
     this.#stepUp.clear();
     // The page's server drops its proof with the session it held.
@@ -2442,7 +2504,9 @@ export class CanopyDirectClient {
   ): void {
     const state = randomString();
     const pending: Pending = {
-      ...(options.returnTo === undefined ? {} : { returnTo: options.returnTo }),
+      ...(options.returnTo === undefined
+        ? {}
+        : { returnTo: returnPath(options.returnTo, options.returnUrl) }),
       ...(options.organization === undefined
         ? {}
         : { organization: options.organization }),
@@ -2722,6 +2786,32 @@ export class CanopyDirectClient {
     return `canopy.direct.${this.#publishableKey}.${state}`;
   }
 
+  /**
+   * Whether `url` is a return this client answers: a social or SSO
+   * sign-in's (`sso_token`) or a social account link's (`link_code`), each
+   * with a `state`, or an `error` with a `state` this browser holds a
+   * request for. Another OAuth provider's refusal elsewhere in the app
+   * (`?error=access_denied&state=…`) is not, and is left as it is. Reads
+   * the held request without taking it.
+   */
+  isReturn(url: string | URL = location.href): boolean {
+    const params = new URL(url).searchParams;
+    const state = params.get("state");
+
+    if (state === null) {
+      return false;
+    }
+
+    if (params.has("sso_token") || params.has("link_code")) {
+      return true;
+    }
+
+    return (
+      params.has("error") &&
+      this.#storage().getItem(this.#pendingKey(state)) !== null
+    );
+  }
+
   #takePending(state: string): Pending | undefined {
     const key = this.#pendingKey(state);
     const storage = this.#storage();
@@ -2743,16 +2833,6 @@ function signedIn(identity: DirectIdentity): SignInStep & {
     recoveryCodes: null,
     deviceRemembered: null,
   };
-}
-
-/** The body as JSON; `{}` when empty, `undefined` when it is not JSON. */
-function hasReturn(url: URL): boolean {
-  const params = url.searchParams;
-
-  return (
-    params.has("state") &&
-    (params.has("sso_token") || params.has("link_code") || params.has("error"))
-  );
 }
 
 /** The refusal of a refresh answered after the session it was asked for. */

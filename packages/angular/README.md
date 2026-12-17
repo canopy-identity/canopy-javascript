@@ -183,7 +183,7 @@ async function finishProfile(
 
 **Providers**
 
-- `provideCanopy(options)` takes the browser client's options, or `client` with one you created to share with code outside Angular. Before the first navigation it finishes a sign-in Canopy has just answered, or resumes the session silently, and puts the page the sign-in started on in the address bar, so the router lands there. `resume: false` never sends a visitor to Canopy, for public apps. On the server it does nothing.
+- `provideCanopy(options)` takes the browser client's options, or `client` with one you created to share with code outside Angular. Before the first navigation it finishes a sign-in Canopy has just answered, or resumes the session silently, and puts the page the sign-in started on in the address bar, so the router lands there. That page is always a path on your app's origin: an address on another origin comes back as `/`, and an address the browser refuses leaves the page where it is without stopping the app starting. `resume: false` never sends a visitor to Canopy, for public apps. On the server it does nothing.
 - `CANOPY_CLIENT` injects the browser client it holds, for anything the services do not cover.
 - `canopyAuthGuard` admits a signed-in person and sends anyone else to Canopy's sign-in, coming back to the page they were opening.
 - `canopyAuthInterceptor` attaches `Authorization: Bearer` to requests for the origins in `apiOrigins`, refreshing the token first when it is about to expire, and to no other origin. A request that already carries `Authorization` is left as it is.

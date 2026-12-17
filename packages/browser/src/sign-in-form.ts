@@ -100,7 +100,11 @@ export type SignInScreen =
   | "finish-profile"
   | "accept-invite";
 
-/** A finished sign-in, as `onSignedIn` and the DOM event carry it. */
+/**
+ * A finished sign-in, as `onSignedIn` and the DOM event carry it. Its
+ * `recoveryCodes` is always `null`: the form shows the codes of a factor
+ * enrolled on the way, and hands them to nothing else on the page.
+ */
 export type SignedInStep = SignInStep & { status: "signed-in" };
 
 /** A sign-in held until the person answers the sign-up fields they owe. */
@@ -439,15 +443,6 @@ function openingControl(
   return undefined;
 }
 
-/** Whether `url` is a social or SSO sign-in coming back. */
-function isReturn(url: URL): boolean {
-  const params = url.searchParams;
-
-  return (
-    params.has("state") && (params.has("sso_token") || params.has("error"))
-  );
-}
-
 /**
  * Draw the sign-in form inside `element`. It reads the Environment's
  * configuration, words and stylesheet first and shows nothing until all
@@ -633,7 +628,9 @@ class SignInForm {
     const url = this.#arrivedAt;
     const token = url.searchParams.get("token");
 
-    if (isReturn(url)) {
+    // A return the client answers, but not a social account link's, which
+    // answers the page that started it.
+    if (this.#client.isReturn(url) && !url.searchParams.has("link_code")) {
       // `start()` redeems the return once, even when the app also calls it.
       const result = await this.#client.start().catch((caught: unknown) => ({
         status: "error" as const,
@@ -1517,7 +1514,12 @@ class SignInForm {
     };
   }
 
-  #signedIn(step: SignedInStep): void {
+  #signedIn(signedIn: SignedInStep): void {
+    // The form has shown any recovery codes itself: the bubbling event is
+    // heard by every script on the page, so neither it nor `onSignedIn`
+    // carries them.
+    const step: SignedInStep = { ...signedIn, recoveryCodes: null };
+
     // The sign-in screen drawn next offers no passkey from the email field
     // while this session lasts: a passkey that answers on its own would
     // sign the same person in again.
