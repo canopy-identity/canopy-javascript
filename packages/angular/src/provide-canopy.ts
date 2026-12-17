@@ -100,7 +100,7 @@ export function provideCanopy(
           (result.status === "signed-in" || result.status === "error") &&
           result.returnTo !== undefined
         ) {
-          location.replaceState(result.returnTo);
+          returnTo(location, result.returnTo);
         }
       } catch (caught) {
         if (caught instanceof CanopyConnectionError) {
@@ -113,6 +113,20 @@ export function provideCanopy(
       }
     }),
   ]);
+}
+
+/**
+ * Put the page the sign-in started on, a path on the app's own origin, in
+ * the address bar. A failure to (an address the browser refuses) leaves the
+ * page where it is: the person is signed in either way, and the app goes on
+ * starting.
+ */
+function returnTo(location: Location, page: string): void {
+  try {
+    location.replaceState(page);
+  } catch {
+    // Left where it is, as above.
+  }
 }
 
 function clientOptionsOf(

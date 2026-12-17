@@ -1,5 +1,6 @@
 import type { CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
+import { segment } from "../path.js";
 import { withConcurrency } from "../schema.js";
 import type {
   ConcurrencyOptions,
@@ -37,7 +38,7 @@ export class Assignments {
    * and the server cannot tell the two apart. If the call fails without an
    * answer, read the current assignments before retrying.
    */
-  create(
+  async create(
     input: RequestBody<"ApiAssignmentsController_assignRole">,
   ): Promise<ResponseBody<"ApiAssignmentsController_assignRole">> {
     return this.client.request("POST", "/api/v1/assignments", { body: input });
@@ -48,22 +49,22 @@ export class Assignments {
    * assignment was read with as `ifMatch`; a stale one answers 409
    * `assignment.version_mismatch` rather than overwriting a newer change.
    */
-  update(
+  async update(
     id: string,
     input: RequestBody<"ApiAssignmentsController_updateAssignment">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiAssignmentsController_updateAssignment">> {
     return this.client.request(
       "PATCH",
-      `/api/v1/assignments/${encodeURIComponent(id)}`,
+      `/api/v1/assignments/${segment(id, "id")}`,
       { body: input, ...withConcurrency(options) },
     );
   }
 
-  delete(id: string): Promise<void> {
+  async delete(id: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/assignments/${encodeURIComponent(id)}`,
+      `/api/v1/assignments/${segment(id, "id")}`,
     );
   }
 
@@ -72,7 +73,7 @@ export class Assignments {
    * the batch, so inspect `results` — a 2xx here does not mean every grant
    * succeeded.
    */
-  bulkCreate(
+  async bulkCreate(
     input: RequestBody<"ApiAssignmentsController_bulkCreate">,
   ): Promise<ResponseBody<"ApiAssignmentsController_bulkCreate">> {
     return this.client.request("POST", "/api/v1/assignments/bulk-create", {
@@ -81,7 +82,7 @@ export class Assignments {
   }
 
   /** Same partial-success contract as `bulkCreate`. */
-  bulkRemove(
+  async bulkRemove(
     input: RequestBody<"ApiAssignmentsController_bulkRemove">,
   ): Promise<ResponseBody<"ApiAssignmentsController_bulkRemove">> {
     return this.client.request("POST", "/api/v1/assignments/bulk-remove", {
@@ -90,7 +91,7 @@ export class Assignments {
   }
 
   /** Same partial-success contract as `bulkCreate`. */
-  bulkChangeRole(
+  async bulkChangeRole(
     input: RequestBody<"ApiAssignmentsController_bulkChangeRole">,
   ): Promise<ResponseBody<"ApiAssignmentsController_bulkChangeRole">> {
     return this.client.request("POST", "/api/v1/assignments/bulk-change-role", {

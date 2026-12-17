@@ -1,5 +1,6 @@
 import type { CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
+import { segment } from "../path.js";
 import { withConcurrency, withIdempotency } from "../schema.js";
 import type {
   ConcurrencyOptions,
@@ -29,17 +30,20 @@ export class Organizations {
     );
   }
 
-  get(
+  async get(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationsController_getOrganization">> {
-    return this.client.request("GET", `/api/v1/organizations/${enc(id)}`);
+    return this.client.request(
+      "GET",
+      `/api/v1/organizations/${segment(id, "id")}`,
+    );
   }
 
   /**
    * Pass an `idempotencyKey` to make a retry return the same organization
    * instead of a second one.
    */
-  create(
+  async create(
     input: RequestBody<"ApiOrganizationsController_createOrganization">,
     options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationsController_createOrganization">> {
@@ -54,15 +58,19 @@ export class Organizations {
    * read-modify-write safe — a concurrent edit answers 409 instead of being
    * silently overwritten.
    */
-  update(
+  async update(
     id: string,
     input: RequestBody<"ApiOrganizationsController_updateOrganization">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationsController_updateOrganization">> {
-    return this.client.request("PATCH", `/api/v1/organizations/${enc(id)}`, {
-      body: input,
-      ...withConcurrency(options),
-    });
+    return this.client.request(
+      "PATCH",
+      `/api/v1/organizations/${segment(id, "id")}`,
+      {
+        body: input,
+        ...withConcurrency(options),
+      },
+    );
   }
 
   /**
@@ -70,16 +78,16 @@ export class Organizations {
    * policy, connection bindings, and the tree beneath it. Member identities
    * survive.
    */
-  delete(id: string, options: ConcurrencyOptions = {}): Promise<void> {
+  async delete(id: string, options: ConcurrencyOptions = {}): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}`,
+      `/api/v1/organizations/${segment(id, "id")}`,
       withConcurrency(options),
     );
   }
 
   /** Empties the container: every organization goes, the step before switching it off. */
-  deleteAll(): Promise<void> {
+  async deleteAll(): Promise<void> {
     return this.client.request("DELETE", "/api/v1/organizations");
   }
 
@@ -91,20 +99,24 @@ export class Organizations {
   ): Paginator<OrganizationMemberItem> {
     return paginate<OrganizationMemberItem>(
       (params) =>
-        this.client.request("GET", `/api/v1/organizations/${enc(id)}/members`, {
-          query: params,
-        }),
+        this.client.request(
+          "GET",
+          `/api/v1/organizations/${segment(id, "id")}/members`,
+          {
+            query: params,
+          },
+        ),
       { ...query },
     );
   }
 
-  addMember(
+  async addMember(
     id: string,
     input: RequestBody<"ApiOrganizationsController_addMember">,
   ): Promise<ResponseBody<"ApiOrganizationsController_addMember">> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/members`,
+      `/api/v1/organizations/${segment(id, "id")}/members`,
       { body: input },
     );
   }
@@ -115,10 +127,10 @@ export class Organizations {
    * untouched. A role in the organization is changed through the
    * organization's assignment routes, not here.
    */
-  removeMember(id: string, identityId: string): Promise<void> {
+  async removeMember(id: string, identityId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}/members/${enc(identityId)}`,
+      `/api/v1/organizations/${segment(id, "id")}/members/${segment(identityId, "identityId")}`,
     );
   }
 
@@ -128,10 +140,10 @@ export class Organizations {
    * again at their next sign-in. Sessions already open are left alone. The
    * identity must be a member of the organization.
    */
-  resetMemberMfa(id: string, identityId: string): Promise<void> {
+  async resetMemberMfa(id: string, identityId: string): Promise<void> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/members/${enc(identityId)}/mfa/reset`,
+      `/api/v1/organizations/${segment(id, "id")}/members/${segment(identityId, "identityId")}/mfa/reset`,
     );
   }
 
@@ -143,9 +155,13 @@ export class Organizations {
   ): Paginator<OrganizationInviteItem> {
     return paginate<OrganizationInviteItem>(
       (params) =>
-        this.client.request("GET", `/api/v1/organizations/${enc(id)}/invites`, {
-          query: params,
-        }),
+        this.client.request(
+          "GET",
+          `/api/v1/organizations/${segment(id, "id")}/invites`,
+          {
+            query: params,
+          },
+        ),
       { ...query },
     );
   }
@@ -154,22 +170,22 @@ export class Organizations {
    * Pass an `idempotencyKey` to make a retry return the same invitation
    * instead of sending a second one.
    */
-  createInvite(
+  async createInvite(
     id: string,
     input: RequestBody<"ApiOrganizationsController_createInvite">,
     options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationsController_createInvite">> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/invites`,
+      `/api/v1/organizations/${segment(id, "id")}/invites`,
       { body: input, ...withIdempotency(options) },
     );
   }
 
-  revokeInvite(id: string, inviteId: string): Promise<void> {
+  async revokeInvite(id: string, inviteId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}/invites/${enc(inviteId)}`,
+      `/api/v1/organizations/${segment(id, "id")}/invites/${segment(inviteId, "inviteId")}`,
     );
   }
 
@@ -179,12 +195,12 @@ export class Organizations {
    * The organization's own values (null inherits), the Environment baseline
    * they tighten from, and the effective policy its members sign in under.
    */
-  getPolicy(
+  async getPolicy(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationsController_getPolicy">> {
     return this.client.request(
       "GET",
-      `/api/v1/organizations/${enc(id)}/policy`,
+      `/api/v1/organizations/${segment(id, "id")}/policy`,
     );
   }
 
@@ -194,26 +210,26 @@ export class Organizations {
    * `version` (0 until the organization sets one) for a safe
    * read-modify-write.
    */
-  updatePolicy(
+  async updatePolicy(
     id: string,
     input: RequestBody<"ApiOrganizationsController_updatePolicy">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationsController_updatePolicy">> {
     return this.client.request(
       "PATCH",
-      `/api/v1/organizations/${enc(id)}/policy`,
+      `/api/v1/organizations/${segment(id, "id")}/policy`,
       { body: input, ...withConcurrency(options) },
     );
   }
 
   // ── SSO: the organization's own identity provider ──
 
-  listSsoConnections(
+  async listSsoConnections(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationsController_listSsoConnections">> {
     return this.client.request(
       "GET",
-      `/api/v1/organizations/${enc(id)}/sso-connections`,
+      `/api/v1/organizations/${segment(id, "id")}/sso-connections`,
     );
   }
 
@@ -223,21 +239,21 @@ export class Organizations {
    * to the organization's Environment, and a connection binds to one
    * organization per Environment.
    */
-  bindSsoConnection(
+  async bindSsoConnection(
     id: string,
     input: RequestBody<"ApiOrganizationsController_bindSsoConnection">,
   ): Promise<ResponseBody<"ApiOrganizationsController_bindSsoConnection">> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/sso-connections`,
+      `/api/v1/organizations/${segment(id, "id")}/sso-connections`,
       { body: input },
     );
   }
 
-  unbindSsoConnection(id: string, connectionId: string): Promise<void> {
+  async unbindSsoConnection(id: string, connectionId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}/sso-connections/${enc(connectionId)}`,
+      `/api/v1/organizations/${segment(id, "id")}/sso-connections/${segment(connectionId, "connectionId")}`,
     );
   }
 
@@ -248,14 +264,14 @@ export class Organizations {
    * people arrive with. An empty list means directory sync is not open for
    * the organization.
    */
-  listDirectoryGrantableRoles(
+  async listDirectoryGrantableRoles(
     id: string,
   ): Promise<
     ResponseBody<"ApiOrganizationDirectoryController_listGrantableRoles">
   > {
     return this.client.request(
       "GET",
-      `/api/v1/organizations/${enc(id)}/directory/grantable-roles`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/grantable-roles`,
     );
   }
 
@@ -269,7 +285,7 @@ export class Organizations {
    * while a directory is connected. Your API key only: an organization
    * admin's token can read the list but is refused changing it.
    */
-  setDirectoryGrantableRoles(
+  async setDirectoryGrantableRoles(
     id: string,
     input: RequestBody<"ApiOrganizationDirectoryController_setGrantableRoles">,
   ): Promise<
@@ -277,7 +293,7 @@ export class Organizations {
   > {
     return this.client.request(
       "PUT",
-      `/api/v1/organizations/${enc(id)}/directory/grantable-roles`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/grantable-roles`,
       { body: input },
     );
   }
@@ -286,22 +302,22 @@ export class Organizations {
    * The organization's directory, its full SCIM base URL, and the roles it
    * may grant. `id` is null until a directory is connected.
    */
-  getDirectory(
+  async getDirectory(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_get">> {
     return this.client.request(
       "GET",
-      `/api/v1/organizations/${enc(id)}/directory`,
+      `/api/v1/organizations/${segment(id, "id")}/directory`,
     );
   }
 
   /** Connect a directory. Refused until the organization's roles are set. */
-  createDirectory(
+  async createDirectory(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_create">> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/directory`,
+      `/api/v1/organizations/${segment(id, "id")}/directory`,
     );
   }
 
@@ -309,19 +325,19 @@ export class Organizations {
    * End the connection. The people it provisioned keep their accounts and
    * their membership; what ends is the provider's ability to push.
    */
-  removeDirectory(id: string): Promise<void> {
+  async removeDirectory(id: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}/directory`,
+      `/api/v1/organizations/${segment(id, "id")}/directory`,
     );
   }
 
-  listDirectoryTokens(
+  async listDirectoryTokens(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_listTokens">> {
     return this.client.request(
       "GET",
-      `/api/v1/organizations/${enc(id)}/directory/tokens`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/tokens`,
     );
   }
 
@@ -331,14 +347,14 @@ export class Organizations {
    * `idempotencyKey` to make a retry return the same token instead of
    * minting a second one.
    */
-  mintDirectoryToken(
+  async mintDirectoryToken(
     id: string,
     input: RequestBody<"ApiOrganizationDirectoryController_mintToken"> = {},
     options: IdempotencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_mintToken">> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/directory/tokens`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/tokens`,
       { body: input, ...withIdempotency(options) },
     );
   }
@@ -349,7 +365,7 @@ export class Organizations {
    * an `idempotencyKey` to make a retry return the same replacement instead
    * of rotating twice.
    */
-  rotateDirectoryToken(
+  async rotateDirectoryToken(
     id: string,
     tokenId: string,
     input: RequestBody<"ApiOrganizationDirectoryController_rotateToken"> = {},
@@ -357,25 +373,25 @@ export class Organizations {
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_rotateToken">> {
     return this.client.request(
       "POST",
-      `/api/v1/organizations/${enc(id)}/directory/tokens/${enc(tokenId)}/rotate`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/tokens/${segment(tokenId, "tokenId")}/rotate`,
       { body: input, ...withIdempotency(options) },
     );
   }
 
-  revokeDirectoryToken(id: string, tokenId: string): Promise<void> {
+  async revokeDirectoryToken(id: string, tokenId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}/directory/tokens/${enc(tokenId)}`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/tokens/${segment(tokenId, "tokenId")}`,
     );
   }
 
   /** The organization's own provisioning events, newest first. */
-  listDirectoryActivity(
+  async listDirectoryActivity(
     id: string,
   ): Promise<ResponseBody<"ApiOrganizationDirectoryController_activity">> {
     return this.client.request(
       "GET",
-      `/api/v1/organizations/${enc(id)}/directory/activity`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/activity`,
     );
   }
 
@@ -401,7 +417,7 @@ export class Organizations {
       (params) =>
         this.client.request(
           "GET",
-          `/api/v1/organizations/${enc(id)}/staff-activity`,
+          `/api/v1/organizations/${segment(id, "id")}/staff-activity`,
           { query: params },
         ),
       { ...query },
@@ -427,7 +443,7 @@ export class Organizations {
       (params) =>
         this.client.request(
           "GET",
-          `/api/v1/organizations/${enc(id)}/directory/groups`,
+          `/api/v1/organizations/${segment(id, "id")}/directory/groups`,
           { query: params },
         ),
       { ...query },
@@ -440,7 +456,7 @@ export class Organizations {
    * `scim.role_not_grantable`. Pass `ifMatch` with the group's `version`: a
    * concurrent change then answers 409 instead of being overwritten.
    */
-  mapDirectoryGroup(
+  async mapDirectoryGroup(
     id: string,
     groupId: string,
     input: RequestBody<"ApiOrganizationDirectoryGroupsController_map">,
@@ -448,7 +464,7 @@ export class Organizations {
   ): Promise<ResponseBody<"ApiOrganizationDirectoryGroupsController_map">> {
     return this.client.request(
       "PUT",
-      `/api/v1/organizations/${enc(id)}/directory/groups/${enc(groupId)}/mapping`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/groups/${segment(groupId, "groupId")}/mapping`,
       { body: input, ...withConcurrency(options) },
     );
   }
@@ -457,14 +473,14 @@ export class Organizations {
    * Members fall back to the arrival role and stay in the organization. Pass
    * `ifMatch` with the group's `version`, as for `mapDirectoryGroup`.
    */
-  unmapDirectoryGroup(
+  async unmapDirectoryGroup(
     id: string,
     groupId: string,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiOrganizationDirectoryGroupsController_unmap">> {
     return this.client.request(
       "DELETE",
-      `/api/v1/organizations/${enc(id)}/directory/groups/${enc(groupId)}/mapping`,
+      `/api/v1/organizations/${segment(id, "id")}/directory/groups/${segment(groupId, "groupId")}/mapping`,
       withConcurrency(options),
     );
   }
@@ -490,7 +506,3 @@ export type OrganizationStaffActivityItem = ItemOf<
 >;
 
 type ItemOf<T> = T extends { items: (infer Item)[] } ? Item : never;
-
-function enc(segment: string): string {
-  return encodeURIComponent(segment);
-}

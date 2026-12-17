@@ -271,6 +271,17 @@ guard refuses it from the next read, at once when the `agent.suspended`
 webhook reaches `applyEvent`. Inside an organization that suspended the agent
 a check refuses with `staff_entry_refused`.
 
+Behind your own verifier, with no claims attached at `attachTokenAs`,
+`CanopyGuard` still recognises a delegated token: it decodes, without
+verifying, the payload of the request's `Authorization: Bearer` token. On a
+route without `@AllowDelegatedTokens()` it refuses the request `403` with
+reason `acting_agent_not_granted`; on one with it, it asks about the agent in
+`act.sub` beside the person, as above. Decoding is safe because it can only
+narrow the answer. Any other token, or one that does not decode, changes
+nothing. A token that does not arrive as an `Authorization: Bearer` header (a
+cookie, say) is not read this way: attach the claims your verifier checked at
+`request.canopyToken` (or `attachTokenAs`).
+
 A rejected token is a 401 whatever the detail, with the specific code left on
 `error.cause` for your logs rather than handed to the caller — who has no use
 for the difference and should not be told which check failed. The exception is
@@ -284,7 +295,13 @@ Passport, and quietly overwriting it would be somebody's difficult afternoon.
 Use `attachTokenAs` to put them elsewhere.
 
 Skip this guard entirely if you already run Passport or your own JWT
-middleware. It is additive; nothing else in the package depends on it.
+middleware. It is additive; nothing else in the package depends on it. Without
+it, `CanopyGuard` reads the bearer token's payload on its own to find an AI
+agent acting for the person, so a delegated token is refused on a route
+without `@AllowDelegatedTokens()` and asks about the agent on one with it. An
+application whose token does not arrive as an `Authorization: Bearer` header
+(a cookie, say) attaches the claims it verified at `request.canopyToken` (or
+`attachTokenAs`) so the guard sees a delegated token for what it is.
 
 ## The client
 
@@ -395,8 +412,10 @@ Every `403` above reaches them, with the reason that says which it was:
 
 - no identity resolves: `identity_missing`, with an empty `identity_id`
 - a `node` check with no node: `node_missing`
+- a `node` check at a node Canopy does not have (outside the Environment, deleted, or an id edited in the URL): `node_unknown`, logged as no error
 - an `org` check with no organization: `org_missing`
 - Canopy has never heard of the identity: `identity_unknown`; of the agent acting for it on a delegated token: `acting_agent_not_granted`
+- a delegated token, read off the bearer header behind your own verifier, on a route without `@AllowDelegatedTokens()`: `acting_agent_not_granted`
 - a refusal on the grants and the hierarchy: `permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`, `acting_agent_not_granted`, `denied` with the deny that refused in `deny_id`, the same id the API names for it, or `staff_entry_refused` with the organization that refuses staff in `organization_id`, the id the API's `403` carries in `error.data.organization_id`
 
 The query carries what was known at that point: the permission and the scope always, the identity and the node once they resolved. `deny_id` is null on every refusal but `denied`, and `organization_id` on every refusal but `staff_entry_refused`.
@@ -442,9 +461,12 @@ permission keys listed on it:
 
 Miss one and Canopy refuses that read `403 authorization.denied`, so every
 guarded route that needs it answers `500`: the key is misconfigured, and no
-request passes until it is fixed. A node the hierarchy does not contain (one
-outside this Environment, or created since the hierarchy was last read) makes a
-node-scoped check undecidable, so the guard raises rather than denying.
+request passes until it is fixed. A node the request names that the hierarchy
+does not contain is read for once more, so one created moments ago is found;
+still missing (outside this Environment, deleted, or an id edited in the URL),
+the guard answers `403` with reason `node_unknown` and logs no error. A node a
+grant names that the hierarchy does not contain, even read again, makes the
+check undecidable, so the guard answers `500` rather than denying.
 
 `app_wide` checks never consult the hierarchy, so they need no `hierarchy.view`.
 

@@ -155,7 +155,7 @@ async function finishProfile(
 **Provider**
 
 - `<CanopyProvider>` takes the browser client's options, or `client={...}` with one you created to share with code outside React. It finishes a sign-in Canopy has just answered, or resumes the session silently, once (StrictMode's second run is shared). `resume={false}` never sends a visitor to Canopy, for public pages.
-- `onRedirectCallback={(returnTo) => navigate(returnTo, { replace: true })}` sends your router to the page the sign-in started on. Without it the provider replaces the address through `history`, which a router does not see.
+- `onRedirectCallback={(returnTo) => navigate(returnTo, { replace: true })}` sends your router to the page the sign-in started on. `returnTo` is always a path on your app's origin: an address on another origin comes back as `/`. Without it the provider replaces the address through `history`, which a router does not see. If `history` refuses the address, the page stays where it is and the app goes on; what `onRedirectCallback` throws reaches the nearest error boundary.
 - During server rendering the provider does nothing; the client starts in an effect.
 
 **Hooks**

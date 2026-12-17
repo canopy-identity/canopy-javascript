@@ -10,6 +10,7 @@ import {
   invalidationFor,
 } from "./invalidation.js";
 import { paginate, type PageParams } from "./pagination.js";
+import { segment } from "./path.js";
 import type { ResponseBody } from "./schema.js";
 
 /**
@@ -91,6 +92,15 @@ const MAX_PAGES = 10_000;
  */
 const MAX_TREE_WALKS = 3;
 
+/**
+ * The least time between two reads of the hierarchy caused by a node it does
+ * not contain. A caller names such a node by editing an id in a URL, so
+ * without a floor every made-up id would cost a read of the whole hierarchy;
+ * with it, any number of them cost one read per five seconds, while a node
+ * created moments ago is still found within seconds.
+ */
+const UNKNOWN_NODE_REREAD_MS = 5_000;
+
 /** The change feed `replayChanges` reads. */
 const CHANGES_PATH = "/api/v1/changes";
 
@@ -110,6 +120,10 @@ const CHANGES_PAGE_SIZE = 200;
  * - `node_missing`: a `node` check named no node, which is a denial rather
  *   than an error, because a request whose subject cannot be established
  *   must not pass.
+ * - `node_unknown`: a `node` check named a node the hierarchy does not
+ *   contain, read again to be sure: one outside this Environment, deleted,
+ *   or made up. A caller can name any id, so this is a refusal rather than
+ *   an error.
  * - `denied`: a deny refuses the permission, at the node or above it, or,
  *   for `app_wide`, over every grant in effect. No grant beneath a deny
  *   undoes it. In the API's order: an identity's or an AI agent's deny
@@ -121,6 +135,8 @@ const CHANGES_PAGE_SIZE = 200;
  *   AI agent acting for it (`acting_agent_id`) does not, or its roles are
  *   not in effect (suspended as a whole or in the Environment, or not a
  *   member of it). A delegated token reaches only what both hold.
+ *   `@canopy-io/nestjs` also reports it for a delegated token on a route
+ *   that does not admit one.
  * - `staff_entry_refused`: the node is inside an organization that refuses
  *   staff, and only a grant at the Environment root would have allowed the
  *   check. Inside such an organization only grants at the organization or
@@ -150,6 +166,7 @@ export type LocalDenialReason =
   | "expired"
   | "not_yet_effective"
   | "node_missing"
+  | "node_unknown"
   | "denied"
   | "acting_agent_not_granted"
   | "staff_entry_refused"
@@ -468,7 +485,7 @@ const GRANTS_PATH = (type: PrincipalType, id: string): string => {
     agent: "agents",
   }[type];
 
-  return `/api/v1/${collection}/${encodeURIComponent(id)}/grants`;
+  return `/api/v1/${collection}/${segment(id)}/grants`;
 };
 
 /** The cache key: the kind and the id, so two kinds sharing an id never collide. */
@@ -492,6 +509,12 @@ function nextWindowEdge(holdings: Holdings, now: number): number {
 
   return edge;
 }
+
+/**
+ * A check named a node the hierarchy does not contain. Internal: a check
+ * answers it as the refusal `node_unknown`, and it never leaves this module.
+ */
+class UnknownNode extends Error {}
 
 /** An allow, built per check, since the caller and the hooks each hold it. */
 function allow(): LocalDecision {
@@ -664,6 +687,9 @@ export class LocalAuthorizer {
   private readonly pendingGrants = new Map<string, Promise<Holdings>>();
   private pendingTree: Promise<TreeEntry> | undefined;
 
+  /** When the hierarchy was last asked for, by this clock, for the re-read floor. */
+  private treeReadAt = Number.NEGATIVE_INFINITY;
+
   /**
    * Bumped by every full invalidation. A hierarchy read that began before
    * the bump answers the caller that was waiting on it but is not kept, so
@@ -805,8 +831,8 @@ export class LocalAuthorizer {
    * excluded.
    *
    * Reads the tree, since minimality and `envWide` are questions about it; a
-   * root the readable hierarchy does not contain raises
-   * `authorizer.hierarchy_incomplete`, as a check at such a node does.
+   * granted node the hierarchy does not contain once read again raises
+   * `authorizer.hierarchy_incomplete`.
    */
   async grantRoots(
     identityId: string,
@@ -842,7 +868,10 @@ export class LocalAuthorizer {
     }
 
     const denied = holdings.denies.get(permission);
-    const { parents } = await this.treeEntry();
+    const { parents } = await this.treeContaining([
+      ...granted,
+      ...(denied?.keys() ?? []),
+    ]);
     const standing = new Map<string, string[]>();
 
     let rootGrant: string | null = null;
@@ -1010,9 +1039,11 @@ export class LocalAuthorizer {
    * check the node the action writes to, with `evaluate`. No `scope` value
    * asks this question, on purpose.
    *
-   * Computed from the same cached grant roots and tree a check uses. A grant
-   * or a subtree root the readable hierarchy does not contain raises
-   * `authorizer.hierarchy_incomplete`, as a check at such a node does.
+   * Computed from the same cached grant roots and tree a check uses. A
+   * subtree root the hierarchy does not contain, read again to be sure, holds
+   * nothing (`held: false`), as a check there is refused `node_unknown`; a
+   * grant the readable hierarchy does not contain raises
+   * `authorizer.hierarchy_incomplete`.
    */
   async holdsAnywhereUnder(
     identityId: string,
@@ -1024,10 +1055,10 @@ export class LocalAuthorizer {
       identityId,
       subject.principalType ?? "identity",
     );
-    const { parents } = await this.treeEntry();
+    const { parents } = await this.treeContaining([subtreeRootId]);
 
     if (!parents.has(subtreeRootId)) {
-      throw this.hierarchyIncomplete(subtreeRootId);
+      return { held: false, roots: [], excludedRoots: [] };
     }
 
     const above = this.lineage(parents, subtreeRootId);
@@ -1149,7 +1180,8 @@ export class LocalAuthorizer {
    * the Environment root would give inside an organization that refuses
    * staff: the list a screen renders
    * its controls from, answered from the same cached grant roots and tree a
-   * check uses.
+   * check uses. A node the hierarchy does not contain, read again to be sure,
+   * holds nothing.
    */
   async permissionsAt(
     identityId: string,
@@ -1179,7 +1211,13 @@ export class LocalAuthorizer {
     const answers = new Map<string, string[]>();
 
     for (const nodeId of new Set(nodeIds)) {
-      const path = await this.lineageOf(nodeId);
+      const path = await this.callerLineageOf(nodeId);
+
+      if (path === null) {
+        answers.set(nodeId, []);
+        continue;
+      }
+
       const held: string[] = [];
       // Inside an organization refusing staff, the root's grants count for nothing.
       const shut =
@@ -1241,7 +1279,25 @@ export class LocalAuthorizer {
       : refusal("acting_agent_not_granted");
   }
 
+  /**
+   * {@link decideOn}, with a node the caller named that the hierarchy does
+   * not contain answered as the refusal it is.
+   */
   private async decideFor(
+    query: LocalAuthorizationQuery,
+  ): Promise<LocalDecision> {
+    try {
+      return await this.decideOn(query);
+    } catch (error) {
+      if (error instanceof UnknownNode) {
+        return refusal("node_unknown");
+      }
+
+      throw error;
+    }
+  }
+
+  private async decideOn(
     query: LocalAuthorizationQuery,
   ): Promise<LocalDecision> {
     const now = this.now();
@@ -1289,7 +1345,7 @@ export class LocalAuthorizer {
     if (!grantsFirst) {
       // No grant beneath a deny undoes it.
       const denyId = denied
-        ? denyOn(denied, await this.lineageOf(query.node_id))
+        ? denyOn(denied, await this.namedLineageOf(query.node_id))
         : null;
 
       if (denyId !== null) {
@@ -1315,7 +1371,7 @@ export class LocalAuthorizer {
       return granted;
     }
 
-    const denyId = denyOn(denied, await this.lineageOf(query.node_id));
+    const denyId = denyOn(denied, await this.namedLineageOf(query.node_id));
 
     return denyId === null ? granted : refusal("denied", denyId);
   }
@@ -1338,7 +1394,7 @@ export class LocalAuthorizer {
       return granted;
     }
 
-    const path = await this.lineageOf(nodeId);
+    const path = await this.namedLineageOf(nodeId);
     const organization = refusingOn(refused, path);
 
     if (organization === null) {
@@ -1374,7 +1430,7 @@ export class LocalAuthorizer {
       return allow();
     }
 
-    const path = await this.lineageOf(nodeId);
+    const path = await this.namedLineageOf(nodeId);
     const reachable = held.filter((window) => path.has(window.node));
 
     if (reachable.some((window) => inEffect(window, now))) {
@@ -1590,24 +1646,60 @@ export class LocalAuthorizer {
     }
   }
 
-  /** The node and its ancestors, from the tree this client can read. */
+  /**
+   * The lineage of a node a grant or a deny names, from the tree this client
+   * can read.
+   *
+   * The hierarchy held has to contain the node. A credential without
+   * `hierarchy.view` is refused the read with a `403`, which rejects the
+   * check before it reaches here. A node created since the tree was read is
+   * found by reading it again. One still missing after that is Canopy's own
+   * data disagreeing with itself: walking off the end of the map would answer
+   * as if the node had no ancestors, a silent false-deny on every route that
+   * grant should open, so it is raised rather than answered.
+   */
   private async lineageOf(nodeId: string): Promise<Set<string>> {
-    const { parents } = await this.treeEntry();
+    const { parents } = await this.treeContaining([nodeId]);
 
-    // The hierarchy we hold has to actually contain the node being asked
-    // about. A credential without `hierarchy.view` is refused the read with a
-    // `403`, which rejects the check before it reaches here; a node outside
-    // this Environment, or created since the tree was read, is simply not in
-    // the map. Walking off the end of the map would answer as if the node had
-    // no ancestors, which reads as "this identity lacks the permission here"
-    // when the truth is that we cannot see far enough to say.
-    //
-    // Denying would be a silent, total false-deny on every node-scoped route.
-    // Undecidable is not denied, so this is raised rather than answered.
     if (!parents.has(nodeId)) {
       throw this.hierarchyIncomplete(nodeId);
     }
 
+    return this.walk(parents, nodeId);
+  }
+
+  /**
+   * The lineage of a node the caller named, or null when the hierarchy does
+   * not contain it once read again.
+   *
+   * A caller can name any id, so a node Canopy does not have (outside this
+   * Environment, deleted, or made up) is a refusal, not an error: raising
+   * one would let anyone signed in fill the application's error log with
+   * `500`s by editing a URL. A node created since the tree was read is found
+   * by the re-read, so it is not refused for being new.
+   */
+  private async callerLineageOf(nodeId: string): Promise<Set<string> | null> {
+    const { parents } = await this.treeContaining([nodeId]);
+
+    return parents.has(nodeId) ? this.walk(parents, nodeId) : null;
+  }
+
+  /** {@link callerLineageOf} inside a check, which answers `node_unknown`. */
+  private async namedLineageOf(nodeId: string): Promise<Set<string>> {
+    const path = await this.callerLineageOf(nodeId);
+
+    if (path === null) {
+      throw new UnknownNode();
+    }
+
+    return path;
+  }
+
+  /** The node and its ancestors, nearest first, from a map that holds it. */
+  private walk(
+    parents: Map<string, string | null>,
+    nodeId: string,
+  ): Set<string> {
     const path = new Set<string>([nodeId]);
     let current = parents.get(nodeId);
     let depth = 0;
@@ -1624,8 +1716,7 @@ export class LocalAuthorizer {
   private hierarchyIncomplete(nodeId: string): CanopyAuthorizerError {
     return new CanopyAuthorizerError(
       "authorizer.hierarchy_incomplete",
-      `The hierarchy this client can read does not contain node "${nodeId}", so authorization at that node cannot be decided. ` +
-        "The node is not in this Environment's hierarchy, or was created since the hierarchy was last read.",
+      `A grant or a deny names node "${nodeId}", which the hierarchy this client can read does not contain, even read again, so authorization through it cannot be decided.`,
     );
   }
 
@@ -1858,14 +1949,42 @@ export class LocalAuthorizer {
     return holdings;
   }
 
-  private async treeEntry(): Promise<TreeEntry> {
-    if (this.tree && this.tree.expiresAt > this.now()) {
+  /**
+   * The tree, read again once when it lacks one of `nodeIds`: the read in
+   * flight is shared, and none is started within
+   * {@link UNKNOWN_NODE_REREAD_MS} of the last. A failed read rejects.
+   */
+  private async treeContaining(nodeIds: Iterable<string>): Promise<TreeEntry> {
+    const entry = await this.treeEntry();
+
+    for (const nodeId of nodeIds) {
+      if (!entry.parents.has(nodeId)) {
+        return this.treeEntry(true);
+      }
+    }
+
+    return entry;
+  }
+
+  private async treeEntry(again = false): Promise<TreeEntry> {
+    const now = this.now();
+
+    // Asked again for a missing node, the tree read within the floor is the
+    // answer, even with a `ttlMs` so short it has already expired.
+    if (
+      this.tree &&
+      (again
+        ? now - this.treeReadAt < UNKNOWN_NODE_REREAD_MS
+        : this.tree.expiresAt > now)
+    ) {
       return this.tree;
     }
 
     if (this.pendingTree) {
       return this.pendingTree;
     }
+
+    this.treeReadAt = now;
 
     const read: Promise<TreeEntry> = this.fetchTree().finally(() => {
       if (this.pendingTree === read) {

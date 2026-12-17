@@ -4222,7 +4222,7 @@ describe("a return this browser did not start", () => {
     const h = harness();
 
     const result = await h.client.start({
-      url: "https://app.acme.test/return?error=access_denied&state=forged",
+      url: "https://app.acme.test/return?sso_token=stolen&state=forged",
     });
 
     expect(result).toMatchObject({
@@ -4520,5 +4520,167 @@ describe("sign-up fields", () => {
       first_name: "Ada",
       profile: { team: "Ops" },
     });
+  });
+});
+
+describe("returnTo on a social or SSO return", () => {
+  const RETURN_URL = "https://app.acme.test/return";
+
+  async function returned(
+    returnTo: string,
+    answer: Record<string, string> = { sso_token: "sso-1" },
+  ) {
+    const h = harness({ "sso/authenticate": () => h.session() });
+
+    h.client.signInWithSocial("google", { returnUrl: RETURN_URL, returnTo });
+
+    const state = new URL(h.navigations[0] as string).searchParams.get(
+      "state",
+    ) as string;
+    const stored = [...h.storage.items.values()].map(
+      (raw) => (JSON.parse(raw) as { returnTo?: string }).returnTo,
+    );
+    const url = new URL(RETURN_URL);
+
+    url.search = new URLSearchParams({ ...answer, state }).toString();
+
+    const result = await h.client.handleRedirect(url.toString());
+
+    return { stored, result };
+  }
+
+  it.each([
+    "//evil.example/x",
+    "/\\evil.example",
+    "/\t/evil.example",
+    "https://other.example/x",
+    "javascript:alert(1)",
+  ])("stores and hands back / for %j", async (returnTo) => {
+    const signedIn = await returned(returnTo);
+    const refused = await returned(returnTo, { error: "access_denied" });
+
+    expect(signedIn.stored).toEqual(["/"]);
+    expect(signedIn.result).toMatchObject({
+      status: "signed-in",
+      returnTo: "/",
+    });
+    expect(refused.result).toMatchObject({ status: "error", returnTo: "/" });
+  });
+
+  it("turns an address on the return page's origin into its path", async () => {
+    const { result } = await returned("https://app.acme.test/reports?tab=2#x");
+
+    expect(result).toMatchObject({ returnTo: "/reports?tab=2#x" });
+  });
+
+  it("keeps an ordinary path with its query and hash", async () => {
+    const { result } = await returned("/reports/42?tab=2#notes");
+
+    expect(result).toMatchObject({ returnTo: "/reports/42?tab=2#notes" });
+  });
+
+  it("hands back a path even when storage held another origin's address", async () => {
+    const h = harness({ "sso/authenticate": () => h.session() });
+
+    h.client.signInWithSso({
+      connectionId: "conn-1",
+      type: "saml",
+      returnUrl: RETURN_URL,
+    });
+
+    const state = new URL(h.navigations[0] as string).searchParams.get(
+      "state",
+    ) as string;
+    const [key] = [...h.storage.items.keys()];
+
+    h.storage.items.set(
+      key as string,
+      JSON.stringify({ returnTo: "//evil.example/x" }),
+    );
+
+    const result = await h.client.handleRedirect(
+      `${RETURN_URL}?sso_token=sso-1&state=${state}`,
+    );
+
+    expect(result).toMatchObject({ status: "signed-in", returnTo: "/" });
+  });
+});
+
+describe("another OAuth provider's refusal", () => {
+  const SLACK =
+    "https://app.acme.test/integrations/slack?error=access_denied&state=s-1";
+
+  it("is left in the address, and start() restores the session as on any page", async () => {
+    const h = harness();
+    const result = await h.client.start({ url: SLACK });
+
+    expect(result).toMatchObject({ status: "signed-in", returnTo: undefined });
+    expect(h.routesCalled()).toEqual(["refresh"]);
+    expect(h.replaced).toEqual([]);
+  });
+
+  it("is not finished by handleRedirect()", async () => {
+    const h = harness();
+
+    expect(await h.client.handleRedirect(SLACK)).toEqual({
+      status: "signed-out",
+    });
+    expect(h.replaced).toEqual([]);
+    expect(h.calls).toHaveLength(0);
+  });
+
+  it("leaves the request it would have answered in storage", async () => {
+    const h = harness();
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/return",
+    });
+
+    const held = [...h.storage.items.keys()];
+
+    await h.client.handleRedirect(SLACK);
+
+    expect([...h.storage.items.keys()]).toEqual(held);
+  });
+});
+
+describe("isReturn", () => {
+  it("takes an error as Canopy's only with a state this browser holds a request for", () => {
+    const h = harness();
+
+    h.client.signInWithSocial("google", {
+      returnUrl: "https://app.acme.test/return",
+    });
+
+    const state = new URL(h.navigations[0] as string).searchParams.get(
+      "state",
+    ) as string;
+
+    expect(
+      h.client.isReturn(
+        `https://app.acme.test/return?error=access_denied&state=${state}`,
+      ),
+    ).toBe(true);
+    expect(
+      h.client.isReturn(
+        "https://app.acme.test/return?error=access_denied&state=other",
+      ),
+    ).toBe(false);
+    expect(h.storage.items.size).toBe(1);
+  });
+
+  it("takes Canopy's own parameters with any state", () => {
+    const h = harness();
+
+    expect(
+      h.client.isReturn("https://app.acme.test/return?sso_token=t&state=x"),
+    ).toBe(true);
+    expect(
+      h.client.isReturn("https://app.acme.test/account?link_code=c&state=x"),
+    ).toBe(true);
+    expect(h.client.isReturn("https://app.acme.test/return?state=x")).toBe(
+      false,
+    );
+    expect(h.client.isReturn(new URL("https://app.acme.test/"))).toBe(false);
   });
 });

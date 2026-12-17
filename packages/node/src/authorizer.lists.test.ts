@@ -545,16 +545,11 @@ describe("LocalAuthorizer — whether a permission is held under a node", () => 
     ).toEqual({ held: false, roots: [], excludedRoots: [] });
   });
 
-  it("refuses a subtree root the readable hierarchy does not contain", async () => {
+  it("holds nothing under a subtree root the hierarchy does not contain", async () => {
     const { authorizer } = makeAuthorizer([VIEW_AT_ENGINEERING]);
 
-    const error = await authorizer
-      .holdsAnywhereUnder("id-1", "reports.view", "elsewhere")
-      .catch((e: unknown) => e);
-
-    expect(isCanopyAuthorizerError(error)).toBe(true);
-    expect((error as { code: string }).code).toBe(
-      "authorizer.hierarchy_incomplete",
-    );
+    expect(
+      await authorizer.holdsAnywhereUnder("id-1", "reports.view", "elsewhere"),
+    ).toEqual({ held: false, roots: [], excludedRoots: [] });
   });
 });

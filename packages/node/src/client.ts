@@ -4,6 +4,8 @@ import {
   type CanopyErrorBody,
 } from "./errors.js";
 import { hostedOrigin } from "./origin.js";
+import { assertPlainPath } from "./path.js";
+import { isRedirect, NO_REDIRECTS, redirectMessage } from "./redirect.js";
 import { withoutTrailingSlashes } from "./strings.js";
 
 /**
@@ -236,8 +238,11 @@ export class CanopyClient {
   private readonly timeoutMs: number;
   private readonly maxRetries: number;
   private readonly maxBackoffMs: number;
-  private readonly authHeaders: Record<string, string>;
-  private readonly extraHeaders: Record<string, string>;
+  // ES private, not TypeScript's `private`: neither `JSON.stringify` nor
+  // `util.inspect` reads them, so logging a client never prints its
+  // credential or a header that may carry one.
+  readonly #authHeaders: Record<string, string>;
+  readonly #extraHeaders: Record<string, string>;
   private readonly environmentId: string | undefined;
   private readonly fetchImpl: typeof globalThis.fetch;
 
@@ -252,7 +257,7 @@ export class CanopyClient {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.maxBackoffMs = options.maxBackoffMs ?? DEFAULT_MAX_BACKOFF_MS;
-    this.extraHeaders = options.headers ?? {};
+    this.#extraHeaders = options.headers ?? {};
     this.environmentId = options.environmentId;
     this.fetchImpl = options.fetch ?? globalThis.fetch;
 
@@ -262,7 +267,7 @@ export class CanopyClient {
       );
     }
 
-    this.authHeaders = options.apiKey
+    this.#authHeaders = options.apiKey
       ? { "X-API-Key": options.apiKey }
       : { Authorization: `Bearer ${options.accessToken ?? ""}` };
   }
@@ -371,6 +376,14 @@ export class CanopyClient {
       try {
         const response = await this.send(upper, url, options);
 
+        if (isRedirect(response)) {
+          throw new CanopyConnectionError(
+            redirectMessage(`${upper} ${path}`, url, response, "baseUrl"),
+            { method: upper, path },
+            { redirected: true },
+          );
+        }
+
         if (this.shouldRetry(response.status, retryable, attempt, maxRetries)) {
           lastError = await this.toError(response, upper, path);
           continue;
@@ -397,8 +410,12 @@ export class CanopyClient {
         return response;
       } catch (error) {
         // A typed API error is the server's answer, not a transport problem —
-        // it is never retried here, only by the branch above.
-        if (error instanceof CanopyError) {
+        // it is never retried here, only by the branch above. A redirect is a
+        // misconfiguration that no retry changes.
+        if (
+          error instanceof CanopyError ||
+          (error instanceof CanopyConnectionError && error.redirected)
+        ) {
           throw error;
         }
 
@@ -477,7 +494,7 @@ export class CanopyClient {
 
     const headers: Record<string, string> = {
       Accept: "application/json",
-      ...this.extraHeaders,
+      ...this.#extraHeaders,
     };
 
     if (options.body !== undefined) {
@@ -495,12 +512,17 @@ export class CanopyClient {
 
     // Per-request headers beat the client-wide defaults, but the credential is
     // applied last so no call site can accidentally send a different one.
-    Object.assign(headers, options.headers, this.authHeaders);
+    Object.assign(headers, options.headers, this.#authHeaders);
 
     // Built conditionally rather than passing `body: undefined`, which
     // `exactOptionalPropertyTypes` rejects and which some runtimes treat as a
     // body on GET.
-    const init: RequestInit = { method, headers, signal: controller.signal };
+    const init: RequestInit = {
+      method,
+      headers,
+      signal: controller.signal,
+      ...NO_REDIRECTS,
+    };
 
     if (options.body !== undefined) {
       init.body = JSON.stringify(options.body);
@@ -517,11 +539,25 @@ export class CanopyClient {
     }
   }
 
+  /**
+   * The request's address, refused with a `TypeError` unless it is a plain
+   * path on Canopy's own origin: a path such as `//elsewhere.example/x` would
+   * otherwise carry the credential to another host, and a dot or empty
+   * segment would reach a different route than the one named.
+   */
   private buildUrl(path: string, query: RequestOptions["query"]): string {
-    const url = new URL(
-      path.startsWith("/") ? path : `/${path}`,
-      `${this.baseUrl}/`,
-    );
+    const absolute = path.startsWith("/") ? path : `/${path}`;
+
+    assertPlainPath(absolute);
+
+    const base = new URL(`${this.baseUrl}/`);
+    const url = new URL(absolute, base);
+
+    if (url.origin !== base.origin) {
+      throw new TypeError(
+        `${JSON.stringify(path)} is not a path on ${base.origin}.`,
+      );
+    }
 
     for (const [key, value] of Object.entries(query ?? {})) {
       // Absent and null are both "no filter" — sending `?take=null` would be

@@ -1,6 +1,7 @@
 import type { LocalAuthorizationQuery } from "./authorizer.js";
 import { CanopyTokenError } from "./errors.js";
 import { hostedOrigin } from "./origin.js";
+import { isRedirect, NO_REDIRECTS, redirectMessage } from "./redirect.js";
 import { withoutTrailingSlashes } from "./strings.js";
 
 /**
@@ -576,6 +577,11 @@ export class TokenVerifier {
   private lastFetchAttemptAt = 0;
   /** Whether the latest read of the key set failed, for an unknown `kid`. */
   private lastFetchFailed = false;
+  /**
+   * The latest read's redirect, kept so a verification turned away while
+   * backing off reports the misconfiguration rather than an outage.
+   */
+  private lastRedirect: CanopyTokenError | undefined;
   /** In-flight fetch, so a burst of requests triggers one call, not N. */
   private inFlight: Promise<void> | null = null;
 
@@ -932,6 +938,10 @@ export class TokenVerifier {
         // Backing off with nothing cached: say so, rather than falling through
         // to `key_not_found`, which would claim the key set was read and
         // lacked this `kid`.
+        if (this.lastRedirect) {
+          throw this.lastRedirect;
+        }
+
         throw new CanopyTokenError(
           "token.jwks_unavailable",
           `Signing keys at ${this.jwksUri} are unavailable; backing off before retrying.`,
@@ -1010,8 +1020,14 @@ export class TokenVerifier {
     try {
       await this.readKeys();
       this.lastFetchFailed = false;
+      this.lastRedirect = undefined;
     } catch (error) {
       this.lastFetchFailed = true;
+      this.lastRedirect =
+        error instanceof CanopyTokenError &&
+        error.code === "token.jwks_redirected"
+          ? error
+          : undefined;
       throw error;
     }
   }
@@ -1032,6 +1048,7 @@ export class TokenVerifier {
       response = await this.fetchImpl(this.jwksUri, {
         headers: { accept: "application/json" },
         signal: controller.signal,
+        ...NO_REDIRECTS,
       });
     } catch (cause) {
       throw new CanopyTokenError(
@@ -1041,6 +1058,18 @@ export class TokenVerifier {
       );
     } finally {
       clearTimeout(timer);
+    }
+
+    if (isRedirect(response)) {
+      throw new CanopyTokenError(
+        "token.jwks_redirected",
+        redirectMessage(
+          `Signing keys at ${this.jwksUri}`,
+          this.jwksUri,
+          response,
+          "issuer (or jwksUri)",
+        ),
+      );
     }
 
     if (!response.ok) {

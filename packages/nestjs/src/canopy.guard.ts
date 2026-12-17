@@ -22,9 +22,11 @@ import {
   type RequestBody,
 } from "@canopy-io/node";
 
+import { readBearerToken, unverifiedClaims } from "./bearer.js";
 import type { CanopyModuleOptions } from "./options.js";
 import type { PermissionRequirement } from "./require-permission.decorator.js";
 import {
+  CANOPY_ALLOW_DELEGATED_TOKENS,
   CANOPY_AUTHORIZER,
   CANOPY_OPTIONS,
   CANOPY_PERMISSION,
@@ -157,7 +159,22 @@ export class CanopyGuard implements CanActivate {
       );
     }
 
-    const subject = this.subjectOf(request, identityId);
+    const actingAgentId = this.actingAgentOf(request, context);
+
+    if (actingAgentId === NOT_ADMITTED) {
+      throw this.refuse(
+        {
+          identity_id: identityId,
+          permission: requirement.permission,
+          scope: requirement.scope === "app_wide" ? "app_wide" : "node",
+        },
+        "acting_agent_not_granted",
+        started,
+        "An AI agent acting for a person is not admitted on this route. Mark it with @AllowDelegatedTokens() to admit one.",
+      );
+    }
+
+    const subject = this.subjectOf(request, identityId, actingAgentId);
     const question = this.buildQuery(requirement, request);
 
     if ("refused" in question) {
@@ -191,12 +208,12 @@ export class CanopyGuard implements CanActivate {
   private subjectOf(
     request: unknown,
     identityId: string,
+    actingAgentId: string | undefined,
   ): Pick<
     LocalAuthorizationQuery,
     "identity_id" | "principal_type" | "acting_agent_id"
   > {
     const principalType = this.principalTypeOf(request);
-    const actingAgentId = this.actingAgentOf(request);
 
     return {
       identity_id: identityId,
@@ -412,24 +429,53 @@ export class CanopyGuard implements CanActivate {
   }
 
   /**
-   * The AI agent acting for the identity, when the verified token is
-   * `delegated`: its `act.sub`, so the check asks both. An empty string for a
-   * delegated token naming no agent, which the authorizer refuses; the
-   * verifier refuses such a token first, so this is the second lock.
+   * The AI agent acting for the identity, when the token is `delegated`: its
+   * `act.sub`, so the check asks both. An empty string for a delegated token
+   * naming no agent, which the authorizer refuses; the verifier refuses such
+   * a token first, so this is the second lock.
+   *
+   * Read off the claims `CanopyTokenGuard` attached. With none attached, the
+   * application verifies tokens itself (Passport, its own middleware), so the
+   * bearer token's payload is decoded, not verified. That is safe because it
+   * can only narrow the answer: a delegated token is refused on a route
+   * without `@AllowDelegatedTokens()` ({@link NOT_ADMITTED}), and on one with
+   * it the agent must hold the permission as well as the person. Any other
+   * token, one that does not decode, or none, changes nothing.
    */
-  private actingAgentOf(request: unknown): string | undefined {
+  private actingAgentOf(
+    request: unknown,
+    context: ExecutionContext,
+  ): string | typeof NOT_ADMITTED | undefined {
     const attachedAs = this.options.attachTokenAs ?? "canopyToken";
-    const claims = (request as Record<string, unknown> | null | undefined)?.[
+    const attached = (request as Record<string, unknown> | null | undefined)?.[
       attachedAs
-    ] as { type?: unknown; act?: { sub?: unknown } } | undefined;
+    ];
 
-    if (claims?.type !== "delegated") {
+    if (attached !== undefined && attached !== null) {
+      return delegatedAgent(attached);
+    }
+
+    const headers = (
+      request as
+        | { headers?: Record<string, string | string[] | undefined> }
+        | null
+        | undefined
+    )?.headers;
+    const token = readBearerToken(headers?.["authorization"]);
+    const claims = token === null ? null : unverifiedClaims(token);
+    const agent = claims === null ? undefined : delegatedAgent(claims);
+
+    if (agent === undefined) {
       return undefined;
     }
 
-    const sub = claims.act?.sub;
+    const admitted =
+      this.reflector.getAllAndOverride<boolean | undefined>(
+        CANOPY_ALLOW_DELEGATED_TOKENS,
+        [context.getHandler(), context.getClass()],
+      ) === true;
 
-    return typeof sub === "string" ? sub : "";
+    return admitted ? agent : NOT_ADMITTED;
   }
 
   /** A staff token (`org_scope: "all"`), read off the verified claims only. */
@@ -463,6 +509,25 @@ export class CanopyGuard implements CanActivate {
 
     return typeof orgId === "string" && orgId !== "" ? orgId : undefined;
   }
+}
+
+/** A delegated token on a route without `@AllowDelegatedTokens()`. */
+const NOT_ADMITTED = Symbol("not admitted");
+
+/**
+ * The agent a delegated token's claims name: `act.sub`, an empty string
+ * when it names none, and undefined for any other token.
+ */
+function delegatedAgent(claims: unknown): string | undefined {
+  const token = claims as { type?: unknown; act?: { sub?: unknown } };
+
+  if (token.type !== "delegated") {
+    return undefined;
+  }
+
+  const sub = token.act?.sub;
+
+  return typeof sub === "string" ? sub : "";
 }
 
 /**

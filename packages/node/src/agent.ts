@@ -4,6 +4,7 @@ import {
   type CanopyErrorBody,
 } from "./errors.js";
 import { hostedOrigin } from "./origin.js";
+import { isRedirect, NO_REDIRECTS, redirectMessage } from "./redirect.js";
 import { withoutTrailingSlashes } from "./strings.js";
 
 /** The RFC 8693 grant an AI agent acts for a person with. */
@@ -156,18 +157,21 @@ interface Held {
  */
 export class CanopyAgent {
   private readonly agentId: string;
-  private readonly credential: AgentCredential;
+  // The credential and every token held are ES private, not TypeScript's
+  // `private`: neither `JSON.stringify` nor `util.inspect` reads them, so
+  // logging an agent never prints them.
+  readonly #credential: AgentCredential;
   private readonly issuer: string;
   private readonly tokenUrl: string;
   private readonly scope: "permissions" | undefined;
   private readonly fetchImpl: typeof globalThis.fetch;
   private readonly now: () => number;
 
-  private own: Held | undefined;
-  private pendingOwn: Promise<AgentToken> | undefined;
-  private readonly forPeople = new Map<string, Held>();
-  private readonly pendingForPeople = new Map<string, Promise<AgentToken>>();
-  private signingKey: Promise<CryptoKey> | undefined;
+  #own: Held | undefined;
+  #pendingOwn: Promise<AgentToken> | undefined;
+  readonly #forPeople = new Map<string, Held>();
+  readonly #pendingForPeople = new Map<string, Promise<AgentToken>>();
+  #signingKey: Promise<CryptoKey> | undefined;
 
   constructor(options: CanopyAgentOptions) {
     if (Boolean(options.environmentId) === Boolean(options.issuer)) {
@@ -177,7 +181,7 @@ export class CanopyAgent {
     }
 
     this.agentId = options.agentId;
-    this.credential = options.credential;
+    this.#credential = options.credential;
     this.issuer = options.issuer
       ? withoutTrailingSlashes(options.issuer)
       : `${hostedOrigin()}/environments/${options.environmentId ?? ""}`;
@@ -193,12 +197,12 @@ export class CanopyAgent {
    * expires; calls made while one is being fetched share it.
    */
   async token(options: AgentTokenCallOptions = {}): Promise<AgentToken> {
-    if (this.own && this.own.renewAt > this.now()) {
-      return this.own.token;
+    if (this.#own && this.#own.renewAt > this.now()) {
+      return this.#own.token;
     }
 
-    if (this.pendingOwn) {
-      return this.pendingOwn;
+    if (this.#pendingOwn) {
+      return this.#pendingOwn;
     }
 
     const read = this.request(
@@ -206,15 +210,15 @@ export class CanopyAgent {
       options.signal,
     )
       .then((token) => {
-        this.own = { token, renewAt: this.renewAt(token) };
+        this.#own = { token, renewAt: this.renewAt(token) };
 
         return token;
       })
       .finally(() => {
-        this.pendingOwn = undefined;
+        this.#pendingOwn = undefined;
       });
 
-    this.pendingOwn = read;
+    this.#pendingOwn = read;
 
     return read;
   }
@@ -232,13 +236,13 @@ export class CanopyAgent {
   ): Promise<AgentToken> {
     const key = await fingerprint(personAccessToken);
     const now = this.now();
-    const held = this.forPeople.get(key);
+    const held = this.#forPeople.get(key);
 
     if (held && held.renewAt > now) {
       return held.token;
     }
 
-    const pending = this.pendingForPeople.get(key);
+    const pending = this.#pendingForPeople.get(key);
 
     if (pending) {
       return pending;
@@ -258,18 +262,18 @@ export class CanopyAgent {
         return token;
       })
       .finally(() => {
-        this.pendingForPeople.delete(key);
+        this.#pendingForPeople.delete(key);
       });
 
-    this.pendingForPeople.set(key, read);
+    this.#pendingForPeople.set(key, read);
 
     return read;
   }
 
   /** Forget every token held, the agent's own and those for people. */
   clear(): void {
-    this.own = undefined;
-    this.forPeople.clear();
+    this.#own = undefined;
+    this.#forPeople.clear();
   }
 
   private renewAt(token: AgentToken): number {
@@ -283,22 +287,22 @@ export class CanopyAgent {
   private hold(key: string, held: Held): void {
     const now = this.now();
 
-    for (const [heldKey, entry] of this.forPeople) {
+    for (const [heldKey, entry] of this.#forPeople) {
       if (entry.renewAt <= now) {
-        this.forPeople.delete(heldKey);
+        this.#forPeople.delete(heldKey);
       }
     }
 
-    if (this.forPeople.size >= MAX_HELD_FOR_PEOPLE) {
-      const oldest = this.forPeople.keys().next().value;
+    if (this.#forPeople.size >= MAX_HELD_FOR_PEOPLE) {
+      const oldest = this.#forPeople.keys().next().value;
 
       if (oldest !== undefined) {
-        this.forPeople.delete(oldest);
+        this.#forPeople.delete(oldest);
       }
     }
 
     if (held.renewAt > now) {
-      this.forPeople.set(key, held);
+      this.#forPeople.set(key, held);
     }
   }
 
@@ -327,6 +331,7 @@ export class CanopyAgent {
           Accept: "application/json",
         },
         body: body.toString(),
+        ...NO_REDIRECTS,
         ...(signal ? { signal } : {}),
       });
     } catch (error) {
@@ -338,6 +343,19 @@ export class CanopyAgent {
         `Could not reach ${this.tokenUrl}.`,
         request,
         { cause: error },
+      );
+    }
+
+    if (isRedirect(response)) {
+      throw new CanopyConnectionError(
+        redirectMessage(
+          `Could not get a token from ${this.tokenUrl}`,
+          this.tokenUrl,
+          response,
+          "issuer",
+        ),
+        request,
+        { redirected: true },
       );
     }
 
@@ -390,13 +408,16 @@ export class CanopyAgent {
    * this request, or the agent's id and secret.
    */
   private async authentication(): Promise<Record<string, string>> {
-    if (this.credential.kind === "secret") {
-      return { client_id: this.agentId, client_secret: this.credential.secret };
+    if (this.#credential.kind === "secret") {
+      return {
+        client_id: this.agentId,
+        client_secret: this.#credential.secret,
+      };
     }
 
     return {
       client_assertion_type: JWT_BEARER_ASSERTION_TYPE,
-      client_assertion: await this.assertion(this.credential),
+      client_assertion: await this.assertion(this.#credential),
     };
   }
 
@@ -442,7 +463,7 @@ export class CanopyAgent {
       return Promise.resolve(credential.privateKey);
     }
 
-    this.signingKey ??= crypto.subtle
+    this.#signingKey ??= crypto.subtle
       .importKey(
         "pkcs8",
         decodePem(credential.privateKey),
@@ -453,7 +474,7 @@ export class CanopyAgent {
         ["sign"],
       )
       .catch((error: unknown) => {
-        this.signingKey = undefined;
+        this.#signingKey = undefined;
 
         throw new TypeError(
           `The agent's private key is not a PKCS #8 ${credential.algorithm} key.`,
@@ -461,7 +482,7 @@ export class CanopyAgent {
         );
       });
 
-    return this.signingKey;
+    return this.#signingKey;
   }
 }
 

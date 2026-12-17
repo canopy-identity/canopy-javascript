@@ -198,6 +198,14 @@ function fakeClient(answers: Partial<DirectAuthConfig> = {}) {
     ),
     getCss: answer(() => ({ root_class: "hp-root", css: CSS })),
     start: answer(() => ({ status: "signed-out" as const })),
+    isReturn: vi.fn((url: URL) => {
+      const params = url.searchParams;
+
+      return (
+        params.has("state") &&
+        ["sso_token", "link_code", "error"].some((name) => params.has(name))
+      );
+    }),
     subscribe: vi.fn((listener: () => void) => {
       listeners.add(listener);
 
@@ -1158,6 +1166,9 @@ describe("sign-in steps", () => {
     client.enrollTotp.mockResolvedValueOnce(
       signedIn({ recoveryCodes: ["aaaa-bbbb", "cccc-dddd"] }),
     );
+    const heard = vi.fn();
+
+    host.addEventListener(SIGNED_IN_EVENT, heard);
     await mount(client, { onSignedIn });
     await signInWithPassword();
 
@@ -1194,7 +1205,17 @@ describe("sign-in steps", () => {
     ).checked = true;
     press("T(authHosted.recoveryCodes.continue)");
 
+    // The form showed the codes; nothing else on the page hears them.
     expect(onSignedIn).toHaveBeenCalledTimes(1);
+    expect(onSignedIn.mock.calls[0]?.[0]).toMatchObject({
+      status: "signed-in",
+      recoveryCodes: null,
+    });
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect((heard.mock.calls[0]?.[0] as CustomEvent).detail).toMatchObject({
+      status: "signed-in",
+      recoveryCodes: null,
+    });
     expect(page()).toBe("login");
   });
 
@@ -1564,6 +1585,21 @@ describe("coming back from a social or SSO sign-in", () => {
     expect(root().querySelector('[role="alert"]')?.textContent).toBe(
       "Something went wrong. Please try again.",
     );
+  });
+
+  it("opens as usual on another provider's refusal the client does not take as its return", async () => {
+    history.replaceState(null, "", "/?error=access_denied&state=slack-1");
+
+    const client = fakeClient();
+
+    client.isReturn.mockReturnValue(false);
+    client.status = "loading";
+    await mount(client);
+
+    expect(client.isReturn).toHaveBeenCalled();
+    expect(client.start).toHaveBeenCalledTimes(1);
+    expect(page()).toBe("login");
+    expect(root().querySelector('[role="alert"]')).toBeNull();
   });
 
   it("opens as usual on a social account link's return, never taking the link for a sign-in", async () => {
@@ -3965,10 +4001,13 @@ describe("every way in tells the page once", () => {
       await act(client, order, step);
       await settle();
 
+      // Recovery codes stay in the form, which showed them.
+      const told = { ...step, recoveryCodes: null };
+
       expect(onSignedIn).toHaveBeenCalledTimes(1);
-      expect(onSignedIn).toHaveBeenCalledWith(step);
+      expect(onSignedIn).toHaveBeenCalledWith(told);
       expect(heard).toHaveBeenCalledTimes(1);
-      expect((heard.mock.calls[0]?.[0] as CustomEvent).detail).toEqual(step);
+      expect((heard.mock.calls[0]?.[0] as CustomEvent).detail).toEqual(told);
     },
   );
 

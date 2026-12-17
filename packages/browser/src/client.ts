@@ -21,7 +21,9 @@ import {
   type OrganizationsState,
 } from "./organizations.js";
 import { createPkcePair, randomString } from "./pkce.js";
+import { returnPath } from "./return-to.js";
 import { refreshEndsSession, SESSION_CHANGED } from "./session-over.js";
+import { TabSignOut } from "./tab-sign-out.js";
 
 /** The storage this package keeps a sign-in's PKCE verifier in across the redirect. */
 export type PendingStorage = Pick<
@@ -81,7 +83,12 @@ export interface SignInOptions {
    * wins; with none, the person's stored language, then the browser's.
    */
   uiLocales?: string;
-  /** Your app's path or URL to go back to after sign-in; returned by `handleRedirect()`. */
+  /**
+   * Your app's path to go back to after sign-in, returned by
+   * `handleRedirect()`. An address on the `redirectUri`'s origin becomes its
+   * path; one on another origin, or anything that is not an address on this
+   * one (`//host`, `javascript:`), becomes `/`.
+   */
   returnTo?: string;
 }
 
@@ -200,6 +207,7 @@ export class CanopyBrowserClient {
   readonly #listeners = new Set<() => void>();
   readonly #permissions: PermissionChecks;
   readonly #organizations: OrganizationList;
+  readonly #tabs: TabSignOut;
 
   #discovery: Promise<Discovery> | undefined;
   #session: Session | undefined;
@@ -247,6 +255,11 @@ export class CanopyBrowserClient {
       claims: () => this.#session?.accessClaims ?? null,
     });
     this.#organizations = new OrganizationList(api);
+    this.#tabs = new TabSignOut(
+      `canopy.browser.${this.#issuer}.${this.#clientId}`,
+      (sub) => this.#signedOutElsewhere(sub),
+      () => this.#checkRestored(),
+    );
   }
 
   /**
@@ -274,7 +287,7 @@ export class CanopyBrowserClient {
   async #start(options: StartOptions): Promise<SignInResult> {
     const url = options.url ?? location.href;
 
-    if (hasResponse(url)) {
+    if (this.#isAnswer(url)) {
       return this.handleRedirect(url);
     }
 
@@ -307,7 +320,7 @@ export class CanopyBrowserClient {
     const pending: Pending = { verifier, nonce };
 
     if (signIn.returnTo !== undefined) {
-      pending.returnTo = signIn.returnTo;
+      pending.returnTo = returnPath(signIn.returnTo, this.#redirectUri);
     }
 
     this.#storage().setItem(this.#pendingKey(state), JSON.stringify(pending));
@@ -336,6 +349,10 @@ export class CanopyBrowserClient {
    * Finish the sign-in Canopy just sent the browser back from: check `state`
    * against this browser's own request, exchange the code with the client id
    * and the PKCE verifier, and take the response parameters out of the URL.
+   * Only an address at the `redirectUri` (its origin and path, with or
+   * without a trailing slash) carries Canopy's answer: another OAuth
+   * provider's return elsewhere in the app is left as it is. `returnTo` is
+   * always a path on the `redirectUri`'s origin.
    * An exchange answered after the session ended (`signOut()`) keeps
    * nothing: its refresh token is revoked and the result is an error with
    * the code `session_changed`.
@@ -345,7 +362,7 @@ export class CanopyBrowserClient {
     const params = current.searchParams;
     const state = params.get("state");
 
-    if (!hasResponse(url)) {
+    if (!this.#isAnswer(url)) {
       // No answer to finish: a session already held stands as it is.
       if (this.#session) {
         return { status: "signed-in", returnTo: undefined };
@@ -358,7 +375,11 @@ export class CanopyBrowserClient {
 
     this.#replaceUrl(withoutResponse(current));
 
-    const pending = state ? this.#takePending(state) : undefined;
+    const taken = state ? this.#takePending(state) : undefined;
+    const pending: Pending | undefined =
+      taken?.returnTo === undefined
+        ? taken
+        : { ...taken, returnTo: returnPath(taken.returnTo, this.#redirectUri) };
 
     if (!pending) {
       return this.#failed(
@@ -583,13 +604,20 @@ export class CanopyBrowserClient {
    * Sign out of the app and of Canopy: revoke the refresh token, forget the
    * tokens, then send the browser to Canopy's end-session endpoint with the
    * ID token as the hint. Skipping the second half would let the next
-   * `start()` sign the person straight back in.
+   * `start()` sign the person straight back in. The app's other open tabs
+   * signed in as the same person forget their session too, as a session
+   * that ended on its own: `onSessionEnd` is called there with
+   * `login_required`, and they send nothing.
    */
   async signOut(): Promise<void> {
     const discovery = await this.#discover();
     // Read after discovery: a refresh that finished meanwhile rotated the
     // refresh token, and the rotated one is what is revoked.
     const session = this.#session;
+
+    if (session) {
+      this.#tabs.announce(session.claims.sub);
+    }
 
     this.#ended(null);
 
@@ -714,6 +742,35 @@ export class CanopyBrowserClient {
     }).catch(() => undefined);
   }
 
+  /**
+   * Another tab of the app signed `sub` out. The session there and here is
+   * one Canopy session, so it is over here too: forgotten at once, with no
+   * request of this tab's own.
+   */
+  #signedOutElsewhere(sub: string): void {
+    if (this.#session?.claims.sub !== sub) {
+      return;
+    }
+
+    this.#endedOnItsOwn(
+      new CanopyAuthError(
+        "login_required",
+        "The person signed out in another tab of this app.",
+      ),
+    );
+  }
+
+  /**
+   * The page came back from the back/forward cache, and may have missed a
+   * sign-out in another tab while it was away. A refresh asks Canopy: one
+   * refused ends the session here, one that could not finish keeps it.
+   */
+  #checkRestored(): void {
+    if (this.#session?.refreshToken) {
+      this.refresh().catch(() => undefined);
+    }
+  }
+
   /** The session ended without the person signing out: report it once. */
   #endedOnItsOwn(error: CanopyAuthError): void {
     this.#ended(error);
@@ -755,6 +812,7 @@ export class CanopyBrowserClient {
     // for the old one no longer stand.
     this.#permissions.clear();
     this.#organizations.clear();
+    this.#tabs.open();
     this.#setSnapshot("signed-in", null);
   }
 
@@ -762,6 +820,7 @@ export class CanopyBrowserClient {
   #ended(error: CanopyAuthError | null): void {
     this.#generation += 1;
     this.#session = undefined;
+    this.#tabs.close();
     this.#starting = undefined;
     this.#permissions.clear();
     this.#organizations.clear();
@@ -867,6 +926,26 @@ export class CanopyBrowserClient {
     }
 
     return discovery;
+  }
+
+  /**
+   * Whether `url` carries Canopy's answer: response parameters, at the
+   * `redirectUri`'s origin and path. Static hosts add or drop a trailing
+   * slash, so it is not compared.
+   */
+  #isAnswer(url: string): boolean {
+    if (!hasResponse(url)) {
+      return false;
+    }
+
+    const page = new URL(url);
+    const redirect = new URL(this.#redirectUri);
+
+    return (
+      page.origin === redirect.origin &&
+      withoutTrailingSlashes(page.pathname) ===
+        withoutTrailingSlashes(redirect.pathname)
+    );
   }
 
   #pendingKey(state: string): string {
