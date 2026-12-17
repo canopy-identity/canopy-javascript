@@ -316,7 +316,7 @@ A Hosted Login session ends a fixed time after sign-in, however often it refresh
 
 ## Errors
 
-- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited`, `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work), `session_changed` (an answer arrived after its session ended or was replaced, and was not kept) or `insecure_redirect` (the browser was not sent to an address that is neither https nor local). `needsSignIn` tells an expected "sign in again" from a fault, and `retryAfterSeconds` says how long a `429` asks to wait.
+- `CanopyAuthError`: Canopy answered with an error. Branch on `code`, such as `login_required`, `invalid_grant`, `state_mismatch`, `request.rate_limited`, `cross_site_cookie` (the Direct API is on another site, so its cookie cannot work), `session_changed` (an answer arrived after its session ended or was replaced, and was not kept) or `insecure_redirect` (the browser was not sent to an address that is neither https nor local). `needsSignIn` tells an expected "sign in again" from a fault, `retryAfterSeconds` says how long a `429` asks to wait, and `correlationId` is the id Canopy logged the request under (quote it to Canopy's support).
 - `CanopyConnectionError`: no response could be read. A browser reports a cross-origin refusal the same way as a network failure, so check **Allowed web origins**.
 
 ## Learn more

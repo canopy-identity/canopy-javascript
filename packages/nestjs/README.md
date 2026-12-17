@@ -431,22 +431,22 @@ Shortening that window makes revocation take effect sooner and costs more calls.
 
 ### What the credential needs
 
-A `full_access` API key needs nothing further. A **scoped** key must carry both
-of the permissions the guard reads with, because a scoped key is granted
-exactly the permission keys listed on it:
+A `full_access` API key needs nothing further. A **scoped** key must carry the
+permissions the guard reads with, because a scoped key is granted exactly the
+permission keys listed on it:
 
-- **`identity.view`** — to read an identity's grant roots.
-- **`hierarchy.view`** — to read the hierarchy the walk runs against, taken as parent edges (`GET /api/v1/nodes/parents`, every page) rather than the dashboard's node list.
+- **`identity.view`** to read a person's grant roots (`GET /api/v1/identities/:id/grants`).
+- **`oauth_client.view`** to read a machine client's grant roots, on the routes that admit service tokens (`GET /api/v1/oauth-clients/:id/grants`).
+- **`rbac.view_assignments`** to read an AI agent's grant roots, on the routes that admit agent or delegated tokens (`GET /api/v1/agents/:id/grants`).
+- **`hierarchy.view`** to read the hierarchy the walk runs against, taken as parent edges (`GET /api/v1/nodes/parents`, every page) rather than the dashboard's node list.
 
-Miss the first and every guarded route answers `500` naming the failed read.
-Miss the second and the tree comes back **empty with a `200`** — the API is
-answering "here is everything you may see", which is nothing. The guard does
-not treat that as an absence of grants: an incomplete hierarchy makes a
-node-scoped check undecidable, so it raises rather than denying. Silently
-denying there would take out every node-scoped route while every response still
-looked healthy.
+Miss one and Canopy refuses that read `403 authorization.denied`, so every
+guarded route that needs it answers `500`: the key is misconfigured, and no
+request passes until it is fixed. A node the hierarchy does not contain (one
+outside this Environment, or created since the hierarchy was last read) makes a
+node-scoped check undecidable, so the guard raises rather than denying.
 
-`app_wide` checks need only `identity.view`; they never consult the hierarchy.
+`app_wide` checks never consult the hierarchy, so they need no `hierarchy.view`.
 
 ### What a revoked user can still do
 

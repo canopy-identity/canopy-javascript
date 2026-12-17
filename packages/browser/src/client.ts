@@ -1,5 +1,6 @@
 import { type AccessTokenClaims, accessClaimsOf } from "./access-token.js";
 import {
+  correlationIdOf,
   readJson,
   refusalOf,
   retryAfterOf,
@@ -903,6 +904,8 @@ function tokenRefusalOf(response: Response, parsed: unknown): CanopyAuthError {
         : undefined,
       response.status,
       retryAfterOf(response),
+      undefined,
+      correlationIdOf(response),
     );
   }
 

@@ -72,7 +72,16 @@ export interface CanopyClientOptions {
    * one to a browser: it carries whatever scopes it was issued with.
    */
   apiKey?: string;
-  /** Identity or portal JWT, sent as `Authorization: Bearer`. */
+  /**
+   * A bearer token, sent as `Authorization: Bearer`.
+   *
+   * The public API (`/api/v1/*`) admits a Console user's token and answers
+   * any other token `403 auth.wrong_principal_type`. The one exception is
+   * the organization routes (`/api/v1/organizations/*` and
+   * `/api/v1/access-previews/*`), which also admit an identity's token, so
+   * an organization's administrator signed in as an identity can call those
+   * and nothing else.
+   */
   accessToken?: string;
   /**
    * The Environment an account API key acts in, sent as
@@ -148,8 +157,12 @@ export interface RequestOptions {
    *
    * This is how the per-request protocol headers are sent: `If-Match`, carrying
    * a resource's current `version` for optimistic concurrency (a stale value
-   * answers 409), and `Idempotency-Key`, which makes a replayed bulk create
-   * return the original result instead of creating rows twice.
+   * answers 409), and `Idempotency-Key`, which makes a replayed create return
+   * the original result instead of creating twice, on the operations the spec
+   * marks `x-canopy-idempotent` (`identities/bulk-create` and
+   * `identity-invites/bulk-create` among them; `assignments/bulk-create` is
+   * not). The resource methods for those operations take it as
+   * `idempotencyKey`.
    *
    * The credential is not overridable this way — auth is settled by the client.
    */
@@ -164,16 +177,17 @@ export interface RequestOptions {
    * Declares this call safe to repeat, which allows retrying a 5xx, a dropped
    * connection, and a `409 idempotency.request_in_progress`.
    *
-   * Needed because the generated types carry no idempotency marker, so the
-   * spec cannot drive this. GET, HEAD, PUT and DELETE are treated as
-   * idempotent by HTTP definition; POST is not, and a blind retry there can
-   * create a second role assignment or a second invitation.
+   * Needed because the spec's idempotency marker (`x-canopy-idempotent`) is
+   * not carried into the generated types, so it cannot drive this. GET, HEAD,
+   * PUT and DELETE are treated as idempotent by HTTP definition; POST is not,
+   * and a blind retry there can create a second role assignment or a second
+   * invitation.
    *
    * Set it where a POST is a read in disguise — the permission evaluations
    * take a body and so must be POSTs, but they compute an answer and write
    * nothing. Set it on a create only together with an `Idempotency-Key`
-   * header, and only on a route that honours one (it declares the
-   * `idempotency.*` answers): a repeat then returns the first answer instead
+   * header, and only on a route that honours one (the spec marks it
+   * `x-canopy-idempotent`): a repeat then returns the first answer instead
    * of creating twice, and a `409 idempotency.request_in_progress` is asked
    * again until the first attempt finishes. On any other create, do not set it.
    */
@@ -570,10 +584,12 @@ export class CanopyClient {
     path: string,
   ): Promise<CanopyError> {
     const retryAfter = parseRetryAfter(response.headers.get("retry-after"));
+    const correlationId = response.headers.get("x-correlation-id");
     let body: CanopyErrorBody = {
       statusCode: response.status,
       code: null,
       message: `${response.status} ${response.statusText}`.trim(),
+      correlation_id: correlationId,
     };
 
     try {
@@ -585,6 +601,7 @@ export class CanopyClient {
         body = {
           ...parsed.error,
           statusCode: parsed.error.statusCode ?? response.status,
+          correlation_id: parsed.error.correlation_id ?? correlationId,
         };
       }
     } catch {

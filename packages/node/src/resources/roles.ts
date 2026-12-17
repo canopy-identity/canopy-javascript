@@ -71,16 +71,19 @@ export class Roles {
 
   /**
    * Replaces the role's permissions wholesale — this is a PUT, so anything
-   * absent from `input` is removed. Read `permissions` first if you mean to add.
+   * absent from `input` is removed. Read `permissions` first if you mean to add,
+   * and pass `ifMatch` with the role's `version` from that read: a concurrent
+   * edit then answers 409 instead of being silently overwritten.
    */
   setPermissions(
     id: string,
     input: RequestBody<"ApiRolesController_setRolePermissions">,
+    options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiRolesController_setRolePermissions">> {
     return this.client.request(
       "PUT",
       `/api/v1/roles/${encodeURIComponent(id)}/permissions`,
-      { body: input },
+      { body: input, ...withConcurrency(options) },
     );
   }
 }

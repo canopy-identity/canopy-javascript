@@ -168,6 +168,7 @@ const FORWARDED: Forwarded[] = [
     session: "account",
     stepUp: true,
   },
+  { method: "POST", route: "switch-organization", session: "account" },
 ];
 
 /** The routes the proxy answers itself. */
@@ -560,7 +561,8 @@ describe("the direct route's account calls", () => {
       ["GET", "me/permissions"],
       ["POST", "me/permissions/evaluate"],
       ["GET", "organizations"],
-      ["POST", "switch-organization"],
+      ["GET", "switch-organization"],
+      ["PATCH", "switch-organization"],
       ["POST", "refresh"],
       ["GET", "logout"],
       ["POST", "mfa/recovery-codes"],
@@ -1688,5 +1690,136 @@ describe("bodies as the Next.js runtime delivers them", () => {
     }
 
     expect(canopy.requests).toHaveLength(0);
+  });
+});
+
+/**
+ * Moving the session into another organization. Canopy keys the switch by
+ * the session's refresh token, which only this server holds, and answers
+ * like a sign-in: a new session for the same person, or a second factor the
+ * organization asks for first.
+ */
+describe("switching organization", () => {
+  const ORG = "6a1f0c2e-3b4d-4e5f-8a9b-0c1d2e3f4a5b";
+
+  function sessionCookies(response: Response) {
+    return setCookies(response)
+      .filter((cookie) => cookie.name.startsWith("__Host-canopy_session."))
+      .map(({ name, value }) => ({ name, value }));
+  }
+
+  it("sends the session's refresh token, keeps the new session here, and gives the page no token", async () => {
+    const proxy = canopyProxy();
+    const session = await directSession();
+    const cookies = [...(await cookiesOf(session)), await stepUpCookie()];
+
+    canopy.directAnswer = () =>
+      canopy.directSession({ identity: undefined, org_id: ORG });
+
+    const response = await proxy(
+      call("POST", "switch-organization", {
+        body: { org_id: ORG, refresh_token: "drt_planted" },
+        cookies,
+      }),
+    );
+    const raw = await response.text();
+    const body = JSON.parse(raw) as { data: Record<string, unknown> };
+    const written = setCookies(response);
+
+    expect(response.status).toBe(200);
+    expect(toCanopy().at(-1)?.json).toEqual({
+      org_id: ORG,
+      refresh_token: "drt_live",
+    });
+    expect(body).toEqual({
+      data: { requires_mfa_challenge: false, identity: IDENTITY },
+    });
+    expect(raw).not.toContain("eyJ");
+    expect(raw).not.toContain("drt_");
+
+    const stored = await readSession(
+      { getAll: () => sessionCookies(response) },
+      resolveConfig(),
+    );
+
+    expect(stored).toMatchObject({
+      via: "direct",
+      rt: canopy.refreshTokens.at(-1),
+      who: IDENTITY,
+    });
+    // The old session's step-up proof does not stand for the new one.
+    expect(
+      written.find((cookie) => cookie.name === STEP_UP_COOKIE)?.raw,
+    ).toMatch(/Max-Age=0/);
+  });
+
+  it("passes the organization's second-factor step on as a sign-in does, and keeps the session", async () => {
+    const proxy = canopyProxy();
+    const challenge = {
+      requires_mfa_challenge: true,
+      expires_in: 0,
+      mfa_challenge: {
+        challenge_token: "challenge_1",
+        available_factors: ["totp"],
+        expires_at: "2030-01-01T00:00:00.000Z",
+      },
+    };
+
+    canopy.directAnswer = () => Promise.resolve(json({ data: challenge }));
+
+    const response = await proxy(
+      call("POST", "switch-organization", {
+        body: { org_id: ORG },
+        cookies: await cookiesOf(await directSession()),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: challenge });
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("passes Canopy's refusal on and keeps the session", async () => {
+    const proxy = canopyProxy();
+
+    canopy.directAnswer = () =>
+      Promise.resolve(
+        json(
+          {
+            error: {
+              code: "organization.not_a_member",
+              message: "Not a member of this organization",
+            },
+          },
+          403,
+        ),
+      );
+
+    const response = await proxy(
+      call("POST", "switch-organization", {
+        body: { org_id: ORG },
+        cookies: await cookiesOf(await directSession()),
+      }),
+    );
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "organization.not_a_member",
+        message: "Not a member of this organization",
+      },
+    });
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("sends nothing while nobody is signed in", async () => {
+    const proxy = canopyProxy();
+
+    const response = await proxy(
+      call("POST", "switch-organization", { body: { org_id: ORG } }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(toCanopy()).toHaveLength(0);
   });
 });

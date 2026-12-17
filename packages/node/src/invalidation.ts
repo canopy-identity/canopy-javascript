@@ -86,6 +86,7 @@ const ONE_ASSIGNMENT = new Set([
 
 /** Several assignments, each holder listed in `metadata.affected`. */
 const AFFECTED_ASSIGNMENTS = new Set([
+  "assignment.bulk_created",
   "assignment.bulk_removed",
   "assignment.bulk_role_changed",
 ]);
@@ -213,9 +214,8 @@ export function invalidationFor(
   // Roles, permissions, nodes, the hierarchy schema, organizations created
   // or deleted, an organization refusing or admitting staff (it moves every
   // grant at the Environment root inside it, and names none of the staff
-  // holding one), bulk-created assignments (the event lists no holders), a
-  // directory group mapped, unmapped, changed or deleted, and every event
-  // this SDK does not know.
+  // holding one), a directory group mapped, unmapped, changed or deleted,
+  // and every event this SDK does not know.
   return "all";
 }
 
