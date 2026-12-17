@@ -1,5 +1,13 @@
 # @canopy-io/nestjs
 
+## 0.11.2
+
+### Patch Changes
+
+- 4612996: The README's "What the credential needs" lists every scope a scoped key needs for `CanopyGuard`: `oauth_client.view` on the routes that admit service tokens and `rbac.view_assignments` on those that admit agent or delegated tokens, beside `identity.view` and `hierarchy.view`. A key missing one is refused with `403` by Canopy and every guarded route that needs it answers `500`; the README no longer says a key without `hierarchy.view` reads an empty tree.
+- Updated dependencies [4612996]
+  - @canopy-io/node@0.32.0
+
 ## 0.11.1
 
 ### Patch Changes

@@ -1,5 +1,16 @@
 # @canopy-io/nextjs
 
+## 0.4.3
+
+### Patch Changes
+
+- 4612996: `switchOrganization(id)` on a Direct API client with `session: "server"` works through the proxy, where it was answered `404`. The proxy sends the session's refresh token with it and reads the answer as a sign-in's: the new session replaces the one in the sealed cookie, the step-up proof is dropped, and the page receives who is signed in and no token. A second factor the organization asks for first passes on to the page as a sign-in's step does. The call is held to the same rules as the account calls: `POST` only, this site's own pages only, and `401 login_required` with nobody signed in.
+- Updated dependencies [4612996]
+- Updated dependencies [4612996]
+  - @canopy-io/browser@0.9.0
+  - @canopy-io/node@0.32.0
+  - @canopy-io/react@0.4.3
+
 ## 0.4.2
 
 ### Patch Changes
