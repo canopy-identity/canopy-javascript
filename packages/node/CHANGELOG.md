@@ -1,5 +1,18 @@
 # @canopy-io/node
 
+## 0.33.0
+
+### Minor Changes
+
+- 55fc17b: Requests can no longer reach a route other than the one named, or a host other than Canopy's.
+  
+  - Every resource method refuses an id that is missing, empty, whitespace, `.` or `..` with a `TypeError`, through the promise it returns (or the first page of a paginated list), and sends nothing. Before, `organizations.delete("")` sent `DELETE /api/v1/organizations/`, which deletes every organization. If your code can pass an id it has not checked, it now rejects instead of reaching another route.
+  - `client.request` refuses a path that would leave Canopy's address (`//elsewhere.example/x`), or that has an empty segment, a `.` or `..` segment (raw or percent-encoded), a backslash or a control character, with a `TypeError` before anything is sent.
+  - No request follows a redirect any more, so the API key, an agent's credential and a request body are never sent to the address a redirect names. A redirect from Canopy's address rejects with `CanopyConnectionError` (`redirected: true`), is not retried, and `authorizationErrorStatus` answers it `500`; a redirect from the signing keys' address rejects verification with the new code `token.jwks_redirected`, which `tokenErrorStatus` answers `500`. Each means `baseUrl`, `issuer` or `jwksUri` is not the final address: set it to the address the redirect names.
+  - `JSON.stringify` and `util.inspect` of a `CanopyClient`, a `Canopy`, a `LocalAuthorizer` or a `CanopyAgent` no longer print the API key, the access token, the headers passed in `headers`, an agent's secret or private key, or a token an agent holds.
+  - `verifyWebhookSignature` rejects with a `TypeError` when `toleranceSeconds` is not a finite number of 0 or more. Before, `NaN` (an unset environment variable read through `Number()`) or `Infinity` accepted a delivery of any age. It also checks at most the first five signatures in the header.
+  - A check at a node the hierarchy does not contain no longer raises `authorizer.hierarchy_incomplete`. `LocalAuthorizer` reads the hierarchy again (at most once every five seconds, shared by concurrent checks), so a node created since the last read is found; one still missing is refused with the new reason `node_unknown`, and `holdsAnywhereUnder`, `permissionsAt` and `permissionsAtMany` answer it as holding nothing. Before, anyone signed in could cause a `500` by editing a node id in a URL. A grant or deny naming a node the hierarchy still lacks raises `authorizer.hierarchy_incomplete` as before. An exhaustive `switch` over `LocalDenialReason` needs a `node_unknown` case.
+
 ## 0.32.0
 
 ### Minor Changes
