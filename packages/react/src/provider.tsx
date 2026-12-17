@@ -10,9 +10,12 @@ import { CanopyContext, type CanopyContextValue } from "./context.js";
 interface ProviderBehaviour {
   children?: ReactNode;
   /**
-   * Called once a sign-in finishes with the page it started on, so the app's
-   * router can go back there. Without it the provider replaces the address
-   * with `returnTo` through `history`, which a router does not see.
+   * Called once a sign-in finishes with the page it started on, a path on
+   * the app's own origin, so the app's router can go back there. Without it
+   * the provider replaces the address with `returnTo` through `history`,
+   * which a router does not see; an address `history` refuses leaves the
+   * page where it is. What the callback throws is raised to the nearest
+   * error boundary.
    */
   onRedirectCallback?: (returnTo: string) => void;
   /**
@@ -76,7 +79,15 @@ export function CanopyProvider(props: CanopyProviderProps): ReactNode {
           (result.status === "signed-in" || result.status === "error") &&
           result.returnTo !== undefined
         ) {
-          returnTo(result.returnTo, redirectCallback.current);
+          try {
+            returnTo(result.returnTo, redirectCallback.current);
+          } catch (caught) {
+            // The app's own callback threw: its bug, raised to the nearest
+            // error boundary like any other.
+            setFailure(() => {
+              throw caught;
+            });
+          }
         }
       },
       (caught: unknown) => {
@@ -123,6 +134,12 @@ function optionsOf(props: CanopyProviderProps): CanopyBrowserClientOptions {
   return options as unknown as CanopyBrowserClientOptions;
 }
 
+/**
+ * Go back to the page the sign-in started on: through the app's callback,
+ * whose throw is the caller's to raise, or through `history`. An address
+ * `history` refuses leaves the page where it is: the person is signed in
+ * either way, and the app goes on starting.
+ */
 function returnTo(
   page: string,
   onRedirectCallback: ((returnTo: string) => void) | undefined,
@@ -133,5 +150,9 @@ function returnTo(
     return;
   }
 
-  window.history.replaceState(window.history.state, "", page);
+  try {
+    window.history.replaceState(window.history.state, "", page);
+  } catch {
+    // Left where it is, as above.
+  }
 }

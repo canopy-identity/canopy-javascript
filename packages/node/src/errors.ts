@@ -93,6 +93,9 @@ export class CanopyError extends Error {
  * The request never produced a response — DNS failure, connection reset, or a
  * timeout.
  *
+ * Or Canopy's address answered with a redirect, which is never followed:
+ * `redirected` is then `true`.
+ *
  * Not this: a caller's own cancellation. Aborting the `signal` passed to a
  * request rejects with that abort (`AbortError`, or whatever `signal.reason`
  * holds) and is never retried, because the caller stopping is an intent rather
@@ -105,15 +108,25 @@ export class CanopyError extends Error {
 export class CanopyConnectionError extends Error {
   override readonly name = "CanopyConnectionError";
   readonly request: { method: string; path: string };
+  /**
+   * Canopy's address answered with a redirect. A misconfiguration, not an
+   * outage: the address (`baseUrl`, or an agent's `issuer`) is not the final
+   * one, and no retry changes that.
+   */
+  readonly redirected: boolean;
 
   constructor(
     message: string,
     request: { method: string; path: string },
-    options?: { cause?: unknown },
+    options?: { cause?: unknown; redirected?: boolean },
   ) {
-    super(message, options);
+    super(
+      message,
+      options?.cause === undefined ? {} : { cause: options.cause },
+    );
 
     this.request = request;
+    this.redirected = options?.redirected ?? false;
   }
 }
 
@@ -126,9 +139,10 @@ export class CanopyConnectionError extends Error {
  * whole point of verifying a signature rather than calling an endpoint.
  *
  * Branch on `code`; it follows the same dot-notation contract as the API's own
- * codes. Every one but `token.jwks_unavailable` means the same thing to an
- * HTTP caller, 401; that one means the keys could not be read, so the token may
- * be good and the answer is 503. {@link tokenErrorStatus} maps them.
+ * codes. Every one but `token.jwks_unavailable` and `token.jwks_redirected`
+ * means the same thing to an HTTP caller, 401; the first means the keys could
+ * not be read, so the token may be good and the answer is 503, and the second
+ * is a misconfiguration, 500. {@link tokenErrorStatus} maps them.
  */
 export class CanopyTokenError extends Error {
   override readonly name = "CanopyTokenError";
@@ -140,6 +154,9 @@ export class CanopyTokenError extends Error {
    * - `token.unsupported_algorithm` — not RS256; Canopy issues only RS256
    * - `token.key_not_found` — no published key matches the token's `kid`
    * - `token.jwks_unavailable` — the key set could not be fetched or parsed
+   * - `token.jwks_redirected`: the key set's address answered with a
+   *   redirect, which is never followed: `issuer` or `jwksUri` is not the
+   *   final address
    * - `token.signature_invalid` — signature does not match the signing key
    * - `token.expired` / `token.not_yet_valid` — outside its validity window
    * - `token.issuer_mismatch` — `iss` is not the configured issuer
@@ -162,9 +179,10 @@ export class CanopyTokenError extends Error {
  * The local authorizer could not answer, and must not pretend otherwise.
  *
  * Distinct from a denial. It is raised when the data a decision needs is not
- * merely absent but *unreadable*: most often a node the hierarchy it read does
- * not contain, one outside this Environment or created since the read. Denying
- * there would be a silent false-deny that looked like ordinary policy. A
+ * merely absent but *unreadable*: most often a node a grant or a deny names
+ * that the hierarchy does not contain, even read again. Denying there would
+ * be a silent false-deny that looked like ordinary policy. A node the caller
+ * names that Canopy does not have is a refusal (`node_unknown`), not this. A
  * credential refused a read outright (a scoped key without `hierarchy.view`)
  * rejects with the API's `CanopyError` instead.
  *

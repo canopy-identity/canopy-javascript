@@ -1,5 +1,6 @@
 import type { CallOptions, CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
+import { segment } from "../path.js";
 import { withConcurrency } from "../schema.js";
 import type {
   ConcurrencyOptions,
@@ -31,7 +32,7 @@ export class Permissions {
    * `signal` and a tight `timeoutMs` to: without them a slow answer here holds
    * an inbound request open for the client-wide deadline on every attempt.
    */
-  evaluate(
+  async evaluate(
     input: RequestBody<"ApiPermissionsController_evaluate">,
     options: CallOptions = {},
   ): Promise<ResponseBody<"ApiPermissionsController_evaluate">> {
@@ -55,7 +56,7 @@ export class Permissions {
    * `400` (`CanopyError`, `statusCode` 400) and nothing is evaluated, so split
    * a larger set into batches of 100.
    */
-  evaluateBulk(
+  async evaluateBulk(
     input: RequestBody<"ApiPermissionsController_evaluateBulk">,
     options: CallOptions = {},
   ): Promise<ResponseBody<"ApiPermissionsController_evaluateBulk">> {
@@ -72,7 +73,7 @@ export class Permissions {
    * it was inherited from. For debugging an unexpected allow or deny, not for
    * the enforcement path.
    */
-  explain(
+  async explain(
     input: RequestBody<"ApiPermissionsController_explain">,
     options: CallOptions = {},
   ): Promise<ResponseBody<"ApiPermissionsController_explain">> {
@@ -95,17 +96,17 @@ export class Permissions {
     );
   }
 
-  get(
+  async get(
     id: string,
   ): Promise<ResponseBody<"ApiPermissionsController_getPermission">> {
     return this.client.request(
       "GET",
-      `/api/v1/permissions/${encodeURIComponent(id)}`,
+      `/api/v1/permissions/${segment(id, "id")}`,
     );
   }
 
   /** Define permissions. The request takes a batch, not a single key. */
-  create(
+  async create(
     input: RequestBody<"ApiPermissionsController_createPermissions">,
   ): Promise<ResponseBody<"ApiPermissionsController_createPermissions">> {
     return this.client.request("POST", "/api/v1/permissions", { body: input });
@@ -116,22 +117,22 @@ export class Permissions {
    * read-modify-write safe — a concurrent edit answers 409 instead of being
    * silently overwritten.
    */
-  update(
+  async update(
     id: string,
     input: RequestBody<"ApiPermissionsController_updatePermission">,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiPermissionsController_updatePermission">> {
     return this.client.request(
       "PATCH",
-      `/api/v1/permissions/${encodeURIComponent(id)}`,
+      `/api/v1/permissions/${segment(id, "id")}`,
       { body: input, ...withConcurrency(options) },
     );
   }
 
-  delete(id: string, options: ConcurrencyOptions = {}): Promise<void> {
+  async delete(id: string, options: ConcurrencyOptions = {}): Promise<void> {
     return this.client.request(
       "DELETE",
-      `/api/v1/permissions/${encodeURIComponent(id)}`,
+      `/api/v1/permissions/${segment(id, "id")}`,
       withConcurrency(options),
     );
   }

@@ -26,8 +26,8 @@ jobs:
       # production: an SDK is released only against what production serves.
       CANOPY_PUBLISHED_ORIGIN: ${{ (github.base_ref == 'development' || github.ref == 'refs/heads/development') && 'https://staging.canopy-io.com' || 'https://canopy-io.com' }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24.22.0
           cache: npm

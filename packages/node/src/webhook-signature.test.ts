@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   verifyWebhookSignature,
@@ -209,5 +209,71 @@ describe("verifyWebhookSignature", () => {
     });
 
     expect(valid).toBe(false);
+  });
+
+  it.each([
+    ["NaN", Number.NaN],
+    ["Infinity", Number.POSITIVE_INFINITY],
+    ["negative", -1],
+    ["string", "300"],
+  ])("rejects toleranceSeconds: %s", async (_label, toleranceSeconds) => {
+    await expect(
+      verifyWebhookSignature({
+        headers: headers(sign(SECRET), NOW_SECONDS - 10 ** 9),
+        rawBody: BODY,
+        secret: SECRET,
+        toleranceSeconds: toleranceSeconds as number,
+        now,
+      }),
+    ).rejects.toThrow(/toleranceSeconds/);
+  });
+
+  it("accepts a toleranceSeconds of 0", async () => {
+    const valid = await verifyWebhookSignature({
+      headers: headers(sign(SECRET)),
+      rawBody: BODY,
+      secret: SECRET,
+      toleranceSeconds: 0,
+      now,
+    });
+
+    expect(valid).toBe(true);
+  });
+});
+
+describe("a header full of signatures", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const forged = (count: number) =>
+    Array.from(
+      { length: count },
+      (_, i) => `v1,${i.toString(16).padStart(64, "0")}`,
+    );
+
+  it("costs at most five checks per secret", async () => {
+    const verify = vi.spyOn(crypto.subtle, "verify");
+
+    const valid = await verifyWebhookSignature({
+      headers: headers([...forged(200), sign(SECRET)].join(" ")),
+      rawBody: BODY,
+      secret: [SECRET, PREVIOUS],
+      now,
+    });
+
+    expect(valid).toBe(false);
+    expect(verify).toHaveBeenCalledTimes(10);
+  });
+
+  it("still finds a match among the first five", async () => {
+    const valid = await verifyWebhookSignature({
+      headers: headers([...forged(4), sign(SECRET), ...forged(50)].join(" ")),
+      rawBody: BODY,
+      secret: SECRET,
+      now,
+    });
+
+    expect(valid).toBe(true);
   });
 });

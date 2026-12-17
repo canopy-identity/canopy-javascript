@@ -507,13 +507,12 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
   });
 
   /**
-   * The false-deny this exists to prevent.
-   *
-   * A node the tree does not contain (outside this Environment, or created
-   * since the tree was read) has no ancestors in the map. Walking off it would
-   * answer `false`: a silent denial that reads as ordinary policy.
+   * A node the tree does not contain, read again to be sure, is one Canopy
+   * does not have: a refusal that says so, never a walk off the map that
+   * would read as ordinary policy, and never an error any caller can cause
+   * by naming a made-up id.
    */
-  it("refuses to decide when the tree does not contain the node", async () => {
+  it("refuses with node_unknown when the tree does not contain the node", async () => {
     const request = vi.fn().mockResolvedValue(GRANTS);
     const requestConditional = vi
       .fn()
@@ -526,14 +525,12 @@ describe("LocalAuthorizer — revalidating the hierarchy", () => {
       }),
     );
 
-    const error = await authorizer
-      .evaluate(check("frontend"))
-      .catch((e: unknown) => e);
-
-    expect(isCanopyAuthorizerError(error)).toBe(true);
-    expect((error as { code: string }).code).toBe(
-      "authorizer.hierarchy_incomplete",
-    );
+    expect(await authorizer.evaluate(check("frontend"))).toEqual({
+      allowed: false,
+      reason: "node_unknown",
+      deny_id: null,
+      organization_id: null,
+    });
   });
 
   /**

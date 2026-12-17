@@ -12,6 +12,16 @@ name: Release
 # A release that failed after its publish step (a refused package, a stuck
 # runner) is run again from the Actions tab with "Run workflow" on main:
 # `changeset publish` skips the versions npm already has.
+#
+# Two jobs, so the job that can publish never runs code it does not need.
+# `verify` installs with install scripts, builds, lints and tests, holding
+# nothing but a read-only token; every dev dependency runs there. `publish`
+# holds the npm OIDC token and write access, installs with no install scripts,
+# takes the built `dist` folders from `verify` rather than building, and
+# publishes with no package lifecycle scripts, so the code that runs beside
+# those credentials is git, npm, changesets and the scripts in this file.
+# Both check out the commit that triggered the run (`github.sha`), so what is
+# published is what was verified.
 on:
   push:
     branches: [main]
@@ -22,21 +32,83 @@ concurrency:
   group: npm-publish
   cancel-in-progress: false
 
+# Read-only unless a job asks for more; only `publish` does.
 permissions:
-  contents: write # push the version commit + tags back to main
-  id-token: write # OIDC trusted publishing + provenance (no npm token needed)
+  contents: read
 
 jobs:
-  release:
+  verify:
     # A manual run publishes from main only, as a push does.
     if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # A build and test run takes a few minutes. A hung runner otherwise holds
+    # the job, and the concurrency group with it, for GitHub's default of six
+    # hours.
+    timeout-minutes: 20
+    outputs:
+      pending: ${{ steps.pending.outputs.found }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          # This job pushes nothing, so the token is not left in .git/config
+          # for a dependency's script to read.
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: "npm"
+
+      - run: npm ci
+
+      # Same gate as CI — never publish something that doesn't pass verify.
+      # It also builds every package's `dist`, which `publish` ships as is.
+      - run: npm run verify
+
+      # Nothing to do when main moved without any pending changeset — a docs
+      # merge, or a re-run after the version commit landed. The `publish` job
+      # runs only when this finds one, so the run ends green rather than
+      # committing an empty bump.
+      - name: Check for pending changesets
+        id: pending
+        run: |
+          if ls .changeset/*.md 2>/dev/null | grep -qv 'README.md'; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            echo "No pending changesets — nothing to release."
+          fi
+
+      # The built output `publish` packs. The paths inside the artifact are
+      # relative to `packages/` (`node/dist/...`), so it downloads back into
+      # `packages/`. Kept a day: long enough to re-run a failed `publish` from
+      # the same run, after which a fresh "Run workflow" builds it again.
+      - name: Upload the built packages
+        if: steps.pending.outputs.found == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: packages-dist
+          path: packages/*/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    # A manual run publishes from main only, as a push does.
+    if: github.ref == 'refs/heads/main' && needs.verify.outputs.pending == 'true'
     runs-on: ubuntu-latest
     # A publish takes about two minutes. A hung runner otherwise holds the job,
     # and the concurrency group with it, for GitHub's default of six hours.
     timeout-minutes: 20
+    permissions:
+      contents: write # push the version commit + tags back to main
+      id-token: write # OIDC trusted publishing + provenance (no npm token needed)
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
+          # The commit `verify` ran on, not wherever main is by now.
+          ref: ${{ github.sha }}
           # Full history + tags so changesets can see what was already released.
           fetch-depth: 0
 
@@ -49,12 +121,21 @@ jobs:
       # with no/empty credentials instead of performing the OIDC trusted-
       # publishing exchange. npm defaults to registry.npmjs.org anyway, and
       # OIDC needs no token configured.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: "npm"
 
-      - run: npm ci
+      # Only the changesets CLI is needed here, and it needs no install script.
+      # Skipping them also leaves the husky hooks uninstalled, so the version
+      # commit below runs no pre-commit hook.
+      - run: npm ci --ignore-scripts
+
+      - name: Download the built packages
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: packages-dist
+          path: packages
 
       # Surfaces the publish environment in the log: npm must be >= 11.5.1 and
       # the OIDC request URL must be present for trusted publishing to engage.
@@ -64,24 +145,7 @@ jobs:
           echo "npm:  $(npm -v)"
           echo "OIDC request URL present: ${ACTIONS_ID_TOKEN_REQUEST_URL:+yes}"
 
-      # Same gate as CI — never publish something that doesn't pass verify.
-      - run: npm run verify
-
-      # Nothing to do when main moved without any pending changeset — a docs
-      # merge, or a re-run after the version commit landed. Checked before the
-      # version step so the job ends green rather than committing an empty bump.
-      - name: Check for pending changesets
-        id: pending
-        run: |
-          if ls .changeset/*.md 2>/dev/null | grep -qv 'README.md'; then
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "found=false" >> "$GITHUB_OUTPUT"
-            echo "No pending changesets — nothing to release."
-          fi
-
       - name: Configure git identity
-        if: steps.pending.outputs.found == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -89,28 +153,59 @@ jobs:
       # Apply the changesets: bump versions, write changelogs, consume the
       # changeset files. Committed before publishing so the tags changesets
       # creates point at the commit that actually carries those versions.
+      # `dist` is ignored by git, so the downloaded output stays out of it.
       - name: Version
-        if: steps.pending.outputs.found == 'true'
         run: |
           npx changeset version
           git add -A
           git commit -m "chore(release): version packages [skip ci]"
 
+      # Nothing is built here, so a path a package lists in `files` that did
+      # not arrive in the download would be left out of its tarball without an
+      # error. Checked after Version, which writes a first CHANGELOG.md.
+      - name: Every published path is present
+        run: |
+          node - <<'JS'
+          const { existsSync, readdirSync, readFileSync } = require("node:fs");
+          let missing = 0;
+          for (const dir of readdirSync("packages")) {
+            if (!existsSync(`packages/${dir}/package.json`)) {
+              continue;
+            }
+
+            const pkg = JSON.parse(readFileSync(`packages/${dir}/package.json`, "utf8"));
+            if (pkg.private) {
+              continue;
+            }
+            for (const entry of pkg.files ?? []) {
+              if (!existsSync(`packages/${dir}/${entry}`)) {
+                console.error(`${pkg.name}: ${entry} is in files but not present`);
+                missing++;
+              }
+            }
+          }
+          if (missing > 0) {
+            process.exit(1);
+          }
+          console.log("confirmed: every path in each package's files is present");
+          JS
+
       # Publish the changed packages. Auth is via OIDC trusted publishing — npm
       # detects the OIDC environment automatically, so no NODE_AUTH_TOKEN is
       # needed. Provenance is on because this repo is public; sigstore
       # provenance only supports public source repositories and npm rejects the
-      # publish (422) if it is enabled on a private one.
+      # publish (422) if it is enabled on a private one. No package lifecycle
+      # script runs: the packages define none, and the output was built in
+      # `verify`.
       - name: Publish
-        if: steps.pending.outputs.found == 'true'
         env:
           NPM_CONFIG_PROVENANCE: "true"
+          NPM_CONFIG_IGNORE_SCRIPTS: "true"
         run: npx changeset publish
 
       # changesets commits nothing and tags locally; push the version commit and
       # its tags. The commit carries [skip ci], so this push won't loop.
       - name: Push version commit and tags
-        if: steps.pending.outputs.found == 'true'
         run: git push --follow-tags origin HEAD:${{ github.ref_name }}
 
       # A tag is not release notes. changesets writes the changelog and cuts a
@@ -120,7 +215,6 @@ jobs:
       # so a release can never describe a version differently from the package
       # that shipped it.
       - name: Create a GitHub Release per published version
-        if: steps.pending.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -164,7 +258,6 @@ jobs:
       # edited a version or changelog by hand). The job goes red and the
       # merge is then done by PR, which is the old behaviour.
       - name: Sync the version commit into development
-        if: steps.pending.outputs.found == 'true'
         run: |
           RELEASE_SHA="$(git rev-parse HEAD)"
 
@@ -185,7 +278,6 @@ jobs:
       # skipped and the harness's weekly schedule picks the versions up
       # instead.
       - name: Run the skill harness in canopy against the published packages
-        if: steps.pending.outputs.found == 'true'
         env:
           CANOPY_DISPATCH_TOKEN: ${{ secrets.CANOPY_DISPATCH_TOKEN }}
         run: |

@@ -89,6 +89,22 @@ const page = await canopy.client.request("GET", "/api/v1/audit-events", {
 });
 ```
 
+A request never leaves the route it names. A resource method refuses an id
+that is missing, empty, whitespace, `.` or `..` with a `TypeError`, through
+the promise it returns (or the first page of a list), and sends nothing, so
+`organizations.delete("")` cannot reach `DELETE /api/v1/organizations/`.
+`client.request` refuses, the same way, a path that would leave Canopy's
+address (`//elsewhere.example/x`) or that has an empty segment, a `.` or `..`
+segment (raw or percent-encoded), a backslash or a control character.
+
+No request follows a redirect, so the API key and the body are never sent to
+the address one names. A redirect from Canopy's address rejects with
+`CanopyConnectionError` with `redirected: true`, and is not retried: set
+`baseUrl` (or an agent's `issuer`) to the final address. Logging a client
+(`console.log(canopy)`, `JSON.stringify`) never prints its credential or the
+`headers` you passed; neither does logging a `CanopyAgent`, its credential or
+the tokens it holds.
+
 ### Verifying an access token
 
 Authorization asks the API a question. Authentication does not: Canopy signs
@@ -110,7 +126,8 @@ try {
   claims.environment_id; // present on identity tokens
 } catch (error) {
   // 401 when the token is at fault, 503 when the signing keys could not be
-  // read and the token may be good. `error.code` is for your logs:
+  // read and the token may be good, 500 when the keys' address answered with
+  // a redirect (token.jwks_redirected). `error.code` is for your logs:
   // token.expired, token.signature_invalid, token.jwks_unavailable, ...
   const { status, message } = tokenErrorStatus(error);
 
@@ -221,7 +238,9 @@ held. On a custom auth domain, pass `issuer` instead of `environmentId`.
 If Canopy cannot be reached when the cached keys are due for a refresh, the
 verifier keeps verifying with the keys it holds; only a verifier that has never
 loaded a key set, or a token signed by a key it has never seen, answers
-`token.jwks_unavailable`.
+`token.jwks_unavailable`. The key set is never read through a redirect: one
+answers `token.jwks_redirected`, which means `issuer` (or `jwksUri`) is not the
+final address.
 
 Every person's token carries an audience: a Hosted Login token your
 `client_id`, a Direct API token the id of the Environment that issued it. Name
@@ -470,11 +489,16 @@ from this machine's clock (`toleranceSeconds` changes it). For a while after
 you rotate the secret the header carries two signatures, the new secret's
 first, so a receiver still holding the old secret keeps verifying. To roll
 the new secret out without a gap, pass both: `secret: [newSecret, oldSecret]`.
-It runs on Web Crypto, so it works in edge workers as well as Node.
+Only the first five signatures in the header are checked. A `toleranceSeconds`
+that is not a finite number of 0 or more (`NaN` from an unset environment
+variable read through `Number()`, or `Infinity`) rejects with a `TypeError`
+rather than accepting a delivery of any age. It runs on Web Crypto, so it
+works in edge workers as well as Node.
 
-Deliveries are at least once. `X-Canopy-Webhook-Id` is the same across
-retries: use it as an idempotency key for your own handlers. `applyEvent` is
-safe to repeat.
+Canopy retries a delivery, so the same one can arrive more than once:
+`X-Canopy-Webhook-Id` is the same across retries, and a handler treats a
+delivery whose id it has seen before as already handled. `applyEvent` is safe
+to repeat.
 
 `WebhookEvent<"assignment.updated">` is the delivery of one event, and
 `WebhookEventName` is every event a subscription can receive. The API's
@@ -532,8 +556,9 @@ every request then finds the cache expired and refetches.
 Each answer is `{ allowed, reason, deny_id, organization_id }`, and carries a
 reason when it is no, from what the grant roots and the tree can say:
 `permission_not_held`, `outside_grants`, `expired`, `not_yet_effective`,
-`denied`, `staff_entry_refused`, `acting_agent_not_granted`, or
-`node_missing` for a `node` check with no node. `deny_id` names the deny that
+`denied`, `staff_entry_refused`, `acting_agent_not_granted`,
+`node_missing` for a `node` check with no node, or `node_unknown` for a node
+the hierarchy does not contain (see below). `deny_id` names the deny that
 refused when the reason is `denied`, and is null otherwise. `organization_id`
 names the organization that refused staff when the reason is
 `staff_entry_refused`, the id the API's `403` carries in
@@ -550,7 +575,7 @@ so one hook sees every refusal (`@canopy-io/nestjs` does): `identity_missing`
 (no identity on the request, reported with an empty `identity_id`),
 `org_missing` (an organization check on a request acting in none), and
 `identity_unknown` (Canopy answered `404` for the subject's grants). An
-exhaustive `switch` over `LocalDenialReason` needs all eleven.
+exhaustive `switch` over `LocalDenialReason` needs all twelve.
 
 A deny refuses a permission at a node and everything beneath it, whatever the
 grants allow. The grants read carries the identity's deny roots beside its
@@ -772,7 +797,8 @@ authorization model this version does not know) throws rather than answering
 the rules they describe; an unknown one is refused with `CanopyAuthorizerError`
 (`authorizer.model_version_unknown`) instead of being walked as if the rules
 had not changed, and upgrading the package is the fix. `authorizationErrorStatus` turns the error into the response to send:
-`503` when Canopy did not answer, `500` for a misconfiguration no retry fixes,
+`503` when Canopy did not answer, `500` for a misconfiguration no retry fixes
+(Canopy's address answering with a redirect among them),
 `403` for an identity Canopy does not know. The NestJS guard uses the same
 mapping.
 
@@ -807,11 +833,21 @@ grant roots and `hierarchy.view` (the tree):
 A read the key lacks the scope for is refused `403 authorization.denied`
 before anything is read, and the check rejects with that `CanopyError`;
 `authorizationErrorStatus` turns it into a `500`, because no request can pass
-until the key is fixed. A node the tree does not contain (one outside this
-Environment, or created since the tree was last read) raises
+until the key is fixed.
+
+A node the caller names that the tree does not contain (in a check, or as
+the node of `holdsAnywhereUnder`, `permissionsAt` or `permissionsAtMany`) is
+read for again once, so a node created since the tree was read is found. One
+still missing is outside this Environment, deleted or made up: the check is
+refused with `node_unknown`, which reaches `onDecision` and `onDenied` like
+any refusal, and the list methods answer as for a subtree where nothing is
+held. Anyone signed in can name such an id by editing a URL, so it is a
+refusal, not an error. A burst of unknown ids costs at most one read of the
+tree every five seconds, and a read that fails rejects the check as any
+failed read does. A node a grant or a deny names that is still missing after
+the read is Canopy's own data disagreeing with itself, and raises
 `CanopyAuthorizerError` with `authorizer.hierarchy_incomplete` rather than
-returning `false`: not being able to see the node is not the same as the
-subject lacking the permission there.
+returning `false`.
 
 ## What the hand-written layer is for
 

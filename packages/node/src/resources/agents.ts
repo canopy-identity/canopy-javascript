@@ -1,5 +1,6 @@
 import type { CallOptions, CanopyClient } from "../client.js";
 import { paginate, type Paginator } from "../pagination.js";
+import { segment } from "../path.js";
 import { withConcurrency, withIdempotency } from "../schema.js";
 import type {
   ConcurrencyOptions,
@@ -40,11 +41,11 @@ export class Agents {
     );
   }
 
-  get(id: string): Promise<ResponseBody<"ApiAgentsController_get">> {
+  async get(id: string): Promise<ResponseBody<"ApiAgentsController_get">> {
     return this.client.request("GET", agentPath(id));
   }
 
-  create(
+  async create(
     input: RequestBody<"ApiAgentsController_create">,
   ): Promise<ResponseBody<"ApiAgentsController_create">> {
     return this.client.request("POST", "/api/v1/agents", { body: input });
@@ -55,7 +56,7 @@ export class Agents {
    * read-modify-write safe: a concurrent edit answers 409 instead of being
    * silently overwritten.
    */
-  update(
+  async update(
     id: string,
     input: RequestBody<"ApiAgentsController_update">,
     options: ConcurrencyOptions = {},
@@ -67,7 +68,7 @@ export class Agents {
   }
 
   /** Deletes the agent, with its roles, credentials and memberships, everywhere. */
-  delete(id: string): Promise<void> {
+  async delete(id: string): Promise<void> {
     return this.client.request("DELETE", agentPath(id));
   }
 
@@ -77,7 +78,7 @@ export class Agents {
    * verify until they expire, so your API stops it by authorizing each
    * request against its grants, which come back empty from now on.
    */
-  suspend(
+  async suspend(
     id: string,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiAgentsController_setStatus">> {
@@ -85,7 +86,7 @@ export class Agents {
   }
 
   /** Lifts a suspend of the whole agent. A suspend at another level still stands. */
-  resume(
+  async resume(
     id: string,
     options: ConcurrencyOptions = {},
   ): Promise<ResponseBody<"ApiAgentsController_setStatus">> {
@@ -93,7 +94,7 @@ export class Agents {
   }
 
   /** Adds the agent to an Environment, where it may then hold roles and credentials. */
-  addEnvironment(
+  async addEnvironment(
     id: string,
     environmentId: string,
   ): Promise<ResponseBody<"ApiAgentsController_addEnvironmentMembership">> {
@@ -105,15 +106,15 @@ export class Agents {
   }
 
   /** Takes the agent out of an Environment, with its roles and credentials there. */
-  removeEnvironment(id: string, environmentId: string): Promise<void> {
+  async removeEnvironment(id: string, environmentId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `${agentPath(id)}/environment-memberships/${encodeURIComponent(environmentId)}`,
+      `${agentPath(id)}/environment-memberships/${segment(environmentId, "environmentId")}`,
     );
   }
 
   /** Suspends the agent in one Environment, leaving it working in the others. */
-  suspendInEnvironment(
+  async suspendInEnvironment(
     id: string,
     environmentId: string,
     options: ConcurrencyOptions = {},
@@ -122,7 +123,7 @@ export class Agents {
   }
 
   /** Lifts the agent's suspend in one Environment. */
-  resumeInEnvironment(
+  async resumeInEnvironment(
     id: string,
     environmentId: string,
     options: ConcurrencyOptions = {},
@@ -135,7 +136,7 @@ export class Agents {
    * everywhere beneath it, and may still act elsewhere. Your side's suspend;
    * the organization's own administrator lifts only theirs.
    */
-  suspendInOrganization(
+  async suspendInOrganization(
     id: string,
     organizationId: string,
   ): Promise<ResponseBody<"ApiAgentsController_suspendInOrganization">> {
@@ -146,7 +147,10 @@ export class Agents {
   }
 
   /** Lifts your side's suspend of the agent in one organization. */
-  resumeInOrganization(id: string, organizationId: string): Promise<void> {
+  async resumeInOrganization(
+    id: string,
+    organizationId: string,
+  ): Promise<void> {
     return this.client.request(
       "DELETE",
       organizationSuspensionPath(id, organizationId),
@@ -190,7 +194,7 @@ export class Agents {
    * `idempotencyKey` to make a retry return the same credential instead of a
    * second one.
    */
-  addCredential(
+  async addCredential(
     id: string,
     input: RequestBody<"ApiAgentsController_addCredential">,
     options: IdempotencyOptions = {},
@@ -202,10 +206,10 @@ export class Agents {
   }
 
   /** Removes a credential: the agent can no longer sign in with it. */
-  removeCredential(id: string, credentialId: string): Promise<void> {
+  async removeCredential(id: string, credentialId: string): Promise<void> {
     return this.client.request(
       "DELETE",
-      `${agentPath(id)}/credentials/${encodeURIComponent(credentialId)}`,
+      `${agentPath(id)}/credentials/${segment(credentialId, "credentialId")}`,
     );
   }
 
@@ -230,7 +234,7 @@ export class Agents {
    * `idempotencyKey` to make a retry return the same assignment instead of
    * a second one.
    */
-  assignRole(
+  async assignRole(
     id: string,
     input: RequestBody<"ApiAgentRolesController_assignRole">,
     options: IdempotencyOptions & AgentEnvironmentOptions = {},
@@ -247,7 +251,7 @@ export class Agents {
   }
 
   /** Changes a role assignment's role or window. Pass `ifMatch` with its `version`. */
-  updateRole(
+  async updateRole(
     id: string,
     assignmentId: string,
     input: RequestBody<"ApiAgentRolesController_updateAssignment">,
@@ -257,7 +261,7 @@ export class Agents {
 
     return this.client.request(
       "PATCH",
-      `${agentPath(id)}/assignments/${encodeURIComponent(assignmentId)}`,
+      `${agentPath(id)}/assignments/${segment(assignmentId, "assignmentId")}`,
       {
         body: input,
         ...call,
@@ -267,7 +271,7 @@ export class Agents {
   }
 
   /** Removes a role assignment from the agent. */
-  removeRole(
+  async removeRole(
     id: string,
     assignmentId: string,
     options: ConcurrencyOptions & AgentEnvironmentOptions = {},
@@ -276,7 +280,7 @@ export class Agents {
 
     return this.client.request(
       "DELETE",
-      `${agentPath(id)}/assignments/${encodeURIComponent(assignmentId)}`,
+      `${agentPath(id)}/assignments/${segment(assignmentId, "assignmentId")}`,
       {
         ...call,
         ...withConcurrency(ifMatch === undefined ? {} : { ifMatch }),
@@ -284,7 +288,7 @@ export class Agents {
     );
   }
 
-  private setStatus(
+  private async setStatus(
     id: string,
     status: "active" | "suspended",
     options: ConcurrencyOptions,
@@ -295,7 +299,7 @@ export class Agents {
     });
   }
 
-  private setEnvironmentStatus(
+  private async setEnvironmentStatus(
     id: string,
     environmentId: string,
     status: "active" | "suspended",
@@ -303,21 +307,21 @@ export class Agents {
   ): Promise<ResponseBody<"ApiAgentsController_setEnvironmentStatus">> {
     return this.client.request(
       "PATCH",
-      `${agentPath(id)}/environment-memberships/${encodeURIComponent(environmentId)}/status`,
+      `${agentPath(id)}/environment-memberships/${segment(environmentId, "environmentId")}/status`,
       { body: { status }, ...withConcurrency(options) },
     );
   }
 }
 
 function agentPath(id: string): string {
-  return `/api/v1/agents/${encodeURIComponent(id)}`;
+  return `/api/v1/agents/${segment(id, "id")}`;
 }
 
 function organizationSuspensionPath(
   id: string,
   organizationId: string,
 ): string {
-  return `${agentPath(id)}/organization-suspensions/${encodeURIComponent(organizationId)}`;
+  return `${agentPath(id)}/organization-suspensions/${segment(organizationId, "organizationId")}`;
 }
 
 export type AgentItem = ItemOf<ResponseBody<"ApiAgentsController_list">>;

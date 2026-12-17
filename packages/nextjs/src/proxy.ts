@@ -249,11 +249,65 @@ async function callback(
   return response;
 }
 
+/**
+ * Sign out, on a navigation only, and answer with `no-store`, so no cache
+ * keeps either answer.
+ */
 async function signOut(
   request: NextRequest,
   config: CanopyNextConfig,
   client: ClientOrigin,
 ): Promise<NextResponse> {
+  const response = await signOutAnswer(request, config, client);
+
+  response.headers.set("Cache-Control", "no-store");
+
+  return response;
+}
+
+/**
+ * Whether the browser is navigating to the address, rather than fetching
+ * it or fetching it ahead of time. Next.js's router fetches a `<Link>`'s
+ * target with `Sec-Fetch-Mode: cors`, both when it prefetches the link and
+ * when the link is clicked, and removes its own `RSC` and
+ * `Next-Router-Prefetch` headers before the proxy sees the request; a
+ * browser's own prefetch or prerender navigates with `Sec-Purpose:
+ * prefetch` (`Purpose: prefetch` in older browsers). A browser that sends
+ * no `Sec-Fetch-Mode` is taken at its word.
+ */
+function isNavigation(request: NextRequest): boolean {
+  const mode = request.headers.get("sec-fetch-mode");
+
+  if (mode !== null && mode !== "navigate") {
+    return false;
+  }
+
+  const purpose =
+    request.headers.get("sec-purpose") ?? request.headers.get("purpose");
+
+  return purpose?.split(";")[0]?.trim().toLowerCase() !== "prefetch";
+}
+
+async function signOutAnswer(
+  request: NextRequest,
+  config: CanopyNextConfig,
+  client: ClientOrigin,
+): Promise<NextResponse> {
+  // A fetch or a prefetch ends nothing: a <Link> to this route is
+  // prefetched as soon as it is on screen. The refusal is not a success,
+  // so Next.js's router, which sent the fetch for a clicked <Link>,
+  // navigates to the address in full instead, and that navigation signs
+  // out; a browser drops a prefetch that was refused.
+  if (!isNavigation(request)) {
+    return new NextResponse(
+      "Signing out takes a navigation to this address, not a fetch or a prefetch.",
+      {
+        status: 403,
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      },
+    );
+  }
+
   // A link on this site's pages, or a typed address or bookmark (`none`),
   // signs out. Another site's link or form, a sibling subdomain's included
   // (`same-site`), carries the cookies on a top-level navigation too: it

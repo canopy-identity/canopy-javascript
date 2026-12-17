@@ -564,15 +564,6 @@ function sessionEnded(error: unknown): boolean {
   return SESSION_OVER_CODES.has(codeOf(error) ?? "");
 }
 
-/** Whether `url` is a social account link coming back. */
-function isLinkReturn(url: URL): boolean {
-  const params = url.searchParams;
-
-  return (
-    params.has("state") && (params.has("link_code") || params.has("error"))
-  );
-}
-
 function first(table: [RegExp, string][], value: string): string | null {
   return table.find(([pattern]) => pattern.test(value))?.[1] ?? null;
 }
@@ -768,7 +759,9 @@ class AccountForm {
   async #arrival(): Promise<State> {
     const url = this.#arrivedAt;
 
-    if (isLinkReturn(url)) {
+    // A return the client answers, but not a sign-in's, which is the
+    // sign-in form's.
+    if (this.#client.isReturn(url) && !url.searchParams.has("sso_token")) {
       // `start()` redeems the return once, even when the app also calls it.
       const result = await this.#client.start();
 

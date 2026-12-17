@@ -22,7 +22,7 @@ import {
   CanopyBrowserClient,
   CanopyConnectionError,
 } from "@canopy-io/browser";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { CanopyAuth } from "./canopy-auth";
 import { CanopyPermissions } from "./canopy-permissions";
@@ -82,6 +82,39 @@ describe("provideCanopy", () => {
 
     expect(fake.startCalls).toEqual([{}]);
     expect(TestBed.inject(Location).path(true)).toBe("/projects/5?tab=a#top");
+  });
+
+  it("finishes starting when the address cannot be applied, and leaves the page where it is", async () => {
+    const fake = new FakeClient();
+    const replaceState = vi.fn(() => {
+      throw new DOMException("refused", "SecurityError");
+    });
+
+    setUp(fake, {}, [{ provide: Location, useValue: { replaceState } }]);
+
+    const done = initializing();
+
+    fake.setSignedIn();
+    fake.finishStart({ status: "signed-in", returnTo: "/reports" });
+
+    await expect(done).resolves.toBeUndefined();
+    expect(replaceState).toHaveBeenCalledWith("/reports");
+    expect(TestBed.inject(CanopyAuth).status()).toBe("signed-in");
+  });
+
+  it("finishes starting when handed another origin's address", async () => {
+    const fake = new FakeClient();
+
+    setUp(fake);
+
+    const before = location.href;
+    const done = initializing();
+
+    fake.setSignedIn();
+    fake.finishStart({ status: "signed-in", returnTo: "//evil.example/x" });
+
+    await expect(done).resolves.toBeUndefined();
+    expect(new URL(location.href).origin).toBe(new URL(before).origin);
   });
 
   it("passes resume: false to start", async () => {
