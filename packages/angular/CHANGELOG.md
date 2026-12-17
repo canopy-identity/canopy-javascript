@@ -1,5 +1,13 @@
 # @canopy-io/angular
 
+## 0.4.4
+
+### Patch Changes
+
+- 55fc17b: `provideCanopy` no longer stops the app starting when the page the sign-in began on cannot be put in the address bar: the page stays where it is and bootstrap goes on. `returnTo` is always a path on your app's origin (see `@canopy-io/browser`).
+- Updated dependencies [55fc17b]
+  - @canopy-io/browser@0.10.0
+
 ## 0.4.3
 
 ### Patch Changes

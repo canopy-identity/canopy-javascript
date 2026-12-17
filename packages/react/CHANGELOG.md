@@ -1,5 +1,13 @@
 # @canopy-io/react
 
+## 0.4.4
+
+### Patch Changes
+
+- 55fc17b: `CanopyProvider` no longer turns a failure to go back to the sign-in's page into an unhandled promise rejection. If `history` refuses the address, the page stays where it is and the app goes on. If your `onRedirectCallback` throws, the error reaches the nearest error boundary, as other errors in your app do. `returnTo` is always a path on your app's origin (see `@canopy-io/browser`).
+- Updated dependencies [55fc17b]
+  - @canopy-io/browser@0.10.0
+
 ## 0.4.3
 
 ### Patch Changes
