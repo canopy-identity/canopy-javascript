@@ -1,5 +1,14 @@
 # @canopy-io/nextjs
 
+## 0.6.1
+
+### Patch Changes
+
+- 8fd8f48: An app registered as an outside app of the Environment keeps its people signed in now that `TokenVerifier` refuses an outside app's token by default: `auth()` reads only tokens the app obtained for itself, so it accepts its own. Nothing changes for any other app.
+- Updated dependencies [8fd8f48]
+- Updated dependencies [8fd8f48]
+  - @canopy-io/node@0.34.0
+
 ## 0.6.0
 
 ### Minor Changes
