@@ -1,5 +1,12 @@
 # @canopy-io/node
 
+## 0.34.0
+
+### Minor Changes
+
+- 8fd8f48: The types follow Canopy's current API. `client.request` reaches, typed, the SAML apps (`/api/v1/saml-apps`), an Environment's SAML signing certificates (`/api/v1/saml-signing-certificates`) and sending an app its people (`/api/v1/app-provisioning/:id`). OAuth clients gain `app_kind`, `sign_in_access` with its lists, `released_claims` and `release_roles`, and the `oauth_client.updated` webhook gains `refresh_tokens_revoked`. The descriptions of a client secret and a SCIM token say what Canopy stores: a SHA-256 hash alone.
+- 8fd8f48: `TokenVerifier` refuses a token issued to an outside app (an OAuth client registered as another company's app, `app_kind: "third_party"`) with the new code `token.third_party_app_not_allowed`, which `tokenErrorStatus` answers `401`. `CanopyTokenGuard` in `@canopy-io/nestjs` answers it `401` too. Before, such a token was refused by its audience alone, so an API that listed the outside app's `client_id` in `audience` let that company call it as the person who signed in. The outside app's own code, verifying the tokens issued to it, sets `allowThirdPartyAppTokens: true`. `CanopyTokenClaims` types `app_kind`.
+
 ## 0.33.0
 
 ### Minor Changes

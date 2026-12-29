@@ -1,5 +1,17 @@
 # @canopy-io/nestjs
 
+## 0.13.0
+
+### Minor Changes
+
+- 8fd8f48: `TokenVerifier` refuses a token issued to an outside app (an OAuth client registered as another company's app, `app_kind: "third_party"`) with the new code `token.third_party_app_not_allowed`, which `tokenErrorStatus` answers `401`. `CanopyTokenGuard` in `@canopy-io/nestjs` answers it `401` too. Before, such a token was refused by its audience alone, so an API that listed the outside app's `client_id` in `audience` let that company call it as the person who signed in. The outside app's own code, verifying the tokens issued to it, sets `allowThirdPartyAppTokens: true`. `CanopyTokenClaims` types `app_kind`.
+
+### Patch Changes
+
+- Updated dependencies [8fd8f48]
+- Updated dependencies [8fd8f48]
+  - @canopy-io/node@0.34.0
+
 ## 0.12.0
 
 ### Minor Changes
