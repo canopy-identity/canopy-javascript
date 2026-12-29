@@ -163,6 +163,8 @@ export class CanopyTokenError extends Error {
    * - `token.audience_mismatch` — `aud` does not include the configured audience
    * - `token.audience_unverified` — token has an `aud` but none was configured
    * - `token.preauth_not_allowed` — a pre-auth token, which grants no access
+   * - `token.third_party_app_not_allowed`: a token issued to an outside app
+   *   (see `allowThirdPartyAppTokens`)
    * - `token.type_not_allowed` — a principal type the verifier does not accept
    *   (see `allowedTypes`)
    */

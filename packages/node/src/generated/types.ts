@@ -573,7 +573,7 @@ export interface paths {
         put?: never;
         /**
          * Create an invite
-         * @description Creates a single identity invite in the active Environment and returns it along with a tokenized `accept_url`. The effective intent is derived server-side from existing identity state — a net-new email becomes `activate`, an existing identity without active access becomes `add_to_app`, and `password_reset` is honored only for an existing identity. An optional `role_id` + `node_id` pair (both or neither) seeds an initial role assignment applied at acceptance. Invites expire after 7 days, or 24 hours for `password_reset`; the email is sent unless `send_email: false`, in which case the caller delivers `accept_url` itself. `accept_url` and `send_email: false` are for an API key and a Console user: a caller signed in with an identity access token is never returned `accept_url`, is refused `send_email: false` with `400 invite.send_email_required`, and reads `intent: activate` for every invitation but a `password_reset`. A duplicate pending invite for the same recipient returns `409`.
+         * @description Creates a single identity invite in the active Environment and returns it along with a tokenized `accept_url`. The effective intent is derived server-side from existing identity state — a net-new email becomes `activate`, an existing identity without active access becomes `add_to_app`, and `password_reset` is honored only for an active member of the Environment, and anyone else is answered as an address with no identity. An optional `role_id` + `node_id` pair (both or neither) seeds an initial role assignment applied at acceptance. Invites expire after 7 days, or 24 hours for `password_reset`; the email is sent unless `send_email: false`, in which case the caller delivers `accept_url` itself. `accept_url` and `send_email: false` are for an API key and a Console user: a caller signed in with an identity access token is never returned `accept_url`, is refused `send_email: false` with `400 invite.send_email_required`, and reads `intent: activate` for every invitation but a `password_reset`. A duplicate pending invite for the same recipient returns `409`.
          */
         post: operations["ApiIdentityInvitesController_createInvite"];
         delete?: never;
@@ -633,7 +633,7 @@ export interface paths {
         put?: never;
         /**
          * Resend an invite
-         * @description Resends the email for a `pending` invite in the active Environment, generating a fresh token, invalidating the previous one, and resetting the expiry (7 days, or 24 hours for `password_reset`). Returns the new tokenized `accept_url` to an API key or a Console user; a caller signed in with an identity access token is not returned it. Subject to a 5-minute cooldown between resends. Returns `404` when the invite is not found and `400` when it is not in `pending` status or the cooldown has not elapsed.
+         * @description Resends the email for a `pending` invite in the active Environment, generating a fresh token, invalidating the previous one, and resetting the expiry (7 days, or 24 hours for `password_reset`). Returns the new tokenized `accept_url` to an API key or a Console user; a caller signed in with an identity access token is not returned it. Subject to a 5-minute cooldown between resends. Returns `404` when the invite is not found and `400` when it is not in `pending` status, the cooldown has not elapsed, or a `password_reset` invite's person is no longer an active member of the Environment (`invite.password_reset_no_identity`).
          */
         post: operations["ApiIdentityInvitesController_resendInvite"];
         delete?: never;
@@ -3841,7 +3841,7 @@ export interface paths {
         put?: never;
         /**
          * Mint a SCIM bearer token for the Environment
-         * @description Mints a new SCIM bearer token for the current Environment, returning the raw `token` exactly once alongside its `id`, `token_preview`, and the SCIM `base_url` the IdP admin pastes into Okta/Entra. The raw value is bcrypt-hashed for storage (with a SHA-256 lookup hash) and is never recoverable afterwards. Accepts an optional human `name` label and returns `201`. The token expires 365 days after minting (`expires_at`); once it has, the provider's requests are refused with `401`, so replace it before then.
+         * @description Mints a new SCIM bearer token for the current Environment, returning the raw `token` exactly once alongside its `id`, `token_preview`, and the SCIM `base_url` the IdP admin pastes into Okta/Entra. Only its SHA-256 hash is stored, so the raw value is never recoverable afterwards. Accepts an optional human `name` label and returns `201`. The token expires 365 days after minting (`expires_at`); once it has, the provider's requests are refused with `401`, so replace it before then.
          */
         post: operations["ApiScimTokensController_create"];
         delete?: never;
@@ -4265,7 +4265,7 @@ export interface paths {
         put?: never;
         /**
          * Register a new OAuth client
-         * @description Registers a new OAuth client in the current Environment with the given `name`, `redirect_uris`, and optional `scopes` (defaulting to `openid profile email`), each one of `openid`, `profile`, `email`, `org` and `permissions`; any other value is refused with `400` (`oauth.client_scope_unknown`). `client_type` is `confidential` (when omitted: a backend holds the secret) or `public` (a single-page or mobile app that cannot keep one: no secret is minted, `client_secret` in the response is null, the client authenticates at the token endpoint with `client_id` alone, and it may also register a private-use scheme such as `com.example.app:/callback` or a loopback address whose port is ignored, in `redirect_uris` and in `post_logout_redirect_uris` alike). The type is fixed at registration. A machine client is always confidential (`400 oauth.machine_client_public_invalid`). With `client_kind: machine` it registers a machine client instead: a principal of its own that holds roles (see the assignments routes) and obtains tokens for itself, with an optional `organization_node_id` (the one organization it acts in), optional `allowed_audiences` and the `permissions` scope, the `client_credentials` grant only and no redirect URIs; it counts toward the plan's machine-credential allowance (`409 plan_limit_exceeded`). Generates the `client_id` and a `client_secret` that is bcrypt-hashed at rest; the raw secret is returned in this response only and is never retrievable again. Responds `201 Created`.
+         * @description Registers a new OAuth client in the current Environment with the given `name`, `redirect_uris`, and optional `scopes` (defaulting to `openid profile email`), each one of `openid`, `profile`, `email`, `org` and `permissions`; any other value is refused with `400` (`oauth.client_scope_unknown`). `client_type` is `confidential` (when omitted: a backend holds the secret) or `public` (a single-page or mobile app that cannot keep one: no secret is minted, `client_secret` in the response is null, the client authenticates at the token endpoint with `client_id` alone, and it may also register a private-use scheme such as `com.example.app:/callback` or a loopback address whose port is ignored, in `redirect_uris` and in `post_logout_redirect_uris` alike). The type is fixed at registration. A machine client is always confidential (`400 oauth.machine_client_public_invalid`). With `client_kind: machine` it registers a machine client instead: a principal of its own that holds roles (see the assignments routes) and obtains tokens for itself, with an optional `organization_node_id` (the one organization it acts in), optional `allowed_audiences` and the `permissions` scope, the `client_credentials` grant only and no redirect URIs; it counts toward the plan's machine-credential allowance (`409 plan_limit_exceeded`). Generates the `client_id` and a `client_secret` that is stored only as a SHA-256 hash; the raw secret is returned in this response only and is never retrievable again. A web client also takes `app_kind` (`first_party` when omitted, or `third_party`, which must send `sign_in_access`; fixed at registration) and `sign_in_access` with its lists, which say who may sign in through it: `everyone` (when omitted), `organizations` (`sign_in_organization_ids`) or `roles` (`sign_in_role_ids`, `sign_in_role_template_ids`). A `third_party` client also takes `released_claims` and `release_roles`, which say what it is sent about a person beyond its scopes, and is never given the `permissions` scope. Responds `201 Created`.
          */
         post: operations["ApiOAuthClientsController_create"];
         delete?: never;
@@ -4317,7 +4317,7 @@ export interface paths {
         head?: never;
         /**
          * Update OAuth client
-         * @description Updates an OAuth client's mutable fields (`name`, `redirect_uris`, `post_logout_redirect_uris`, `backchannel_logout_uri`, `scopes`, `is_active`, `invite_redirect_url`, `initiate_login_uri`, and for a web client `branding`, the settings it carries over its Environment's branding; for a machine client `allowed_audiences`), scoped to the current Environment. `id` in the path is the client's `client_id`, not the `id` field of a client response, which answers `404` here. A `scopes` value outside `openid`, `profile`, `email`, `org` and `permissions` is refused with `400` (`oauth.client_scope_unknown`). Returns the updated client, or `404` when the client is not found in this Environment. Send `If-Match` with the client's `version` to refuse a stale write (`409 version_mismatch`). Setting a `branding` value answers `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization, `400` (`oauth.machine_client_branding_invalid`) on a machine client, `400` (`oauth.client_page_template_invalid`) for `page_template` or `page_template_sources`, and `400` (`oauth.client_signup_fields_invalid`) for `signup_fields` or the wording of a sign-up field, all of which belong to the Environment; returning one to the Environment's with `null` is always allowed. The secret is not rotated here.
+         * @description Updates an OAuth client's mutable fields (`name`, `redirect_uris`, `post_logout_redirect_uris`, `backchannel_logout_uri`, `scopes`, `is_active`, `invite_redirect_url`, `initiate_login_uri`, and for a web client `branding`, the settings it carries over its Environment's branding; for a machine client `allowed_audiences`), scoped to the current Environment. `id` in the path is the client's `client_id`, not the `id` field of a client response, which answers `404` here. A `scopes` value outside `openid`, `profile`, `email`, `org` and `permissions` is refused with `400` (`oauth.client_scope_unknown`). Returns the updated client, or `404` when the client is not found in this Environment. Send `If-Match` with the client's `version` to refuse a stale write (`409 version_mismatch`). Setting a `branding` value answers `403` (`plan_feature_unavailable`) when the Account's plan does not include hosted page customization, `400` (`oauth.machine_client_branding_invalid`) on a machine client, `400` (`oauth.client_page_template_invalid`) for `page_template` or `page_template_sources`, and `400` (`oauth.client_signup_fields_invalid`) for `signup_fields` or the wording of a sign-up field, all of which belong to the Environment; returning one to the Environment's with `null` is always allowed. A web client's `sign_in_access` and its lists may change here; changing `sign_in_access` empties the lists of the other choice, a list is replaced whole, and `app_kind` cannot change (`400 oauth.client_app_kind_fixed`). A `third_party` client's `released_claims` (replaced whole) and `release_roles` may change here too. Changing a web client's `is_active` ends every refresh token it holds, so people sign in to it again after it is turned back on. The secret is not rotated here.
          */
         patch: operations["ApiOAuthClientsController_update"];
         trace?: never;
@@ -4404,6 +4404,250 @@ export interface paths {
         get: operations["ApiOAuthClientsController_getGrants"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/saml-apps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List SAML apps
+         * @description One page of the Environment's SAML apps. Newest first by default; sort by `name` or `created`, and search their names with `q`. Answers on every plan.
+         */
+        get: operations["ApiSamlAppsController_list"];
+        put?: never;
+        /**
+         * Add a SAML app
+         * @description Adds an outside app that people sign in to with a SAML assertion. Send its `entity_id`, where it receives assertions (`acs_urls`) and who may sign in (`sign_in_access`, with its list); `name_id_format`, `attribute_names`, `scopes`, `released_claims` and `release_roles` are optional. The answer carries `identity_provider`: the entity ID, sign-in address and metadata address to enter in the app. The Environment's first SAML app also makes its SAML signing certificate. Needs the `saml_apps` plan feature.
+         */
+        post: operations["ApiSamlAppsController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/saml-apps/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a SAML app
+         * @description One SAML app of the Environment, with its SAML settings, who may sign in, what it is sent, and `identity_provider`. Answers on every plan.
+         */
+        get: operations["ApiSamlAppsController_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a SAML app
+         * @description Deletes a SAML app with its settings and every person's approval of it. The Environment's SAML signing certificate stays. Answers on every plan.
+         */
+        delete: operations["ApiSamlAppsController_remove"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a SAML app
+         * @description Changes a SAML app: each field sent replaces what it holds, and `is_active` turns it off or on. Send the app's `version` in `If-Match` to refuse a stale write. Turning an app off answers on every plan; any other change needs the `saml_apps` plan feature.
+         */
+        patch: operations["ApiSamlAppsController_update"];
+        trace?: never;
+    };
+    "/api/v1/saml-signing-certificates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the SAML signing certificates
+         * @description The Environment's SAML signing certificates: the `current` one its assertions are signed with, and a `next` one while one waits to replace it, each with its PEM, SHA-256 fingerprint and validity. Empty until the Environment's first SAML app is added. Answers on every plan.
+         */
+        get: operations["ApiSamlSigningCertificatesController_list"];
+        put?: never;
+        /**
+         * Make a new SAML signing certificate
+         * @description Makes a certificate that waits (`next`) beside the current one, valid for ten years, so it can be given to each SAML app before the switch. One waits at a time. Needs the `saml_apps` plan feature.
+         */
+        post: operations["ApiSamlSigningCertificatesController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/saml-signing-certificates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Discard the waiting SAML signing certificate
+         * @description Discards the certificate that waits (`next`). The current one is never discarded; it is replaced by switching to a new one. Answers on every plan.
+         */
+        delete: operations["ApiSamlSigningCertificatesController_discard"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/saml-signing-certificates/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Switch to the waiting SAML signing certificate
+         * @description Makes the waiting certificate the current one, which signs every assertion from now on. The one it replaces is retired and its private key deleted, so an app still holding only that certificate stops accepting sign-ins until it is given the new one. Needs the `saml_apps` plan feature.
+         */
+        post: operations["ApiSamlSigningCertificatesController_activate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app-provisioning/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an outside app's provisioning setting
+         * @description Where Canopy reaches the outside app's SCIM service (`base_url`), whether a token is stored (`has_token`, with its last four characters in `token_preview`), whether it is sending (`status`, with `paused_reason` and `paused_at` once paused), when the app was last in step (`last_synced_at`), and how many of its people are waiting, in step, failed and removed (`counts`). The token is never answered. Answers on every plan.
+         */
+        get: operations["ApiAppProvisioningController_get"];
+        /**
+         * Save an outside app's provisioning setting
+         * @description Turns provisioning on for an outside app (a web client or SAML app whose `app_kind` is `third_party`), or changes its setting: the app's SCIM base address (`base_url`) and the bearer token the app issued (`token`). The first save needs both; a later one may omit `token` to keep the stored one, as long as `base_url` stays on the same origin (scheme, host and port): the stored token is presented only to the origin it was saved for, so moving the address to another origin needs `token` again. The address is refused if Canopy would not call it, and checked again on every request. Moving `base_url` sends everyone to the new address, after a comparison of everyone, and leaves the accounts at the old address as they are; a new `token` alone changes nothing about the people. A first save starts `active`; saving a paused setting does not resume it. Send the setting's `version` in `If-Match` to refuse a stale write. Needs the `app_provisioning` plan feature.
+         */
+        put: operations["ApiAppProvisioningController_save"];
+        post?: never;
+        /**
+         * Turn off provisioning to an outside app
+         * @description Deletes the outside app's provisioning setting and its stored token, so Canopy sends the app nothing more. Answers on every plan.
+         */
+        delete: operations["ApiAppProvisioningController_remove"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app-provisioning/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test an outside app's SCIM connection
+         * @description Asks the app's SCIM service for one person (`GET <base_url>/Users?startIndex=1&count=1`) with the token, and answers what happened: `ok` when the app answered `2xx`, the HTTP `status` it answered with (null when no answer came), and a short `detail`. A refusal by the app, a timeout or an address Canopy will not reach is a result, not an error. Send `base_url` and `token` to test values not yet saved; each one omitted is taken from the saved setting, except that the saved token is presented only to the saved address's origin (scheme, host and port), so a `base_url` on another origin needs `token` with it. Changes nothing. Needs the `app_provisioning` plan feature.
+         */
+        post: operations["ApiAppProvisioningController_test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app-provisioning/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume provisioning to an outside app
+         * @description Starts sending people to a paused outside app again: its setting becomes `active`, `paused_reason` and `paused_at` are cleared, and everyone the app admits is compared with what it holds, so the app catches up on what happened while it was paused. A setting that is already `active` is answered as it is. Sync Now on a paused app answers `409` (`app_provisioning.paused`). An app paused as `unavailable` is also resumed by Canopy itself, once it answers the nightly check; one paused as `unauthorized` comes back only by Resume. Recorded as `oauth_client.provisioning.resumed`. Needs the `app_provisioning` plan feature.
+         */
+        post: operations["ApiAppProvisioningController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app-provisioning/{id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync an outside app now
+         * @description Sync Now: compares everyone the outside app admits with what it holds, at once rather than at the next change or the nightly comparison. Everyone whose account in the app differs from what Canopy would send is sent, everyone the app should no longer hold is deactivated there, and every failed send is tried again. A paused app answers `409` (`app_provisioning.paused`) and sends nothing: Resume it first, which also compares everyone. Answers the setting; the sends happen in the background and the `counts` and the people list show them. Recorded as `oauth_client.provisioning.sync_requested`. Needs the `app_provisioning` plan feature.
+         */
+        post: operations["ApiAppProvisioningController_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app-provisioning/{id}/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the people sent to an outside app
+         * @description One page of the people Canopy sends the outside app, the most recently changed first, with where each stands (`waiting`, `in_sync`, `failed` or `removed`), when the app last accepted a request about them, and why the last send failed. Filter by `state`; `q` searches names and email addresses. A person whose data is erased is listed without a name or email until the app has been told. Answers on every plan.
+         */
+        get: operations["ApiAppProvisioningController_listPeople"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app-provisioning/{id}/people/{identityId}/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send one person to an outside app again
+         * @description Send Again: sends one person to the outside app at once, their earlier failures forgotten. Canopy decides again what the app should hold for them: it creates or updates their account, or deactivates it if they no longer have access. Needs the `app_provisioning` plan feature.
+         */
+        post: operations["ApiAppProvisioningController_sendAgain"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5031,7 +5275,7 @@ export interface paths {
         };
         /**
          * Get the Account's plan-feature entitlements
-         * @description Returns the Account's plan answer: `features`, one boolean per gated feature (`sso`, `scim`, `audit_destinations`, `brand_removal`, `hosted_page_customization`, `organizations`, `mfa`, `passkey_sign_in`); `limits`, the limits the dashboards show, each a number or null for no limit; and `required_plans`, for each feature that is off and each limit that is a number, the lowest plan above the Account's that turns it on or sets a higher limit (null when no plan does). Honors the effective (grace-period) plan and Enterprise overrides. Requires `billing.view`. Usage counts stay on the usage endpoint.
+         * @description Returns the Account's plan answer: `features`, one boolean per gated feature (`sso`, `scim`, `audit_destinations`, `brand_removal`, `hosted_page_customization`, `organizations`, `mfa`, `passkey_sign_in`, `saml_apps`, `app_provisioning`); `limits`, the limits the dashboards show, each a number or null for no limit; and `required_plans`, for each feature that is off and each limit that is a number, the lowest plan above the Account's that turns it on or sets a higher limit (null when no plan does). Honors the effective (grace-period) plan and Enterprise overrides. Requires `billing.view`. Usage counts stay on the usage endpoint.
          */
         get: operations["ApiBillingController_getEntitlements"];
         put?: never;
@@ -9945,6 +10189,26 @@ export interface components {
             android_app: components["schemas"]["OAuthClientAndroidAppResponseDto"] | null;
             is_active: boolean;
             /**
+             * @description `first_party`: your own app. `third_party`: an outside app your people sign in to. Fixed at registration; always `first_party` for a machine client.
+             * @enum {string}
+             */
+            app_kind: "first_party" | "third_party";
+            /**
+             * @description Who may sign in through this client: `everyone` in the Environment, members of the `sign_in_organization_ids` (`organizations`), or holders of the `sign_in_role_ids` or of an organization's role copied from the `sign_in_role_template_ids` (`roles`). Always `everyone` for a machine client.
+             * @enum {string}
+             */
+            sign_in_access: "everyone" | "organizations" | "roles";
+            /** @description The organizations whose members may sign in, when `sign_in_access` is `organizations`; empty otherwise. An emptied list admits nobody. */
+            sign_in_organization_ids: string[];
+            /** @description The Environment roles whose holders may sign in, when `sign_in_access` is `roles`; empty otherwise. */
+            sign_in_role_ids: string[];
+            /** @description The organization role templates whose copies' holders may sign in, when `sign_in_access` is `roles`; empty otherwise. */
+            sign_in_role_template_ids: string[];
+            /** @description The custom claims of the Environment's mapping a `third_party` client is sent, in its ID token and at `/oauth/userinfo`. Always empty for a first-party or machine client, which is sent the mapping as it is. */
+            released_claims: string[];
+            /** @description Whether a `third_party` client is sent a `roles` claim naming the Environment roles the person holds in effect now. Always `false` for a first-party or machine client. */
+            release_roles: boolean;
+            /**
              * @description `developer`: managed here. `organization`: an integration its organization created from its own routes; it is managed there too.
              * @enum {string}
              */
@@ -10045,6 +10309,26 @@ export interface components {
             ios_app?: components["schemas"]["IosAppDto"];
             /** @description A public client only: the Android app this client is. While the Environment has a custom auth domain, that domain's `assetlinks.json` file names the app, so Android verifies its `https` links and offers it the domain's passkeys. A client may name an iOS app, an Android app or both. Any other client answers `400` (`oauth.phone_app_requires_public_client`). */
             android_app?: components["schemas"]["AndroidAppDto"];
+            /**
+             * @description `first_party` (when omitted): your own app. `third_party`: an outside app you let your people sign in to, which must send `sign_in_access` when it is registered. Either may be confidential or public. Fixed at registration: an update that changes it answers `400` (`oauth.client_app_kind_fixed`). A web client only: a machine client is always `first_party`.
+             * @enum {string}
+             */
+            app_kind?: "first_party" | "third_party";
+            /**
+             * @description Who may sign in through this client. `everyone` (when omitted): every person of the Environment. `organizations`: people with an active membership in an organization `sign_in_organization_ids` lists (needs organizations turned on: `409 organization.not_enabled` otherwise). `roles`: people holding, in effect now, an Environment role `sign_in_role_ids` lists, at any node, or an organization's role copied from a template `sign_in_role_template_ids` lists. Anyone else is refused at sign-in, and at the next refresh. Changing it empties the lists of the other choice. A web client only.
+             * @enum {string}
+             */
+            sign_in_access?: "everyone" | "organizations" | "roles";
+            /** @description With `sign_in_access: organizations`: the organizations whose members may sign in, replaced whole. At most 100, each a live organization of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). Deleting an organization takes it off the list, and an emptied list admits nobody. */
+            sign_in_organization_ids?: string[];
+            /** @description With `sign_in_access: roles`: the Environment roles whose holders may sign in, replaced whole. At most 100, each an Environment role of this Environment, not an organization's own. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_ids?: string[];
+            /** @description With `sign_in_access: roles`: the organization role templates whose copies' holders may sign in, replaced whole. At most 100, each a template of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_template_ids?: string[];
+            /** @description A `third_party` client only: the custom claims of this Environment's mapping it is sent, in its ID token and at `/oauth/userinfo`, replaced whole. At most 20, each the name of a mapping entry that goes on the ID token when saved (`400 oauth.client_released_claim_unknown` otherwise). Empty (when omitted) sends none. A first-party or machine client that sends a name answers `400` (`oauth.client_claim_release_invalid`). */
+            released_claims?: string[];
+            /** @description A `third_party` client only: whether it is sent a `roles` claim naming the Environment roles (not an organization's own) the person holds in effect now, at any node, sorted. `false` when omitted. Refused beside a released custom claim named `roles` (`400 oauth.client_released_roles_conflict`), and on a first-party or machine client (`400 oauth.client_claim_release_invalid`). */
+            release_roles?: boolean;
         };
         OAuthClientResponseDto: {
             /** @description The client record's id. No route takes it in its path: the single-client routes take `client_id`. */
@@ -10088,6 +10372,26 @@ export interface components {
             /** @description The Android app this client is, which the Environment's custom auth domain names in its `assetlinks.json` file. Null where the client names none, and for every client that is not public. */
             android_app: components["schemas"]["OAuthClientAndroidAppResponseDto"] | null;
             is_active: boolean;
+            /**
+             * @description `first_party`: your own app. `third_party`: an outside app your people sign in to. Fixed at registration; always `first_party` for a machine client.
+             * @enum {string}
+             */
+            app_kind: "first_party" | "third_party";
+            /**
+             * @description Who may sign in through this client: `everyone` in the Environment, members of the `sign_in_organization_ids` (`organizations`), or holders of the `sign_in_role_ids` or of an organization's role copied from the `sign_in_role_template_ids` (`roles`). Always `everyone` for a machine client.
+             * @enum {string}
+             */
+            sign_in_access: "everyone" | "organizations" | "roles";
+            /** @description The organizations whose members may sign in, when `sign_in_access` is `organizations`; empty otherwise. An emptied list admits nobody. */
+            sign_in_organization_ids: string[];
+            /** @description The Environment roles whose holders may sign in, when `sign_in_access` is `roles`; empty otherwise. */
+            sign_in_role_ids: string[];
+            /** @description The organization role templates whose copies' holders may sign in, when `sign_in_access` is `roles`; empty otherwise. */
+            sign_in_role_template_ids: string[];
+            /** @description The custom claims of the Environment's mapping a `third_party` client is sent, in its ID token and at `/oauth/userinfo`. Always empty for a first-party or machine client, which is sent the mapping as it is. */
+            released_claims: string[];
+            /** @description Whether a `third_party` client is sent a `roles` claim naming the Environment roles the person holds in effect now. Always `false` for a first-party or machine client. */
+            release_roles: boolean;
             /**
              * @description `developer`: managed here. `organization`: an integration its organization created from its own routes; it is managed there too.
              * @enum {string}
@@ -10152,6 +10456,322 @@ export interface components {
             android_app?: components["schemas"]["AndroidAppDto"] | null;
             /** @description Changes to the branding this client carries over its Environment's, in the shape of a branding change: a setting set here is the client's own, `null` for a setting returns it to the Environment's, and a setting left out keeps what the client holds. `null` for the whole value returns every setting to the Environment's. A sign-in this client starts wears the result on the hosted pages and in the emails it sends. A web client only: a machine client answers `400` (`oauth.machine_client_branding_invalid`). `page_template` and `page_template_sources` belong to the Environment and answer `400` here (`oauth.client_page_template_invalid`), and so do `signup_fields` and the wording of a sign-up field (`oauth.client_signup_fields_invalid`). Needs the `hosted_page_customization` plan feature to set. */
             branding?: components["schemas"]["UpdateEnvironmentBrandingDto"] | null;
+            /**
+             * @description `first_party` (when omitted): your own app. `third_party`: an outside app you let your people sign in to, which must send `sign_in_access` when it is registered. Either may be confidential or public. Fixed at registration: an update that changes it answers `400` (`oauth.client_app_kind_fixed`). A web client only: a machine client is always `first_party`.
+             * @enum {string}
+             */
+            app_kind?: "first_party" | "third_party";
+            /**
+             * @description Who may sign in through this client. `everyone` (when omitted): every person of the Environment. `organizations`: people with an active membership in an organization `sign_in_organization_ids` lists (needs organizations turned on: `409 organization.not_enabled` otherwise). `roles`: people holding, in effect now, an Environment role `sign_in_role_ids` lists, at any node, or an organization's role copied from a template `sign_in_role_template_ids` lists. Anyone else is refused at sign-in, and at the next refresh. Changing it empties the lists of the other choice. A web client only.
+             * @enum {string}
+             */
+            sign_in_access?: "everyone" | "organizations" | "roles";
+            /** @description With `sign_in_access: organizations`: the organizations whose members may sign in, replaced whole. At most 100, each a live organization of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). Deleting an organization takes it off the list, and an emptied list admits nobody. */
+            sign_in_organization_ids?: string[];
+            /** @description With `sign_in_access: roles`: the Environment roles whose holders may sign in, replaced whole. At most 100, each an Environment role of this Environment, not an organization's own. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_ids?: string[];
+            /** @description With `sign_in_access: roles`: the organization role templates whose copies' holders may sign in, replaced whole. At most 100, each a template of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_template_ids?: string[];
+            /** @description A `third_party` client only: the custom claims of this Environment's mapping it is sent, in its ID token and at `/oauth/userinfo`, replaced whole. At most 20, each the name of a mapping entry that goes on the ID token when saved (`400 oauth.client_released_claim_unknown` otherwise). Empty (when omitted) sends none. A first-party or machine client that sends a name answers `400` (`oauth.client_claim_release_invalid`). */
+            released_claims?: string[];
+            /** @description A `third_party` client only: whether it is sent a `roles` claim naming the Environment roles (not an organization's own) the person holds in effect now, at any node, sorted. `false` when omitted. Refused beside a released custom claim named `roles` (`400 oauth.client_released_roles_conflict`), and on a first-party or machine client (`400 oauth.client_claim_release_invalid`). */
+            release_roles?: boolean;
+        };
+        SamlIdentityProviderResponseDto: {
+            /**
+             * @description The identity provider's entity ID: the Environment's issuer, `https://<custom auth domain>` while it has an active one, else `<platform origin>/environments/<environment_id>`.
+             * @example https://auth.yourapp.com
+             */
+            entity_id: string;
+            /**
+             * @description Where the app sends a person to sign in: `<issuer>/saml/sso`.
+             * @example https://auth.yourapp.com/saml/sso
+             */
+            sso_url: string;
+            /**
+             * @description The identity provider metadata the app can read its settings from: `<issuer>/saml/metadata`.
+             * @example https://auth.yourapp.com/saml/metadata
+             */
+            metadata_url: string;
+        };
+        SamlAppResponseDto: {
+            /**
+             * Format: uuid
+             * @description The app's id, which the single-app routes take in their path.
+             */
+            id: string;
+            name: string;
+            /** @description Whether people can sign in to the app. Set with `is_active` on an update. */
+            is_active: boolean;
+            /** @description The app's SAML entity ID, unique in the Environment. */
+            entity_id: string;
+            /** @description Where the app receives assertions, compared exactly. */
+            acs_urls: string[];
+            /**
+             * @description How the assertion names the person: `persistent`, an opaque id that stays the same for the person and this app, or `email`.
+             * @enum {string}
+             */
+            name_id_format: "persistent" | "email";
+            /**
+             * @description The SAML attribute name each detail is sent under, by the detail's own claim name. A detail with no entry is sent under its own name.
+             * @example {
+             *       "email": "email",
+             *       "given_name": "first_name"
+             *     }
+             */
+            attribute_names: {
+                [key: string]: string;
+            };
+            /** @description The details the app may be sent: `openid` and any of `profile`, `email` and `org`. */
+            scopes: string[];
+            /**
+             * @description Who may sign in to the app: `everyone` in the Environment, members of the `sign_in_organization_ids` (`organizations`), or holders of the `sign_in_role_ids` or of an organization's role copied from the `sign_in_role_template_ids` (`roles`).
+             * @enum {string}
+             */
+            sign_in_access: "everyone" | "organizations" | "roles";
+            /** @description The organizations whose members may sign in, when `sign_in_access` is `organizations`; empty otherwise. */
+            sign_in_organization_ids: string[];
+            /** @description The Environment roles whose holders may sign in, when `sign_in_access` is `roles`; empty otherwise. */
+            sign_in_role_ids: string[];
+            /** @description The organization role templates whose copies' holders may sign in, when `sign_in_access` is `roles`; empty otherwise. */
+            sign_in_role_template_ids: string[];
+            /** @description The custom claims of the Environment's mapping the app is sent, each as an attribute. */
+            released_claims: string[];
+            /** @description Whether the app is sent a `roles` attribute naming the Environment roles the person holds in effect now. */
+            release_roles: boolean;
+            /** @description What to enter in the app so it trusts this Environment. */
+            identity_provider: components["schemas"]["SamlIdentityProviderResponseDto"];
+            /** @description Optimistic-lock version. Send it in `If-Match` on an update to refuse a stale write. */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CreateSamlAppDto: {
+            name: string;
+            /** @description The app's SAML entity ID: the `Issuer` its sign-in requests carry, as the app names itself. At most 1,024 characters, stored and compared exactly, and unique in the Environment (`409 saml_app.entity_id_taken`). */
+            entity_id: string;
+            /** @description Where the app receives assertions (its Assertion Consumer Service URLs): one to ten, each an absolute `https` URL, or `http` when the host is `localhost`, with no fragment and no username or password (`400 saml_app.acs_url_invalid`). Stored and compared exactly. */
+            acs_urls: string[];
+            /**
+             * @description How the assertion names the person: `persistent` (when omitted), an opaque id that stays the same for the person and this app, or `email`, their email address.
+             * @enum {string}
+             */
+            name_id_format?: "persistent" | "email";
+            /**
+             * @description The SAML attribute name each detail is sent under, by the detail's own claim name (`email`, `name`, `given_name`, `family_name`, `roles`, or a released custom claim). A detail with no entry is sent under its own name. At most 40 entries, each key and value a non-empty string of at most 256 characters (`400 saml_app.attribute_names_invalid`). No two details may share an attribute name, compared exactly (`400 saml_app.attribute_names_duplicate`). Replaced whole. Omitted at creation, it starts as `email`, `name`, `given_name` as `first_name`, `family_name` as `last_name` and `roles`.
+             * @example {
+             *       "email": "email",
+             *       "given_name": "first_name"
+             *     }
+             */
+            attribute_names?: {
+                [key: string]: string;
+            };
+            /** @description The details the app may be sent: `openid`, always, and any of `profile`, `email` and `org` (`400 saml_app.scope_invalid` otherwise). Omitted at creation, `openid`, `profile` and `email`. */
+            scopes?: ("openid" | "profile" | "email" | "org")[];
+            /**
+             * @description Who may sign in through this client. `everyone` (when omitted): every person of the Environment. `organizations`: people with an active membership in an organization `sign_in_organization_ids` lists (needs organizations turned on: `409 organization.not_enabled` otherwise). `roles`: people holding, in effect now, an Environment role `sign_in_role_ids` lists, at any node, or an organization's role copied from a template `sign_in_role_template_ids` lists. Anyone else is refused at sign-in, and at the next refresh. Changing it empties the lists of the other choice. A web client only.
+             * @enum {string}
+             */
+            sign_in_access: "everyone" | "organizations" | "roles";
+            /** @description With `sign_in_access: organizations`: the organizations whose members may sign in, replaced whole. At most 100, each a live organization of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). Deleting an organization takes it off the list, and an emptied list admits nobody. */
+            sign_in_organization_ids?: string[];
+            /** @description With `sign_in_access: roles`: the Environment roles whose holders may sign in, replaced whole. At most 100, each an Environment role of this Environment, not an organization's own. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_ids?: string[];
+            /** @description With `sign_in_access: roles`: the organization role templates whose copies' holders may sign in, replaced whole. At most 100, each a template of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_template_ids?: string[];
+            /** @description A `third_party` client only: the custom claims of this Environment's mapping it is sent, in its ID token and at `/oauth/userinfo`, replaced whole. At most 20, each the name of a mapping entry that goes on the ID token when saved (`400 oauth.client_released_claim_unknown` otherwise). Empty (when omitted) sends none. A first-party or machine client that sends a name answers `400` (`oauth.client_claim_release_invalid`). */
+            released_claims?: string[];
+            /** @description A `third_party` client only: whether it is sent a `roles` claim naming the Environment roles (not an organization's own) the person holds in effect now, at any node, sorted. `false` when omitted. Refused beside a released custom claim named `roles` (`400 oauth.client_released_roles_conflict`), and on a first-party or machine client (`400 oauth.client_claim_release_invalid`). */
+            release_roles?: boolean;
+        };
+        UpdateSamlAppDto: {
+            name?: string;
+            /** @description `false` turns the app off: nobody can sign in to it until it is turned on again. Turning it off answers on every plan; turning it on needs the `saml_apps` plan feature. */
+            is_active?: boolean;
+            /** @description The app's SAML entity ID: the `Issuer` its sign-in requests carry, as the app names itself. At most 1,024 characters, stored and compared exactly, and unique in the Environment (`409 saml_app.entity_id_taken`). */
+            entity_id?: string;
+            /** @description Where the app receives assertions (its Assertion Consumer Service URLs): one to ten, each an absolute `https` URL, or `http` when the host is `localhost`, with no fragment and no username or password (`400 saml_app.acs_url_invalid`). Stored and compared exactly. */
+            acs_urls?: string[];
+            /**
+             * @description How the assertion names the person: `persistent` (when omitted), an opaque id that stays the same for the person and this app, or `email`, their email address.
+             * @enum {string}
+             */
+            name_id_format?: "persistent" | "email";
+            /**
+             * @description The SAML attribute name each detail is sent under, by the detail's own claim name (`email`, `name`, `given_name`, `family_name`, `roles`, or a released custom claim). A detail with no entry is sent under its own name. At most 40 entries, each key and value a non-empty string of at most 256 characters (`400 saml_app.attribute_names_invalid`). No two details may share an attribute name, compared exactly (`400 saml_app.attribute_names_duplicate`). Replaced whole. Omitted at creation, it starts as `email`, `name`, `given_name` as `first_name`, `family_name` as `last_name` and `roles`.
+             * @example {
+             *       "email": "email",
+             *       "given_name": "first_name"
+             *     }
+             */
+            attribute_names?: {
+                [key: string]: string;
+            };
+            /** @description The details the app may be sent: `openid`, always, and any of `profile`, `email` and `org` (`400 saml_app.scope_invalid` otherwise). Omitted at creation, `openid`, `profile` and `email`. */
+            scopes?: ("openid" | "profile" | "email" | "org")[];
+            /**
+             * @description Who may sign in through this client. `everyone` (when omitted): every person of the Environment. `organizations`: people with an active membership in an organization `sign_in_organization_ids` lists (needs organizations turned on: `409 organization.not_enabled` otherwise). `roles`: people holding, in effect now, an Environment role `sign_in_role_ids` lists, at any node, or an organization's role copied from a template `sign_in_role_template_ids` lists. Anyone else is refused at sign-in, and at the next refresh. Changing it empties the lists of the other choice. A web client only.
+             * @enum {string}
+             */
+            sign_in_access?: "everyone" | "organizations" | "roles";
+            /** @description With `sign_in_access: organizations`: the organizations whose members may sign in, replaced whole. At most 100, each a live organization of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). Deleting an organization takes it off the list, and an emptied list admits nobody. */
+            sign_in_organization_ids?: string[];
+            /** @description With `sign_in_access: roles`: the Environment roles whose holders may sign in, replaced whole. At most 100, each an Environment role of this Environment, not an organization's own. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_ids?: string[];
+            /** @description With `sign_in_access: roles`: the organization role templates whose copies' holders may sign in, replaced whole. At most 100, each a template of this Environment. Any other `sign_in_access` answers `400` (`oauth.client_sign_in_list_invalid`); an id that names none answers `400` (`oauth.client_sign_in_list_unknown`). */
+            sign_in_role_template_ids?: string[];
+            /** @description A `third_party` client only: the custom claims of this Environment's mapping it is sent, in its ID token and at `/oauth/userinfo`, replaced whole. At most 20, each the name of a mapping entry that goes on the ID token when saved (`400 oauth.client_released_claim_unknown` otherwise). Empty (when omitted) sends none. A first-party or machine client that sends a name answers `400` (`oauth.client_claim_release_invalid`). */
+            released_claims?: string[];
+            /** @description A `third_party` client only: whether it is sent a `roles` claim naming the Environment roles (not an organization's own) the person holds in effect now, at any node, sorted. `false` when omitted. Refused beside a released custom claim named `roles` (`400 oauth.client_released_roles_conflict`), and on a first-party or machine client (`400 oauth.client_claim_release_invalid`). */
+            release_roles?: boolean;
+        };
+        SamlSigningCertificateResponseDto: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * @description `current`: the certificate that signs assertions now. `next`: a new one waiting to be switched to, so it can be given to each app first.
+             * @enum {string}
+             */
+            status: "current" | "next";
+            /** @description The PEM-encoded X.509 certificate an app is given. */
+            certificate: string;
+            /** @description The SHA-256 fingerprint of the certificate, lowercase hexadecimal. */
+            fingerprint_sha256: string;
+            /** Format: date-time */
+            not_before: string;
+            /** Format: date-time */
+            not_after: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When it became `current`; null while it waits.
+             */
+            activated_at: string | null;
+        };
+        AppProvisioningCountsDto: {
+            /** @description People waiting to be sent. */
+            waiting: number;
+            /** @description People the app holds as Canopy last sent them. */
+            in_sync: number;
+            /** @description People whose last send failed and who wait to be tried again. */
+            failed: number;
+            /** @description People the app was told no longer have access (their account there deactivated). */
+            removed: number;
+        };
+        AppProvisioningResponseDto: {
+            /**
+             * Format: uuid
+             * @description The app's id (the `id` of the OAuth client or SAML app), which the provisioning routes take in their path.
+             */
+            id: string;
+            /**
+             * @description The app's SCIM base address, without a trailing slash.
+             * @example https://app.example.com/scim/v2
+             */
+            base_url: string;
+            /** @description Whether a token is stored. Always true for a saved setting: the token itself is never answered. */
+            has_token: boolean;
+            /**
+             * @description The stored token's last four characters, to tell one token from another.
+             * @example x9Qa
+             */
+            token_preview: string;
+            /**
+             * @description `active` while Canopy sends people to the app, `paused` once it has stopped. A save does not resume a paused setting.
+             * @enum {string}
+             */
+            status: "active" | "paused";
+            /**
+             * @description Why sending stopped while `paused`: the app refused the token (`unauthorized`), or it gave no answer or a server error for a day (`unavailable`), which Canopy asks again every night and resumes once the app answers. Null while `active`.
+             * @enum {string|null}
+             */
+            paused_reason: "unauthorized" | "unavailable" | null;
+            /**
+             * Format: date-time
+             * @description When sending stopped; null while `active`.
+             */
+            paused_at: string | null;
+            /**
+             * Format: date-time
+             * @description When the app last accepted what it was sent; null before the first time.
+             */
+            last_synced_at: string | null;
+            /** @description How many of the app's people are waiting, in step, failed and removed. */
+            counts: components["schemas"]["AppProvisioningCountsDto"];
+            /** @description Optimistic-lock version. Send it in `If-Match` on a save to refuse a stale write. */
+            version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SaveAppProvisioningDto: {
+            /**
+             * @description The app's SCIM base address, the one its `/Users` endpoint sits under, as the app shows it. An absolute `https` URL with no username, password or fragment that does not point at a private address (`400 app_provisioning.base_url_invalid`). Stored without a trailing slash.
+             * @example https://app.example.com/scim/v2
+             */
+            base_url: string;
+            /** @description The bearer token the app issued for provisioning. Write-only: no answer carries it, only its last four characters (`token_preview`). Required on the first save (`400 app_provisioning.token_required`); omitted later, the stored token is kept, but only while `base_url` stays on the saved origin (scheme, host and port): the stored token is sent only to the origin it was saved for, so an address on another origin needs it again (`400 app_provisioning.token_required_for_new_host`). */
+            token?: string;
+        };
+        AppProvisioningTestResponseDto: {
+            /** @description Whether the app accepted the token: it answered the request for one person with a `2xx`. */
+            ok: boolean;
+            /**
+             * @description The HTTP status the app answered with; null when no answer came (refused address, timeout, connection failure).
+             * @example 200
+             */
+            status: number | null;
+            /**
+             * @description One short sentence on what happened, at most 200 characters. Never the app's response or the token.
+             * @example The app accepted the token.
+             */
+            detail: string;
+        };
+        TestAppProvisioningDto: {
+            /**
+             * @description The app's SCIM base address, the one its `/Users` endpoint sits under, as the app shows it. An absolute `https` URL with no username, password or fragment that does not point at a private address (`400 app_provisioning.base_url_invalid`). Stored without a trailing slash. Omitted, the saved address is tested. On another origin than the saved address (scheme, host and port), `token` must be sent too (`400 app_provisioning.token_required_for_new_host`).
+             * @example https://app.example.com/scim/v2
+             */
+            base_url?: string;
+            /** @description The bearer token the app issued for provisioning. Write-only: no answer carries it, only its last four characters (`token_preview`). Omitted, the saved token is used, and only against the saved address's origin. */
+            token?: string;
+        };
+        AppProvisioningPersonResponseDto: {
+            /**
+             * Format: uuid
+             * @description The person's identity id.
+             */
+            identity_id: string;
+            /** @description The person's email; null once their data is erased. */
+            email: string | null;
+            /** @description The person's first name; null once their data is erased. */
+            first_name: string | null;
+            /** @description The person's last name; null once their data is erased. */
+            last_name: string | null;
+            /**
+             * @description `waiting` to be sent, `in_sync` once the app accepted what it was last sent, `failed` while a send keeps failing and waits to be tried again, `removed` once the app was told the person no longer has access.
+             * @enum {string}
+             */
+            state: "waiting" | "in_sync" | "failed" | "removed";
+            /**
+             * Format: date-time
+             * @description When the app last accepted a request about the person.
+             */
+            last_sent_at: string | null;
+            /** @description The HTTP status of the last failed send; null when it failed with no answer or did not fail. */
+            last_error_status: number | null;
+            /** @description Why the last send failed: a fixed sentence or the app's own short `detail`. Never a token or a response body. */
+            last_error_detail: string | null;
+            /**
+             * Format: date-time
+             * @description When a failed send is tried again.
+             */
+            next_attempt_at: string | null;
         };
         ApiKeyCreatedResponseDto: {
             id: string;
@@ -10650,6 +11270,10 @@ export interface components {
             mfa?: boolean;
             /** @description Passkey sign-in: turning it on for an Environment. An Environment that has it on keeps it without the feature, and its people keep signing in with their passkeys. */
             passkey_sign_in?: boolean;
+            /** @description SAML apps: adding one, changing one, turning one on and replacing the SAML signing certificate. Reading, turning off and deleting a SAML app answer on every plan. */
+            saml_apps?: boolean;
+            /** @description App provisioning: saving an outside app's provisioning setting and testing its connection. Reading the setting and removing it answer on every plan. */
+            app_provisioning?: boolean;
             /** @description Removing the attribution mark: the hosted pages show no Canopy mark while the plan includes it. */
             brand_removal?: boolean;
         };
@@ -10703,6 +11327,16 @@ export interface components {
              * @enum {string|null}
              */
             passkey_sign_in?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on SAML apps.
+             * @enum {string|null}
+             */
+            saml_apps?: "free" | "starter" | "pro" | "enterprise" | null;
+            /**
+             * @description The plan that turns on provisioning people to outside apps.
+             * @enum {string|null}
+             */
+            app_provisioning?: "free" | "starter" | "pro" | "enterprise" | null;
             /**
              * @description The plan that allows more social sign-in providers in each Environment.
              * @enum {string|null}
@@ -11375,12 +12009,32 @@ export interface components {
                     /** @description The client's `client_id`. */
                     client_id: string;
                     /**
-                     * @description `confidential` when a backend holds its secret, `public` when it is a single-page or mobile app with none.
+                     * @description `confidential` when a backend holds its secret, `public` when it is a single-page or mobile app with none. A SAML app is `public`: it holds no secret.
                      * @enum {string}
                      */
                     client_type: "confidential" | "public";
                     /** @description Whether the client is enabled. A disabled client obtains no new tokens. */
                     is_active: boolean;
+                    /**
+                     * @description `saml` when the client is a SAML app; absent for an OAuth client.
+                     * @enum {string}
+                     */
+                    client_kind?: "saml";
+                    /** @description A SAML app's entity ID, the name it gives itself in its SAML requests. Sent when it changed. */
+                    entity_id?: string;
+                    /**
+                     * @description Who may sign in through it: `everyone` in the Environment, members of the `organizations` it lists, or holders of the `roles` it lists. Sent when that, or one of its lists, changed; the lists are read from the client.
+                     * @enum {string}
+                     */
+                    sign_in_access?: "everyone" | "organizations" | "roles";
+                    /** @description The names of the claims it is sent about a person, never their values. Sent with `release_roles` when either changed. */
+                    released_claims?: string[];
+                    /** @description Whether it is sent the person's roles. Sent with `released_claims` when either changed. */
+                    release_roles?: boolean;
+                    /** @description How many live refresh tokens ended with the switch. Sent when a client that signs people in over OAuth was enabled or disabled. */
+                    refresh_tokens_revoked?: number;
+                    /** @description How many of its own look settings it now holds, never the settings themselves. Sent when its look changed. */
+                    branding_settings?: number;
                 };
             };
         };
@@ -11417,6 +12071,11 @@ export interface components {
                 metadata: {
                     /** @description The client's `client_id`. */
                     client_id: string;
+                    /**
+                     * @description `saml` when the client is a SAML app; absent for an OAuth client.
+                     * @enum {string}
+                     */
+                    client_kind?: "saml";
                 };
             };
         };
@@ -16428,7 +17087,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email with no identity; `send_email: false` came with an identity access token (`invite.send_email_required`); or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email that belongs to no active member of this Environment (`invite.password_reset_no_identity`); `send_email: false` came with an identity access token (`invite.send_email_required`); or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16439,7 +17098,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email with no identity; `send_email: false` came with an identity access token (`invite.send_email_required`); or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation; `role_id` came with no `node_id`, or a `node_id` with no `role_id` outside an organization node (`invite.malformed_assignment`); dates came with no role (`invite.window_requires_role`), end before they start, or have already ended (`invite.window_ended`); a `password_reset` invite carries a role assignment or names an email that belongs to no active member of this Environment (`invite.password_reset_no_identity`); `send_email: false` came with an identity access token (`invite.send_email_required`); or `client_id` names no active OAuth client in this Environment, or one with no invite redirect URL; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites",
                      *         "method": "POST"
@@ -16887,7 +17546,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, the invite is neither pending nor expired so cannot be resent, or it was resent too recently; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation, the invite is neither pending nor expired so cannot be resent, it was resent too recently, or it is a password reset for someone who is no longer an active member of its Environment (`invite.password_reset_no_identity`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -16898,7 +17557,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, the invite is neither pending nor expired so cannot be resent, or it was resent too recently; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation, the invite is neither pending nor expired so cannot be resent, it was resent too recently, or it is a password reset for someone who is no longer an active member of its Environment (`invite.password_reset_no_identity`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/identity-invites/{id}/resend",
                      *         "method": "POST"
@@ -37644,7 +38303,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation, or the payload cannot be applied. Every part of the file is checked as its own create or save checks it (the hierarchy schema, the auth settings and languages, the custom claims, and each permission, role, role template, node, OAuth client and webhook) and refused with the code that route gives; a refusal of one entry names it in its message and in `data`. The checks only an import makes: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks (each listed in `data.unknown_references`), orphaned or cyclic `parent_ref` chains, duplicate keys, more than one default admin or default member template (`environment.import_duplicate_role_template_default`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation, or the payload cannot be applied. Every part of the file is checked as its own create or save checks it (the hierarchy schema, the auth settings and languages, the custom claims, and each permission, role, role template, node, OAuth client and webhook) and refused with the code that route gives; a refusal of one entry names it in its message and in `data`. A `third_party` client is the exception for two of its create checks: its `released_claims` are kept unchecked against the target's mapping, and a `permissions` scope is dropped rather than refused. The checks only an import makes: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks (each listed in `data.unknown_references`), orphaned or cyclic `parent_ref` chains, duplicate keys, more than one default admin or default member template (`environment.import_duplicate_role_template_default`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -37655,7 +38314,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation, or the payload cannot be applied. Every part of the file is checked as its own create or save checks it (the hierarchy schema, the auth settings and languages, the custom claims, and each permission, role, role template, node, OAuth client and webhook) and refused with the code that route gives; a refusal of one entry names it in its message and in `data`. The checks only an import makes: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks (each listed in `data.unknown_references`), orphaned or cyclic `parent_ref` chains, duplicate keys, more than one default admin or default member template (`environment.import_duplicate_role_template_default`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation, or the payload cannot be applied. Every part of the file is checked as its own create or save checks it (the hierarchy schema, the auth settings and languages, the custom claims, and each permission, role, role template, node, OAuth client and webhook) and refused with the code that route gives; a refusal of one entry names it in its message and in `data`. A `third_party` client is the exception for two of its create checks: its `released_claims` are kept unchecked against the target's mapping, and a `permissions` scope is dropped rather than refused. The checks only an import makes: an unsupported `format_version`, an organizations setting that differs from the target Environment's, creating an organization on sign-up or requiring organization membership turned on while organizations are off (`environment.import_organization_signup_without_organizations`), nested nodes in an Environment with organizations, not exactly one root node, a role or role template naming a permission key the payload lacks (each listed in `data.unknown_references`), orphaned or cyclic `parent_ref` chains, duplicate keys, more than one default admin or default member template (`environment.import_duplicate_role_template_default`), or no default admin while the target creates organizations at sign-up (`role_template.default_admin_required`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/environments/{id}/import",
                      *         "method": "POST"
@@ -46603,7 +47262,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or the who-may-sign-in settings are refused: a `third_party` client registered without `sign_in_access` (`oauth.client_sign_in_access_required`), a list sent without its `sign_in_access` (`oauth.client_sign_in_list_invalid`), an id in a list that names no live organization, Environment role or organization role template of this Environment (`oauth.client_sign_in_list_unknown`), or a machine client sent a value other than `first_party` and `everyone` (`oauth.machine_client_fields_invalid`), a claim release setting sent for a first-party client (`oauth.client_claim_release_invalid`; a machine client's is `oauth.machine_client_fields_invalid`), a released claim that names no ID token entry of the Environment's custom claims mapping (`oauth.client_released_claim_unknown`), `release_roles` beside a released claim named `roles` (`oauth.client_released_roles_conflict`), or the `permissions` scope on a `third_party` client (`oauth.client_permissions_scope_third_party`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -46614,7 +47273,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or the who-may-sign-in settings are refused: a `third_party` client registered without `sign_in_access` (`oauth.client_sign_in_access_required`), a list sent without its `sign_in_access` (`oauth.client_sign_in_list_invalid`), an id in a list that names no live organization, Environment role or organization role template of this Environment (`oauth.client_sign_in_list_unknown`), or a machine client sent a value other than `first_party` and `everyone` (`oauth.machine_client_fields_invalid`), a claim release setting sent for a first-party client (`oauth.client_claim_release_invalid`; a machine client's is `oauth.machine_client_fields_invalid`), a released claim that names no ID token entry of the Environment's custom claims mapping (`oauth.client_released_claim_unknown`), `release_roles` beside a released claim named `roles` (`oauth.client_released_roles_conflict`), or the `permissions` scope on a `third_party` client (`oauth.client_permissions_scope_third_party`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "POST"
@@ -46666,7 +47325,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description A machine client: the account has reached its plan's monthly limit on active machine credentials (`m2m_tokens`, API keys and machine clients together); `data` carries the limit, the usage and an upgrade URL. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            /** @description A machine client: the account has reached its plan's monthly limit on active machine credentials (`m2m_tokens`, API keys and machine clients together); `data` carries the limit, the usage and an upgrade URL. Or a web client chose `sign_in_access: organizations` in an Environment without organizations (`organization.not_enabled`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -46677,7 +47336,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "A machine client: the account has reached its plan's monthly limit on active machine credentials (`m2m_tokens`, API keys and machine clients together); `data` carries the limit, the usage and an upgrade URL. Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "message": "A machine client: the account has reached its plan's monthly limit on active machine credentials (`m2m_tokens`, API keys and machine clients together); `data` carries the limit, the usage and an upgrade URL. Or a web client chose `sign_in_access: organizations` in an Environment without organizations (`organization.not_enabled`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients",
                      *         "method": "POST"
@@ -47076,7 +47735,7 @@ export interface operations {
                     };
                 };
             };
-            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment, or the who-may-sign-in settings are refused: a change to `app_kind` (`oauth.client_app_kind_fixed`), a list sent without its `sign_in_access` (`oauth.client_sign_in_list_invalid`), an id in a list that names no live organization, Environment role or organization role template of this Environment (`oauth.client_sign_in_list_unknown`), or a machine client sent a value other than `first_party` and `everyone` (`oauth.machine_client_fields_invalid`), a claim release setting sent for a first-party client (`oauth.client_claim_release_invalid`; a machine client's is `oauth.machine_client_fields_invalid`), a released claim that names no ID token entry of the Environment's custom claims mapping (`oauth.client_released_claim_unknown`), `release_roles` beside a released claim named `roles` (`oauth.client_released_roles_conflict`), or the `permissions` scope on a `third_party` client (`oauth.client_permissions_scope_third_party`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -47087,7 +47746,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 400,
                      *         "code": "request.invalid",
-                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range, `backchannel_logout_uri` names an address Canopy's servers will not call, `initiate_login_uri` is malformed or not `https` (loopback hosts excepted), `scopes` names a scope Canopy does not issue (`oauth.client_scope_unknown`), a machine client names an `organization_node_id` that is not a live organization of this Environment (`oauth.client_organization_invalid`), takes a web client's field or a scope other than `permissions` (`oauth.machine_client_fields_invalid`) or is asked to be public (`oauth.machine_client_public_invalid`), a web client sends `allowed_audiences` (`oauth.web_client_audiences_invalid`), a confidential client registers a private-use scheme in `redirect_uris` or `post_logout_redirect_uris` (`oauth.redirect_uri_not_allowed_for_client`), or a client that is not public names `ios_app` or `android_app` (`oauth.phone_app_requires_public_client`), or `branding` holds a value a branding change would refuse (`validation`) or is sent for a machine client (`oauth.machine_client_branding_invalid`), or `branding` sets `page_template` or `page_template_sources` (`oauth.client_page_template_invalid`) or `signup_fields` or the wording of a sign-up field (`oauth.client_signup_fields_invalid`), which belong to the Environment, or the who-may-sign-in settings are refused: a change to `app_kind` (`oauth.client_app_kind_fixed`), a list sent without its `sign_in_access` (`oauth.client_sign_in_list_invalid`), an id in a list that names no live organization, Environment role or organization role template of this Environment (`oauth.client_sign_in_list_unknown`), or a machine client sent a value other than `first_party` and `everyone` (`oauth.machine_client_fields_invalid`), a claim release setting sent for a first-party client (`oauth.client_claim_release_invalid`; a machine client's is `oauth.machine_client_fields_invalid`), a released claim that names no ID token entry of the Environment's custom claims mapping (`oauth.client_released_claim_unknown`), `release_roles` beside a released claim named `roles` (`oauth.client_released_roles_conflict`), or the `permissions` scope on a `third_party` client (`oauth.client_permissions_scope_third_party`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}",
                      *         "method": "PATCH"
@@ -47160,7 +47819,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The client was modified since the version named in If-Match was read (`version_mismatch`). Read it again and reapply the change */
+            /** @description The client was modified since the version named in If-Match was read (`version_mismatch`). Read it again and reapply the change. Or the request chose `sign_in_access: organizations` in an Environment without organizations (`organization.not_enabled`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -47171,7 +47830,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The client was modified since the version named in If-Match was read (`version_mismatch`). Read it again and reapply the change",
+                     *         "message": "The client was modified since the version named in If-Match was read (`version_mismatch`). Read it again and reapply the change. Or the request chose `sign_in_access: organizations` in an Environment without organizations (`organization.not_enabled`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}",
                      *         "method": "PATCH"
@@ -48072,6 +48731,2167 @@ export interface operations {
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/oauth-clients/{id}/grants",
                      *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlAppsController_list: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Search app names */
+                q?: string;
+                /** @description Sort column. Defaults to `created`, newest first. */
+                sort_by?: "name" | "created";
+                /** @description Sort direction */
+                order?: "asc" | "desc";
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SamlAppResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlAppsController_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A key of your own, up to 255 characters, that makes this request safe to send again (a UUID is a good one). While the first request runs a repeat answers `409`; once it has succeeded a repeat with the same key and the same request is answered with the first response for 24 hours, and nothing is done twice. A request that failed gives the key back. Leave it out to send the request once.
+                 * @example 9f4e8c2a-1b3d-4f5e-8a7c-2d1e3b4c5d6e
+                 */
+                "Idempotency-Key"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSamlAppDto"];
+            };
+        };
+        responses: {
+            /** @description The SAML app, with what to enter in it */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SamlAppResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; an ACS URL that is not an absolute `https` URL (or `http` for `localhost`) or carries a fragment, a username or a password (`saml_app.acs_url_invalid`); `attribute_names` that is not a map of at most 40 non-empty names of at most 256 characters (`saml_app.attribute_names_invalid`), or that gives two details the same attribute name (`saml_app.attribute_names_duplicate`); `scopes` without `openid` or with a scope other than `profile`, `email` and `org` (`saml_app.scope_invalid`); or the who-may-sign-in and claim release settings are refused as for an outside OAuth client (`oauth.client_sign_in_access_required`, `oauth.client_sign_in_list_invalid`, `oauth.client_sign_in_list_unknown`, `oauth.client_released_claim_unknown`, `oauth.client_released_roles_conflict`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; an ACS URL that is not an absolute `https` URL (or `http` for `localhost`) or carries a fragment, a username or a password (`saml_app.acs_url_invalid`); `attribute_names` that is not a map of at most 40 non-empty names of at most 256 characters (`saml_app.attribute_names_invalid`), or that gives two details the same attribute name (`saml_app.attribute_names_duplicate`); `scopes` without `openid` or with a scope other than `profile`, `email` and `org` (`saml_app.scope_invalid`); or the who-may-sign-in and claim release settings are refused as for an outside OAuth client (`oauth.client_sign_in_access_required`, `oauth.client_sign_in_list_invalid`, `oauth.client_sign_in_list_unknown`, `oauth.client_released_claim_unknown`, `oauth.client_released_roles_conflict`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Another SAML app of the Environment has that entity ID (`saml_app.entity_id_taken`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "Another SAML app of the Environment has that entity ID (`saml_app.entity_id_taken`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 422,
+                     *         "code": "request.refused",
+                     *         "message": "The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key.",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 503,
+                     *         "code": "server.error",
+                     *         "message": "The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlAppsController_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The SAML app's `id` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The SAML app */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SamlAppResponseDto"];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No SAML app with that `id` exists in this Environment (`saml_app.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No SAML app with that `id` exists in this Environment (`saml_app.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlAppsController_remove: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The SAML app's `id` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The SAML app is deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No SAML app with that `id` exists in this Environment (`saml_app.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No SAML app with that `id` exists in this Environment (`saml_app.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlAppsController_update: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The SAML app's `id` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSamlAppDto"];
+            };
+        };
+        responses: {
+            /** @description The changed SAML app */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SamlAppResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; an ACS URL that is not an absolute `https` URL (or `http` for `localhost`) or carries a fragment, a username or a password (`saml_app.acs_url_invalid`); `attribute_names` that is not a map of at most 40 non-empty names of at most 256 characters (`saml_app.attribute_names_invalid`), or that gives two details the same attribute name (`saml_app.attribute_names_duplicate`); `scopes` without `openid` or with a scope other than `profile`, `email` and `org` (`saml_app.scope_invalid`); or the who-may-sign-in and claim release settings are refused as for an outside OAuth client (`oauth.client_sign_in_access_required`, `oauth.client_sign_in_list_invalid`, `oauth.client_sign_in_list_unknown`, `oauth.client_released_claim_unknown`, `oauth.client_released_roles_conflict`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; an ACS URL that is not an absolute `https` URL (or `http` for `localhost`) or carries a fragment, a username or a password (`saml_app.acs_url_invalid`); `attribute_names` that is not a map of at most 40 non-empty names of at most 256 characters (`saml_app.attribute_names_invalid`), or that gives two details the same attribute name (`saml_app.attribute_names_duplicate`); `scopes` without `openid` or with a scope other than `profile`, `email` and `org` (`saml_app.scope_invalid`); or the who-may-sign-in and claim release settings are refused as for an outside OAuth client (`oauth.client_sign_in_access_required`, `oauth.client_sign_in_list_invalid`, `oauth.client_sign_in_list_unknown`, `oauth.client_released_claim_unknown`, `oauth.client_released_roles_conflict`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own; or its `If-Match` header names no version (`if_match.invalid`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No SAML app with that `id` exists in this Environment (`saml_app.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No SAML app with that `id` exists in this Environment (`saml_app.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The `If-Match` version is stale (`version_mismatch`, with the app as it is now in `data.current`), or another SAML app of the Environment has that entity ID (`saml_app.entity_id_taken`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The `If-Match` version is stale (`version_mismatch`, with the app as it is now in `data.current`), or another SAML app of the Environment has that entity ID (`saml_app.entity_id_taken`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-apps/{id}",
+                     *         "method": "PATCH"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlSigningCertificatesController_list: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The current certificate, and the waiting one */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SamlSigningCertificateResponseDto"][];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlSigningCertificatesController_create: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A key of your own, up to 255 characters, that makes this request safe to send again (a UUID is a good one). While the first request runs a repeat answers `409`; once it has succeeded a repeat with the same key and the same request is answered with the first response for 24 hours, and nothing is done twice. A request that failed gives the key back. Leave it out to send the request once.
+                 * @example 9f4e8c2a-1b3d-4f5e-8a7c-2d1e3b4c5d6e
+                 */
+                "Idempotency-Key"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The waiting certificate */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SamlSigningCertificateResponseDto"];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description A certificate already waits; switch to it or discard it first (`saml_signing_certificate.next_exists`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "A certificate already waits; switch to it or discard it first (`saml_signing_certificate.next_exists`). Also when a request with the same `Idempotency-Key` is still being processed (`idempotency.request_in_progress`): retry shortly. Or when one started and never recorded its outcome (`idempotency.outcome_unknown`): it is not run again, so check whether it took effect and use a new key",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 422,
+                     *         "code": "request.refused",
+                     *         "message": "The `Idempotency-Key` was already used by this caller for a different request: another method, path or body, another `If-Match`, or another Environment. A replay must repeat the original request exactly; a new request takes a new key.",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 503,
+                     *         "code": "server.error",
+                     *         "message": "The request carried an `Idempotency-Key` and the key could not be checked (`idempotency.unavailable`), so the request was not run. Retry shortly",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlSigningCertificatesController_discard: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The SAML signing certificate's `id` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The waiting certificate is discarded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The Environment has no SAML signing certificate with that `id` (`saml_signing_certificate.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "The Environment has no SAML signing certificate with that `id` (`saml_signing_certificate.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The certificate is not the waiting one: the current certificate is replaced by switching, never discarded or switched to (`saml_signing_certificate.not_next`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The certificate is not the waiting one: the current certificate is replaced by switching, never discarded or switched to (`saml_signing_certificate.not_next`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiSamlSigningCertificatesController_activate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The SAML signing certificate's `id` */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The certificate that is now current */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["SamlSigningCertificateResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.validation_failed",
+                     *         "message": "The request failed validation: a body field, a query parameter or an id in the path is missing, malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}/activate",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include SAML apps (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}/activate",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The Environment has no SAML signing certificate with that `id` (`saml_signing_certificate.not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "The Environment has no SAML signing certificate with that `id` (`saml_signing_certificate.not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}/activate",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The certificate is not the waiting one: the current certificate is replaced by switching, never discarded or switched to (`saml_signing_certificate.not_next`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The certificate is not the waiting one: the current certificate is replaced by switching, never discarded or switched to (`saml_signing_certificate.not_next`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/saml-signing-certificates/{id}/activate",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app's provisioning setting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AppProvisioningResponseDto"];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_save: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Optimistic-lock version of the resource. Send the `version` field returned on read; the server rejects with 409 if the row has changed since. Leave it out to skip the check; a header that names no version (not a whole number) is refused with 400 `if_match.invalid`. */
+                "If-Match"?: string;
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveAppProvisioningDto"];
+            };
+        };
+        responses: {
+            /** @description The app's provisioning setting as saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AppProvisioningResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field or an id in the path is missing, malformed or out of range; `base_url` is not an absolute `https` URL, carries a username, a password, a fragment or a query, or points at a private address (`app_provisioning.base_url_invalid`); `token` is missing on the first save (`app_provisioning.token_required`), or with a `base_url` on another origin than the saved one (`app_provisioning.token_required_for_new_host`); or the `If-Match` header is not a version number; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field or an id in the path is missing, malformed or out of range; `base_url` is not an absolute `https` URL, carries a username, a password, a fragment or a query, or points at a private address (`app_provisioning.base_url_invalid`); `token` is missing on the first save (`app_provisioning.token_required`), or with a `base_url` on another origin than the saved one (`app_provisioning.token_required_for_new_host`); or the `If-Match` header is not a version number; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The client is not an outside app: a first-party or machine client (`app_provisioning.not_outside_app`), or the `If-Match` version is stale (`version_mismatch`, with the setting as it is now in `data.current`, null once it has been removed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The client is not an outside app: a first-party or machine client (`app_provisioning.not_outside_app`), or the `If-Match` version is stale (`version_mismatch`, with the setting as it is now in `data.current`, null once it has been removed)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "PUT"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_remove: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Provisioning to the app is off */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The bearer token is not an admin's, or the caller lacks the permission this operation checks: a scoped API key without that scope, an admin without the Account capability that covers it, or, for a node-scoped check, a node outside this Environment",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "DELETE"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_test: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestAppProvisioningDto"];
+            };
+        };
+        responses: {
+            /** @description What the test found, whatever the app answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AppProvisioningTestResponseDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a body field or an id in the path is missing, malformed or out of range, or there is nothing to test: no `base_url` or `token` was sent and none is saved (`app_provisioning.nothing_to_test`), or a `base_url` on another origin than the saved one came without a `token` (`app_provisioning.token_required_for_new_host`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a body field or an id in the path is missing, malformed or out of range, or there is nothing to test: no `base_url` or `token` was sent and none is saved (`app_provisioning.nothing_to_test`), or a `base_url` on another origin than the saved one came without a `token` (`app_provisioning.token_required_for_new_host`); or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/test",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/test",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/test",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The client is not an outside app: a first-party or machine client (`app_provisioning.not_outside_app`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The client is not an outside app: a first-party or machine client (`app_provisioning.not_outside_app`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/test",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description More than 10 connection tests in a minute from this caller; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 429,
+                     *         "code": "request.rate_limited",
+                     *         "message": "More than 10 connection tests in a minute from this caller; wait and retry",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/test",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_resume: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app's provisioning setting, sending again */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AppProvisioningResponseDto"];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/resume",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/resume",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The setting changed while it was being resumed (`version_mismatch`, with the setting as it is now in `data.current`, null once it has been removed) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "The setting changed while it was being resumed (`version_mismatch`, with the setting as it is now in `data.current`, null once it has been removed)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/resume",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_sync: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The app's provisioning setting; the comparison runs in the background */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["AppProvisioningResponseDto"];
+                    };
+                };
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/sync",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/sync",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Provisioning to the app is paused (`app_provisioning.paused`): resume it first */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "Provisioning to the app is paused (`app_provisioning.paused`): resume it first",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/sync",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description More than 10 syncs in a minute from this caller; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 429,
+                     *         "code": "request.rate_limited",
+                     *         "message": "More than 10 syncs in a minute from this caller; wait and retry",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/sync",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_listPeople: {
+        parameters: {
+            query?: {
+                /** @description Page number (1-based) */
+                page?: number;
+                /** @description Items per page (1-100, default 20) */
+                take?: number;
+                /** @description Only the people in this state. */
+                state?: "waiting" | "in_sync" | "failed" | "removed";
+                /** @description Search the people's email addresses and names. */
+                q?: string;
+            };
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated list */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AppProvisioningPersonResponseDto"][];
+                        pagination: components["schemas"]["PageMetaDto"];
+                    };
+                };
+            };
+            /** @description The request failed validation: a query parameter (`page`, `take`, `state`, `q`) is malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request failed validation: a query parameter (`page`, `take`, `state`, `q`) is malformed or out of range; or the request sent both an `X-API-Key` and an `Authorization` header, or its `X-Canopy-Environment` header is missing for an account key, names no Environment of the key's Account, or names another Environment than an Environment key's own",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/people",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks a permission this operation checks: `oauth_client.view`, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access` */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks a permission this operation checks: `oauth_client.view`, or `identity.view`, because the answer names the Environment's people (a scoped API key without the scope, an admin without the Account capability that covers it); an admin reading a production Environment's people also needs `production_identities.access`",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/people",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), or provisioning is not set up for it (`app_provisioning.not_configured`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/people",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+        };
+    };
+    ApiAppProvisioningController_sendAgain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The id of the Environment this request acts in. Required with an account API key, which belongs to the Account and names its Environment per request; an Environment key may send it only to name its own Environment. A missing header for an account key answers `400` (`api_key.environment_required`), one naming no Environment of the key's Account `400` (`api_key.environment_not_found`), and one naming another Environment than an Environment key's own `400` (`api_key.environment_mismatch`). */
+                "X-Canopy-Environment"?: string;
+            };
+            path: {
+                /** @description The outside app's `id`: the `id` of a web OAuth client or a SAML app */
+                id: string;
+                /** @description The person's identity `id` */
+                identityId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The person is waiting to be sent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 400,
+                     *         "code": "request.invalid",
+                     *         "message": "The request sent both an `X-API-Key` and an `Authorization` header (send one), or its `X-Canopy-Environment` header is missing for an account key (`api_key.environment_required`), names no Environment of the key's Account (`api_key.environment_not_found`), or names another Environment than an Environment key's own (`api_key.environment_mismatch`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Invalid or expired token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 401,
+                     *         "code": "auth.invalid_token",
+                     *         "message": "Invalid or expired token",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}",
+                     *         "method": "GET"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 403,
+                     *         "code": "auth.forbidden",
+                     *         "message": "The caller lacks the permission this operation checks (a scoped API key without that scope, an admin without the Account capability that covers it), or the Account's plan does not include app provisioning (`plan_feature_unavailable`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/people/{identityId}/send",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), provisioning is not set up for it (`app_provisioning.not_configured`), or Canopy holds no record of sending this person to it (`app_provisioning.person_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 404,
+                     *         "code": "request.not_found",
+                     *         "message": "No OAuth client or SAML app with that `id` exists in this Environment (`app_provisioning.app_not_found`), provisioning is not set up for it (`app_provisioning.not_configured`), or Canopy holds no record of sending this person to it (`app_provisioning.person_not_found`)",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/app-provisioning/{id}/people/{identityId}/send",
+                     *         "method": "POST"
                      *       }
                      *     }
                      */
@@ -53136,7 +55956,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The plan's feature map (`sso`, `scim`, `audit_destinations`, `brand_removal`, `hosted_page_customization`, `organizations`, `mfa`, `passkey_sign_in`), the limits the dashboards show (`limits`, a number or null for no limit) and, for each feature that is off and each limit that is a number, the plan that lifts it (`required_plans`, null when no plan does), honoring the effective grace-period plan and Enterprise overrides. No usage counts. */
+            /** @description The plan's feature map (`sso`, `scim`, `audit_destinations`, `brand_removal`, `hosted_page_customization`, `organizations`, `mfa`, `passkey_sign_in`, `saml_apps`, `app_provisioning`), the limits the dashboards show (`limits`, a number or null for no limit) and, for each feature that is off and each limit that is a number, the plan that lifts it (`required_plans`, null when no plan does), honoring the effective grace-period plan and Enterprise overrides. No usage counts. */
             200: {
                 headers: {
                     [name: string]: unknown;
