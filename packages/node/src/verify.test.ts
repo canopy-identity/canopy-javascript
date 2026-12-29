@@ -9,6 +9,7 @@ import {
 } from "vitest";
 
 import { isCanopyTokenError } from "./errors.js";
+import { tokenErrorStatus } from "./status.js";
 import {
   type CanopyTokenClaims,
   delegation,
@@ -542,6 +543,105 @@ describe("TokenVerifier — pre-auth tokens", () => {
     );
 
     expect(claims.token_type).toBe("preauth");
+  });
+});
+
+describe("TokenVerifier — an outside app's tokens", () => {
+  /** As Canopy mints one: the app's own `client_id` as the audience. */
+  const outsideAppClaims = (overrides: Record<string, unknown> = {}) =>
+    validClaims({
+      aud: "outside_app",
+      app_kind: "third_party",
+      scope: "openid profile",
+      ...overrides,
+    });
+
+  /**
+   * The mistake this stands against: the outside app's `client_id` listed
+   * beside the caller's own, which the audience check then lets through.
+   */
+  it("refuses one whose client is listed in `audience`", async () => {
+    const { fetch } = jwksFetch([signer]);
+
+    for (const audience of ["outside_app", ["client_abc", "outside_app"]]) {
+      const verifier = new TokenVerifier({ issuer: ISSUER, audience, fetch });
+
+      await expect(
+        verifier.verify(await signer.sign(outsideAppClaims())),
+      ).rejects.toSatisfy(
+        (e: unknown) =>
+          isCanopyTokenError(e) &&
+          e.code === "token.third_party_app_not_allowed",
+      );
+    }
+  });
+
+  it("refuses one for what it is with no audience configured, never asking for its client to be named", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
+
+    await expect(
+      verifier.verify(await signer.sign(outsideAppClaims())),
+    ).rejects.toSatisfy(
+      (e: unknown) =>
+        isCanopyTokenError(e) &&
+        e.code === "token.third_party_app_not_allowed" &&
+        !e.message.includes("`audience`"),
+    );
+  });
+
+  it("refuses one whatever a call admits beside people", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({
+      issuer: ISSUER,
+      audience: "outside_app",
+      fetch,
+    });
+
+    await expect(
+      verifier.verify(await signer.sign(outsideAppClaims()), {
+        alsoAllow: ["service", "agent", "delegated"],
+      }),
+    ).rejects.toMatchObject({ code: "token.third_party_app_not_allowed" });
+  });
+
+  it("accepts one when the outside app's own code opts in", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({
+      issuer: ISSUER,
+      audience: "outside_app",
+      allowThirdPartyAppTokens: true,
+      fetch,
+    });
+
+    const claims = await verifier.verify(await signer.sign(outsideAppClaims()));
+
+    expect(claims.app_kind).toBe("third_party");
+    expect(claims.sub).toBe("idn_123");
+  });
+
+  it("holds one to the audience still, opted in or not", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({
+      issuer: ISSUER,
+      audience: "client_abc",
+      allowThirdPartyAppTokens: true,
+      fetch,
+    });
+
+    await expect(
+      verifier.verify(await signer.sign(outsideAppClaims())),
+    ).rejects.toMatchObject({ code: "token.audience_mismatch" });
+  });
+
+  it("answers 401 for one, as for any token at fault", async () => {
+    const { fetch } = jwksFetch([signer]);
+    const verifier = new TokenVerifier({ issuer: ISSUER, fetch });
+    const error: unknown = await verifier
+      .verify(await signer.sign(outsideAppClaims()))
+      .catch((e: unknown) => e);
+
+    expect(tokenErrorStatus(error).status).toBe(401);
   });
 });
 

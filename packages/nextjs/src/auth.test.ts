@@ -129,6 +129,15 @@ describe("auth()", () => {
     expect(canopy.callsToCanopy()).toHaveLength(0);
   });
 
+  it("keeps a person signed in to an app registered as an outside app of the Environment", async () => {
+    await signIn({ app_kind: "third_party", scope: "openid profile" });
+
+    const session = await auth();
+
+    expect(session.isSignedIn).toBe(true);
+    expect(session.userId).toBe("identity_1");
+  });
+
   it("is signed out when the access token has expired or the cookie was altered", async () => {
     await signIn({ exp: Math.floor(Date.now() / 1000) - 3600 });
 

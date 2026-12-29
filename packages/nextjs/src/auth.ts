@@ -228,6 +228,10 @@ function verifierFor(
     verifier = new TokenVerifier({
       issuer: config.issuer,
       audience,
+      // The session holds only tokens this app obtained for itself, and the
+      // audience is its own client. The app may be registered as an outside
+      // app of the Environment, and its people must stay signed in.
+      allowThirdPartyAppTokens: true,
     });
     shared.verifiers.set(key, verifier);
   }

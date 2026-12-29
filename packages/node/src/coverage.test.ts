@@ -23,7 +23,11 @@ const SRC = resolve(import.meta.dirname);
  * Operations in the published spec, as of the committed types. Bump this
  * deliberately when the API's surface changes, and say why in the changeset.
  */
-// 337 as of AI agents: an agent's record, Environments, credentials, owners,
+// 354 as of outside apps: SAML apps (`/api/v1/saml-apps`), the Environment's
+// SAML signing certificates (`/api/v1/saml-signing-certificates`) and sending
+// an app its people (`/api/v1/app-provisioning/:id`). Management routes,
+// unwrapped like OAuth clients, so the floor does not move.
+// Before that, 337 as of AI agents: an agent's record, Environments, credentials, owners,
 // suspensions, roles and grants (`/api/v1/agents`), wrapped as `agents`
 // except its owners and summary, and an organization's view of the agents
 // working in it (`/api/v1/organizations/:id/agents`, suspend and resume
@@ -92,7 +96,7 @@ const SRC = resolve(import.meta.dirname);
 // Before that, 134 when a developer's backend could open an organization's
 // directory sync, and 143 before `GET /api/v1/identities/:id/accessible-nodes`
 // answered where an identity may act with a permission, for list queries.
-const EXPECTED_OPERATION_COUNT = 337;
+const EXPECTED_OPERATION_COUNT = 354;
 
 /**
  * Operations reachable through a typed resource method. Only ever goes up;

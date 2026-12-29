@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "cases": [
     {
       "name": "sign-in-password-web",
@@ -40581,7 +40581,11 @@
                 "state": {
                   "capture": "state-1"
                 },
-                "language": "fr"
+                "language": "fr",
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
               }
             },
             "session": {
@@ -40616,7 +40620,11 @@
                 "credentials": true,
                 "json": {
                   "publishable_key": "pk_conformance_native",
-                  "sso_token": "sso-token-1"
+                  "sso_token": "sso-token-1",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
                 }
               },
               "response": {
@@ -40666,6 +40674,117 @@
                 "jwt": "access-1"
               },
               "refresh_token": "refresh-token-1"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "sso-return-verifier-refused",
+      "description": "An installed app binds each return to itself with PKCE: it leaves with a code_challenge and redeems the return with the code_verifier it kept. A return whose sso_token was minted for a start that named no challenge of the client's, such as one another app on the device started and handed it, is refused with 401 auth.sso_token_invalid, reported by start as the error state; no session opens.",
+      "requires": [
+        "body_refresh_token"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-1"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-1",
+                "state": {
+                  "captured": "state-1"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-1",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
+                }
+              },
+              "response": {
+                "status": 401,
+                "body": {
+                  "error": {
+                    "statusCode": 401,
+                    "code": "auth.sso_token_invalid",
+                    "message": "This sign-in link is invalid or has already been used. Start signing in again.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000002"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "auth.sso_token_invalid",
+                "status": 401
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
             }
           }
         }
@@ -41770,6 +41889,10 @@
                 "return_url": "https://app.example.test/sso-return",
                 "state": {
                   "capture": "state-1"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
                 }
               }
             },
@@ -41805,7 +41928,11 @@
                 "credentials": true,
                 "json": {
                   "publishable_key": "pk_conformance_native",
-                  "sso_token": "sso-token-1"
+                  "sso_token": "sso-token-1",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
                 }
               },
               "response": {
@@ -42006,6 +42133,10 @@
                 "return_url": "https://app.example.test/sso-return",
                 "state": {
                   "capture": "state-2"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-2",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
                 }
               }
             },
@@ -42043,6 +42174,10 @@
                 "json": {
                   "publishable_key": "pk_conformance_native",
                   "sso_token": "sso-token-2",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-2"
+                  },
                   "trusted_device_token": "trusted-device-token-1"
                 }
               },
@@ -42102,6 +42237,9 @@
     {
       "name": "sso-return-organization-refused",
       "description": "A return is redeemed under the organization's rules once the identity provider has vouched for the person, each refusal reported by start as the error state: naming an organization the person does not belong to is refused with 403 organization.not_a_member, staff naming one that refuses staff with 403 organization.staff_entry_refused, a member naming one that does not allow single sign-on with 403 organization.sign_in_method_not_allowed, and a person in no organization where the Environment requires one with 403 auth.organization_membership_required. The client sends organization only when sign_in_with_sso was given one.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_conformance_web"
@@ -42486,8 +42624,428 @@
       ]
     },
     {
+      "name": "sso-return-organization-refused-native",
+      "description": "An installed app's return is redeemed under the organization's rules as a browser's is, its code_verifier sent beside the organization: naming an organization the person does not belong to is refused with 403 organization.not_a_member, staff naming one that refuses staff with 403 organization.staff_entry_refused, a member naming one that does not allow single sign-on with 403 organization.sign_in_method_not_allowed, and a person in no organization where the Environment requires one with 403 auth.organization_membership_required, each reported by start as the error state.",
+      "requires": [
+        "body_refresh_token"
+      ],
+      "client": {
+        "base_url": "https://auth.example.test",
+        "publishable_key": "pk_conformance_native"
+      },
+      "steps": [
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return",
+              "organization": "00000000-0000-4000-8000-000000000002"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-1"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-1",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-1",
+                "state": {
+                  "captured": "state-1"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-1",
+                  "organization": "00000000-0000-4000-8000-000000000002",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-1"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "organization.not_a_member",
+                    "message": "The identity does not belong to that organization",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000003"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "organization.not_a_member",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return",
+              "organization": "00000000-0000-4000-8000-000000000004"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-2"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-2",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-2",
+                "state": {
+                  "captured": "state-2"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-2",
+                  "organization": "00000000-0000-4000-8000-000000000004",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-2"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "organization.staff_entry_refused",
+                    "message": "This organization does not let staff enter it",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000005"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "organization.staff_entry_refused",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return",
+              "organization": "00000000-0000-4000-8000-000000000002"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-3"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-3",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-3",
+                "state": {
+                  "captured": "state-3"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-3",
+                  "organization": "00000000-0000-4000-8000-000000000002",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-3"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "organization.sign_in_method_not_allowed",
+                    "message": "This organization does not allow signing in this way. Use one of the methods it allows",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000006",
+                    "data": {
+                      "method": "sso",
+                      "allowed_methods": [
+                        "password"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "organization.sign_in_method_not_allowed",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "sign_in_with_sso",
+            "args": {
+              "connection_id": "00000000-0000-4000-8000-000000000001",
+              "type": "oidc",
+              "return_url": "https://app.example.test/sso-return"
+            }
+          },
+          "expect": {
+            "navigate": {
+              "path": "/v1/identity/auth/sso/oidc/00000000-0000-4000-8000-000000000001/start",
+              "query": {
+                "publishable_key": "pk_conformance_native",
+                "return_url": "https://app.example.test/sso-return",
+                "state": {
+                  "capture": "state-4"
+                },
+                "code_challenge": {
+                  "capture": "code-challenge-4",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                }
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        },
+        {
+          "call": {
+            "name": "start",
+            "args": {
+              "url": "https://app.example.test/sso-return",
+              "return_params": {
+                "sso_token": "sso-token-4",
+                "state": {
+                  "captured": "state-4"
+                }
+              }
+            }
+          },
+          "exchanges": [
+            {
+              "request": {
+                "method": "POST",
+                "path": "/v1/identity/auth/sso/authenticate",
+                "headers": {
+                  "Content-Type": "application/json"
+                },
+                "credentials": true,
+                "json": {
+                  "publishable_key": "pk_conformance_native",
+                  "sso_token": "sso-token-4",
+                  "code_verifier": {
+                    "pattern": "^[A-Za-z0-9._~-]{43,128}$",
+                    "verifies_challenge": "code-challenge-4"
+                  }
+                }
+              },
+              "response": {
+                "status": 403,
+                "body": {
+                  "error": {
+                    "statusCode": 403,
+                    "code": "auth.organization_membership_required",
+                    "message": "This environment requires membership in an organization. Ask an administrator to add you to one.",
+                    "timestamp": {
+                      "served_time": 0
+                    },
+                    "path": "/v1/identity/auth/sso/authenticate",
+                    "method": "POST",
+                    "correlation_id": "00000000-0000-4000-8000-000000000007"
+                  }
+                }
+              }
+            }
+          ],
+          "expect": {
+            "result": {
+              "status": "error",
+              "error": {
+                "kind": "refused",
+                "code": "auth.organization_membership_required",
+                "status": 403
+              }
+            },
+            "session": {
+              "status": "signed_out",
+              "identity": null,
+              "access_token": null,
+              "refresh_token": null
+            }
+          }
+        }
+      ]
+    },
+    {
       "name": "sso-unknown-publishable-key",
       "description": "A publishable key that names no Environment: resolve_sso answers sso_available false and no methods, so it says nothing of the key; a return redeemed with it is refused with 401 auth.sso_token_invalid, as any token the Environment never minted is; and an SSO recovery code is refused with 401 organization.sso_recovery_code_invalid.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_unknown_key"
@@ -42684,6 +43242,9 @@
     {
       "name": "sso-validation-refused",
       "description": "An email field that is not an email address, and a return whose sso_token is empty, are refused by validation with 400 request.validation_failed, its details naming the problem, on every single sign-on call that sends a request.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_conformance_web"
@@ -43108,6 +43669,9 @@
     {
       "name": "sso-custom-domain-key-mismatch",
       "description": "On a custom auth domain that serves another Environment than the publishable key names, resolving an address, redeeming a return and signing in with an SSO recovery code are refused with 401 auth.domain_host_key_mismatch before anything else is weighed.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.direct-conformance.example.com",
         "publishable_key": "pk_conformance_web"
@@ -43314,6 +43878,9 @@
     {
       "name": "sso-rate-limited",
       "description": "Too many requests from one caller to a single sign-on route are refused with 429 request.rate_limited and a Retry-After naming the route's own window: resolve_sso and sign_in_with_sso_recovery_code fail with it, and start reports it as the error state with its retry_after_seconds. The test API runs without rate limits, so these answers are written by hand in the shape the API gives.",
+      "requires": [
+        "cookie_session"
+      ],
       "client": {
         "base_url": "https://auth.example.test",
         "publishable_key": "pk_conformance_web"
@@ -44637,6 +45204,7 @@
                       "authHosted.login.signInHeading": "Sign in",
                       "authHosted.login.signInLink": "Sign in",
                       "authHosted.login.signInSubtitle": "Sign in to continue",
+                      "authHosted.login.signInSubtitleApp": "Sign in to continue to {{app}}",
                       "authHosted.login.signInWithCode": "Sign in with a code",
                       "authHosted.login.signInWithPasskey": "Sign in with a passkey",
                       "authHosted.login.signInWithSso": "Sign in with SSO",
@@ -44678,7 +45246,7 @@
                       "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                       "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                       "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                       "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaChallenge.otherMethods": "Use another method:",
                       "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -44695,13 +45263,14 @@
                       "authHosted.mfaChallenge.webauthnHint": "Use your passkey, security key, or device biometrics to verify.",
                       "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                       "authHosted.mfaEnroll.codeLabel": "6-digit code",
-                      "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                      "authHosted.mfaEnroll.codeRejected": "That code is incorrect. Check your app and try again.",
+                      "authHosted.mfaEnroll.enterCurrentCode": "Enter the code your app shows now.",
                       "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                       "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                       "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                       "authHosted.mfaEnroll.methods.totp.openDetail": "Open your app, or copy the key into it",
                       "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                      "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                      "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                       "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaEnroll.nameLabel": "Name this method",
                       "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
@@ -44710,7 +45279,6 @@
                       "authHosted.mfaEnroll.openStep": "Add",
                       "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                       "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
-                      "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
                       "authHosted.mfaEnroll.scanStep": "Scan",
                       "authHosted.mfaEnroll.subtitle": "Your administrator requires a second factor to sign in.",
                       "authHosted.mfaEnroll.tabsLabel": "Ways to set up",
@@ -44744,6 +45312,7 @@
                       "authHosted.recoveryCodes.title": "Save your recovery codes",
                       "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
                       "authHosted.refusals.accountDeactivated": "This account has been turned off. Contact support for help.",
+                      "authHosted.refusals.appSignInRefused": "Your account can't sign in to {{app}}. Ask the people who run it for access.",
                       "authHosted.refusals.captchaFailed": "The security check failed. Try again.",
                       "authHosted.refusals.codeInvalid": "That code is wrong or has expired.",
                       "authHosted.refusals.emailCodeInvalid": "The email code is incorrect or has expired.",
@@ -45056,6 +45625,7 @@
                 "authHosted.login.signInHeading": "Sign in",
                 "authHosted.login.signInLink": "Sign in",
                 "authHosted.login.signInSubtitle": "Sign in to continue",
+                "authHosted.login.signInSubtitleApp": "Sign in to continue to {{app}}",
                 "authHosted.login.signInWithCode": "Sign in with a code",
                 "authHosted.login.signInWithPasskey": "Sign in with a passkey",
                 "authHosted.login.signInWithSso": "Sign in with SSO",
@@ -45097,7 +45667,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -45114,13 +45684,14 @@
                 "authHosted.mfaChallenge.webauthnHint": "Use your passkey, security key, or device biometrics to verify.",
                 "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaEnroll.codeLabel": "6-digit code",
-                "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                "authHosted.mfaEnroll.codeRejected": "That code is incorrect. Check your app and try again.",
+                "authHosted.mfaEnroll.enterCurrentCode": "Enter the code your app shows now.",
                 "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                 "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                 "authHosted.mfaEnroll.methods.totp.openDetail": "Open your app, or copy the key into it",
                 "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaEnroll.nameLabel": "Name this method",
                 "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
@@ -45129,7 +45700,6 @@
                 "authHosted.mfaEnroll.openStep": "Add",
                 "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                 "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
-                "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
                 "authHosted.mfaEnroll.scanStep": "Scan",
                 "authHosted.mfaEnroll.subtitle": "Your administrator requires a second factor to sign in.",
                 "authHosted.mfaEnroll.tabsLabel": "Ways to set up",
@@ -45163,6 +45733,7 @@
                 "authHosted.recoveryCodes.title": "Save your recovery codes",
                 "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
                 "authHosted.refusals.accountDeactivated": "This account has been turned off. Contact support for help.",
+                "authHosted.refusals.appSignInRefused": "Your account can't sign in to {{app}}. Ask the people who run it for access.",
                 "authHosted.refusals.captchaFailed": "The security check failed. Try again.",
                 "authHosted.refusals.codeInvalid": "That code is wrong or has expired.",
                 "authHosted.refusals.emailCodeInvalid": "The email code is incorrect or has expired.",
@@ -45502,6 +46073,7 @@
                 "authHosted.login.signInHeading": "Sign in",
                 "authHosted.login.signInLink": "Sign in",
                 "authHosted.login.signInSubtitle": "Sign in to continue",
+                "authHosted.login.signInSubtitleApp": "Sign in to continue to {{app}}",
                 "authHosted.login.signInWithCode": "Sign in with a code",
                 "authHosted.login.signInWithPasskey": "Sign in with a passkey",
                 "authHosted.login.signInWithSso": "Sign in with SSO",
@@ -45543,7 +46115,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -45560,13 +46132,14 @@
                 "authHosted.mfaChallenge.webauthnHint": "Use your passkey, security key, or device biometrics to verify.",
                 "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaEnroll.codeLabel": "6-digit code",
-                "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                "authHosted.mfaEnroll.codeRejected": "That code is incorrect. Check your app and try again.",
+                "authHosted.mfaEnroll.enterCurrentCode": "Enter the code your app shows now.",
                 "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                 "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                 "authHosted.mfaEnroll.methods.totp.openDetail": "Open your app, or copy the key into it",
                 "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaEnroll.nameLabel": "Name this method",
                 "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
@@ -45575,7 +46148,6 @@
                 "authHosted.mfaEnroll.openStep": "Add",
                 "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                 "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
-                "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
                 "authHosted.mfaEnroll.scanStep": "Scan",
                 "authHosted.mfaEnroll.subtitle": "Your administrator requires a second factor to sign in.",
                 "authHosted.mfaEnroll.tabsLabel": "Ways to set up",
@@ -45609,6 +46181,7 @@
                 "authHosted.recoveryCodes.title": "Save your recovery codes",
                 "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
                 "authHosted.refusals.accountDeactivated": "This account has been turned off. Contact support for help.",
+                "authHosted.refusals.appSignInRefused": "Your account can't sign in to {{app}}. Ask the people who run it for access.",
                 "authHosted.refusals.captchaFailed": "The security check failed. Try again.",
                 "authHosted.refusals.codeInvalid": "That code is wrong or has expired.",
                 "authHosted.refusals.emailCodeInvalid": "The email code is incorrect or has expired.",
@@ -45946,6 +46519,7 @@
                       "authHosted.login.signInHeading": "Se connecter",
                       "authHosted.login.signInLink": "Se connecter",
                       "authHosted.login.signInSubtitle": "Connectez-vous pour continuer",
+                      "authHosted.login.signInSubtitleApp": "Connectez-vous pour continuer vers {{app}}",
                       "authHosted.login.signInWithCode": "Se connecter avec un code",
                       "authHosted.login.signInWithPasskey": "Se connecter avec une clé d’accès",
                       "authHosted.login.signInWithSso": "Se connecter avec le SSO",
@@ -45987,7 +46561,7 @@
                       "authHosted.mfaChallenge.methods.recovery_code.title": "Utiliser un code de récupération",
                       "authHosted.mfaChallenge.methods.totp.detail": "Un code à 6 chiffres de votre application",
                       "authHosted.mfaChallenge.methods.totp.title": "Utiliser votre application d’authentification",
-                      "authHosted.mfaChallenge.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
+                      "authHosted.mfaChallenge.methods.webauthn.detail": "Votre visage, votre empreinte ou le verrouillage de l’écran",
                       "authHosted.mfaChallenge.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                       "authHosted.mfaChallenge.otherMethods": "Utiliser une autre méthode :",
                       "authHosted.mfaChallenge.recoveryHint": "Utilisez l’un des codes de récupération enregistrés lors de la configuration de l’authentification à deux facteurs. Chaque code est à usage unique.",
@@ -46004,13 +46578,14 @@
                       "authHosted.mfaChallenge.webauthnHint": "Utilisez votre clé d’accès, votre clé de sécurité ou les données biométriques de votre appareil pour confirmer votre identité.",
                       "authHosted.mfaChallenge.webauthnWaiting": "En attente de votre clé de sécurité",
                       "authHosted.mfaEnroll.codeLabel": "Code à 6 chiffres",
-                      "authHosted.mfaEnroll.codeRejected": "Ce code est incorrect. Un nouveau code QR est affiché : scannez-le et réessayez.",
+                      "authHosted.mfaEnroll.codeRejected": "Ce code est incorrect. Vérifiez votre application et réessayez.",
+                      "authHosted.mfaEnroll.enterCurrentCode": "Saisissez le code actuellement affiché dans votre application.",
                       "authHosted.mfaEnroll.expired": "Cette configuration a expiré. Reconnectez-vous pour recommencer.",
                       "authHosted.mfaEnroll.manualKey": "Ou saisissez la clé manuellement",
                       "authHosted.mfaEnroll.methods.totp.detail": "Scannez un code QR avec votre application",
                       "authHosted.mfaEnroll.methods.totp.openDetail": "Ouvrez votre application ou copiez-y la clé",
                       "authHosted.mfaEnroll.methods.totp.title": "Utiliser une application d’authentification",
-                      "authHosted.mfaEnroll.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
+                      "authHosted.mfaEnroll.methods.webauthn.detail": "Votre visage, votre empreinte ou le verrouillage de l’écran",
                       "authHosted.mfaEnroll.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                       "authHosted.mfaEnroll.nameLabel": "Nommez cette méthode",
                       "authHosted.mfaEnroll.noApp": "Aucune application d’authentification ne s’est ouverte. Installez-en une ou copiez la clé dans celle que vous utilisez.",
@@ -46019,7 +46594,6 @@
                       "authHosted.mfaEnroll.openStep": "Ajouter",
                       "authHosted.mfaEnroll.qrLabel": "Code QR pour votre application d’authentification",
                       "authHosted.mfaEnroll.scanBody": "Ouvrez votre application d’authentification (1Password, Authy, Google Authenticator ou autre) et scannez ce code QR.",
-                      "authHosted.mfaEnroll.scanNewCode": "Scannez le nouveau code QR, puis saisissez le code généré.",
                       "authHosted.mfaEnroll.scanStep": "Scanner",
                       "authHosted.mfaEnroll.subtitle": "Votre administrateur exige un second facteur pour vous connecter.",
                       "authHosted.mfaEnroll.tabsLabel": "Méthodes de configuration",
@@ -46053,6 +46627,7 @@
                       "authHosted.recoveryCodes.title": "Enregistrez vos codes de récupération",
                       "authHosted.recoveryCodes.warning": "Ces codes ne seront plus affichés. Chaque code est à usage unique. Conservez-les en lieu sûr, par exemple dans un gestionnaire de mots de passe.",
                       "authHosted.refusals.accountDeactivated": "Ce compte a été désactivé. Contactez l’assistance.",
+                      "authHosted.refusals.appSignInRefused": "Votre compte ne peut pas se connecter à {{app}}. Demandez l’accès à ses responsables.",
                       "authHosted.refusals.captchaFailed": "La vérification de sécurité a échoué. Réessayez.",
                       "authHosted.refusals.codeInvalid": "Ce code est incorrect ou a expiré.",
                       "authHosted.refusals.emailCodeInvalid": "Le code reçu par e-mail est incorrect ou a expiré.",
@@ -46365,6 +46940,7 @@
                 "authHosted.login.signInHeading": "Se connecter",
                 "authHosted.login.signInLink": "Se connecter",
                 "authHosted.login.signInSubtitle": "Connectez-vous pour continuer",
+                "authHosted.login.signInSubtitleApp": "Connectez-vous pour continuer vers {{app}}",
                 "authHosted.login.signInWithCode": "Se connecter avec un code",
                 "authHosted.login.signInWithPasskey": "Se connecter avec une clé d’accès",
                 "authHosted.login.signInWithSso": "Se connecter avec le SSO",
@@ -46406,7 +46982,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Utiliser un code de récupération",
                 "authHosted.mfaChallenge.methods.totp.detail": "Un code à 6 chiffres de votre application",
                 "authHosted.mfaChallenge.methods.totp.title": "Utiliser votre application d’authentification",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Votre visage, votre empreinte ou le verrouillage de l’écran",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                 "authHosted.mfaChallenge.otherMethods": "Utiliser une autre méthode :",
                 "authHosted.mfaChallenge.recoveryHint": "Utilisez l’un des codes de récupération enregistrés lors de la configuration de l’authentification à deux facteurs. Chaque code est à usage unique.",
@@ -46423,13 +46999,14 @@
                 "authHosted.mfaChallenge.webauthnHint": "Utilisez votre clé d’accès, votre clé de sécurité ou les données biométriques de votre appareil pour confirmer votre identité.",
                 "authHosted.mfaChallenge.webauthnWaiting": "En attente de votre clé de sécurité",
                 "authHosted.mfaEnroll.codeLabel": "Code à 6 chiffres",
-                "authHosted.mfaEnroll.codeRejected": "Ce code est incorrect. Un nouveau code QR est affiché : scannez-le et réessayez.",
+                "authHosted.mfaEnroll.codeRejected": "Ce code est incorrect. Vérifiez votre application et réessayez.",
+                "authHosted.mfaEnroll.enterCurrentCode": "Saisissez le code actuellement affiché dans votre application.",
                 "authHosted.mfaEnroll.expired": "Cette configuration a expiré. Reconnectez-vous pour recommencer.",
                 "authHosted.mfaEnroll.manualKey": "Ou saisissez la clé manuellement",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scannez un code QR avec votre application",
                 "authHosted.mfaEnroll.methods.totp.openDetail": "Ouvrez votre application ou copiez-y la clé",
                 "authHosted.mfaEnroll.methods.totp.title": "Utiliser une application d’authentification",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Votre visage, votre empreinte, le verrouillage de l’écran ou une clé de sécurité",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Votre visage, votre empreinte ou le verrouillage de l’écran",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Utiliser une clé de sécurité ou une clé d’accès",
                 "authHosted.mfaEnroll.nameLabel": "Nommez cette méthode",
                 "authHosted.mfaEnroll.noApp": "Aucune application d’authentification ne s’est ouverte. Installez-en une ou copiez la clé dans celle que vous utilisez.",
@@ -46438,7 +47015,6 @@
                 "authHosted.mfaEnroll.openStep": "Ajouter",
                 "authHosted.mfaEnroll.qrLabel": "Code QR pour votre application d’authentification",
                 "authHosted.mfaEnroll.scanBody": "Ouvrez votre application d’authentification (1Password, Authy, Google Authenticator ou autre) et scannez ce code QR.",
-                "authHosted.mfaEnroll.scanNewCode": "Scannez le nouveau code QR, puis saisissez le code généré.",
                 "authHosted.mfaEnroll.scanStep": "Scanner",
                 "authHosted.mfaEnroll.subtitle": "Votre administrateur exige un second facteur pour vous connecter.",
                 "authHosted.mfaEnroll.tabsLabel": "Méthodes de configuration",
@@ -46472,6 +47048,7 @@
                 "authHosted.recoveryCodes.title": "Enregistrez vos codes de récupération",
                 "authHosted.recoveryCodes.warning": "Ces codes ne seront plus affichés. Chaque code est à usage unique. Conservez-les en lieu sûr, par exemple dans un gestionnaire de mots de passe.",
                 "authHosted.refusals.accountDeactivated": "Ce compte a été désactivé. Contactez l’assistance.",
+                "authHosted.refusals.appSignInRefused": "Votre compte ne peut pas se connecter à {{app}}. Demandez l’accès à ses responsables.",
                 "authHosted.refusals.captchaFailed": "La vérification de sécurité a échoué. Réessayez.",
                 "authHosted.refusals.codeInvalid": "Ce code est incorrect ou a expiré.",
                 "authHosted.refusals.emailCodeInvalid": "Le code reçu par e-mail est incorrect ou a expiré.",
@@ -47336,11 +47913,13 @@
                       "authHosted.formEmailChange.heading": "Confirm your new email address",
                       "authHosted.formEmailChange.send": "Email me a code",
                       "authHosted.formEmailChange.subtitle": "We'll send a 6-digit code to the new address. Your sign-in email changes only once you enter it.",
+                      "authHosted.logout.body": "Sign in again from your application to continue.",
+                      "authHosted.logout.title": "You're signed out",
                       "authHosted.mfaChallenge.methods.recovery_code.detail": "One of the codes you saved at setup",
                       "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                       "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                       "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                       "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaChallenge.otherMethods": "Use another method:",
                       "authHosted.mfaEnroll.totpDefaultName": "Authenticator app",
@@ -47404,6 +47983,10 @@
                       "authHosted.mfaManage.addFactor.webauthn.waiting": "Waiting for your security key",
                       "authHosted.mfaManage.addFactor.webauthn_card_body": "Use a hardware security key, your device biometrics, or a passkey.",
                       "authHosted.mfaManage.addFactor.webauthn_card_title": "Security key or passkey",
+                      "authHosted.mfaManage.apps.allowed_on": "Allowed {{date}}",
+                      "authHosted.mfaManage.apps.section_detail": "Outside apps you let sign you in, and what they may be sent about you.",
+                      "authHosted.mfaManage.apps.section_title": "Apps you've allowed",
+                      "authHosted.mfaManage.apps.withdraw_link": "Withdraw access",
                       "authHosted.mfaManage.confirm.cancel": "Cancel",
                       "authHosted.mfaManage.confirm.revoke_all_devices.body": "Every device trusted for this application will ask for your two-step verification at its next sign-in.",
                       "authHosted.mfaManage.confirm.revoke_all_devices.submit": "Stop trusting all devices",
@@ -47467,6 +48050,7 @@
                       "authHosted.mfaManage.linkedAccounts.unlink_title": "Unlink {{name}}",
                       "authHosted.mfaManage.notices.account_linked": "{{name}} is linked. You can sign in with it now.",
                       "authHosted.mfaManage.notices.account_unlinked": "{{name}} is unlinked. You can no longer sign in with it.",
+                      "authHosted.mfaManage.notices.app_withdrawn": "{{name}} no longer has access. It will ask you again next time you sign in to it.",
                       "authHosted.mfaManage.notices.codes_regenerated": "Your new recovery codes are ready. The old ones no longer work.",
                       "authHosted.mfaManage.notices.device_revoked": "That device will ask for your two-factor method next time.",
                       "authHosted.mfaManage.notices.devices_revoked": "Every device trusted for this application will ask for your two-factor method next time.",
@@ -47713,11 +48297,13 @@
                 "authHosted.formEmailChange.heading": "Confirm your new email address",
                 "authHosted.formEmailChange.send": "Email me a code",
                 "authHosted.formEmailChange.subtitle": "We'll send a 6-digit code to the new address. Your sign-in email changes only once you enter it.",
+                "authHosted.logout.body": "Sign in again from your application to continue.",
+                "authHosted.logout.title": "You're signed out",
                 "authHosted.mfaChallenge.methods.recovery_code.detail": "One of the codes you saved at setup",
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaEnroll.totpDefaultName": "Authenticator app",
@@ -47781,6 +48367,10 @@
                 "authHosted.mfaManage.addFactor.webauthn.waiting": "Waiting for your security key",
                 "authHosted.mfaManage.addFactor.webauthn_card_body": "Use a hardware security key, your device biometrics, or a passkey.",
                 "authHosted.mfaManage.addFactor.webauthn_card_title": "Security key or passkey",
+                "authHosted.mfaManage.apps.allowed_on": "Allowed {{date}}",
+                "authHosted.mfaManage.apps.section_detail": "Outside apps you let sign you in, and what they may be sent about you.",
+                "authHosted.mfaManage.apps.section_title": "Apps you've allowed",
+                "authHosted.mfaManage.apps.withdraw_link": "Withdraw access",
                 "authHosted.mfaManage.confirm.cancel": "Cancel",
                 "authHosted.mfaManage.confirm.revoke_all_devices.body": "Every device trusted for this application will ask for your two-step verification at its next sign-in.",
                 "authHosted.mfaManage.confirm.revoke_all_devices.submit": "Stop trusting all devices",
@@ -47844,6 +48434,7 @@
                 "authHosted.mfaManage.linkedAccounts.unlink_title": "Unlink {{name}}",
                 "authHosted.mfaManage.notices.account_linked": "{{name}} is linked. You can sign in with it now.",
                 "authHosted.mfaManage.notices.account_unlinked": "{{name}} is unlinked. You can no longer sign in with it.",
+                "authHosted.mfaManage.notices.app_withdrawn": "{{name}} no longer has access. It will ask you again next time you sign in to it.",
                 "authHosted.mfaManage.notices.codes_regenerated": "Your new recovery codes are ready. The old ones no longer work.",
                 "authHosted.mfaManage.notices.device_revoked": "That device will ask for your two-factor method next time.",
                 "authHosted.mfaManage.notices.devices_revoked": "Every device trusted for this application will ask for your two-factor method next time.",
@@ -48122,11 +48713,13 @@
                 "authHosted.formEmailChange.heading": "Confirm your new email address",
                 "authHosted.formEmailChange.send": "Email me a code",
                 "authHosted.formEmailChange.subtitle": "We'll send a 6-digit code to the new address. Your sign-in email changes only once you enter it.",
+                "authHosted.logout.body": "Sign in again from your application to continue.",
+                "authHosted.logout.title": "You're signed out",
                 "authHosted.mfaChallenge.methods.recovery_code.detail": "One of the codes you saved at setup",
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaEnroll.totpDefaultName": "Authenticator app",
@@ -48190,6 +48783,10 @@
                 "authHosted.mfaManage.addFactor.webauthn.waiting": "Waiting for your security key",
                 "authHosted.mfaManage.addFactor.webauthn_card_body": "Use a hardware security key, your device biometrics, or a passkey.",
                 "authHosted.mfaManage.addFactor.webauthn_card_title": "Security key or passkey",
+                "authHosted.mfaManage.apps.allowed_on": "Allowed {{date}}",
+                "authHosted.mfaManage.apps.section_detail": "Outside apps you let sign you in, and what they may be sent about you.",
+                "authHosted.mfaManage.apps.section_title": "Apps you've allowed",
+                "authHosted.mfaManage.apps.withdraw_link": "Withdraw access",
                 "authHosted.mfaManage.confirm.cancel": "Cancel",
                 "authHosted.mfaManage.confirm.revoke_all_devices.body": "Every device trusted for this application will ask for your two-step verification at its next sign-in.",
                 "authHosted.mfaManage.confirm.revoke_all_devices.submit": "Stop trusting all devices",
@@ -48253,6 +48850,7 @@
                 "authHosted.mfaManage.linkedAccounts.unlink_title": "Unlink {{name}}",
                 "authHosted.mfaManage.notices.account_linked": "{{name}} is linked. You can sign in with it now.",
                 "authHosted.mfaManage.notices.account_unlinked": "{{name}} is unlinked. You can no longer sign in with it.",
+                "authHosted.mfaManage.notices.app_withdrawn": "{{name}} no longer has access. It will ask you again next time you sign in to it.",
                 "authHosted.mfaManage.notices.codes_regenerated": "Your new recovery codes are ready. The old ones no longer work.",
                 "authHosted.mfaManage.notices.device_revoked": "That device will ask for your two-factor method next time.",
                 "authHosted.mfaManage.notices.devices_revoked": "Every device trusted for this application will ask for your two-factor method next time.",
@@ -48642,6 +49240,7 @@
                       "authHosted.login.signInHeading": "Sign in",
                       "authHosted.login.signInLink": "Sign in",
                       "authHosted.login.signInSubtitle": "Sign in to continue",
+                      "authHosted.login.signInSubtitleApp": "Sign in to continue to {{app}}",
                       "authHosted.login.signInWithCode": "Sign in with a code",
                       "authHosted.login.signInWithPasskey": "Sign in with a passkey",
                       "authHosted.login.signInWithSso": "Sign in with SSO",
@@ -48683,7 +49282,7 @@
                       "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                       "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                       "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                      "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                       "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaChallenge.otherMethods": "Use another method:",
                       "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -48700,13 +49299,14 @@
                       "authHosted.mfaChallenge.webauthnHint": "Use your passkey, security key, or device biometrics to verify.",
                       "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                       "authHosted.mfaEnroll.codeLabel": "6-digit code",
-                      "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                      "authHosted.mfaEnroll.codeRejected": "That code is incorrect. Check your app and try again.",
+                      "authHosted.mfaEnroll.enterCurrentCode": "Enter the code your app shows now.",
                       "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                       "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                       "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                       "authHosted.mfaEnroll.methods.totp.openDetail": "Open your app, or copy the key into it",
                       "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                      "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                      "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                       "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                       "authHosted.mfaEnroll.nameLabel": "Name this method",
                       "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
@@ -48715,7 +49315,6 @@
                       "authHosted.mfaEnroll.openStep": "Add",
                       "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                       "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
-                      "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
                       "authHosted.mfaEnroll.scanStep": "Scan",
                       "authHosted.mfaEnroll.subtitle": "Your administrator requires a second factor to sign in.",
                       "authHosted.mfaEnroll.tabsLabel": "Ways to set up",
@@ -48749,6 +49348,7 @@
                       "authHosted.recoveryCodes.title": "Save your recovery codes",
                       "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
                       "authHosted.refusals.accountDeactivated": "This account has been turned off. Contact support for help.",
+                      "authHosted.refusals.appSignInRefused": "Your account can't sign in to {{app}}. Ask the people who run it for access.",
                       "authHosted.refusals.captchaFailed": "The security check failed. Try again.",
                       "authHosted.refusals.codeInvalid": "That code is wrong or has expired.",
                       "authHosted.refusals.emailCodeInvalid": "The email code is incorrect or has expired.",
@@ -49061,6 +49661,7 @@
                 "authHosted.login.signInHeading": "Sign in",
                 "authHosted.login.signInLink": "Sign in",
                 "authHosted.login.signInSubtitle": "Sign in to continue",
+                "authHosted.login.signInSubtitleApp": "Sign in to continue to {{app}}",
                 "authHosted.login.signInWithCode": "Sign in with a code",
                 "authHosted.login.signInWithPasskey": "Sign in with a passkey",
                 "authHosted.login.signInWithSso": "Sign in with SSO",
@@ -49102,7 +49703,7 @@
                 "authHosted.mfaChallenge.methods.recovery_code.title": "Use a recovery code",
                 "authHosted.mfaChallenge.methods.totp.detail": "A 6-digit code from your app",
                 "authHosted.mfaChallenge.methods.totp.title": "Use your authenticator app",
-                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaChallenge.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaChallenge.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaChallenge.otherMethods": "Use another method:",
                 "authHosted.mfaChallenge.recoveryHint": "Use one of the recovery codes you saved when you set up two-factor. Each code works once.",
@@ -49119,13 +49720,14 @@
                 "authHosted.mfaChallenge.webauthnHint": "Use your passkey, security key, or device biometrics to verify.",
                 "authHosted.mfaChallenge.webauthnWaiting": "Waiting for your security key",
                 "authHosted.mfaEnroll.codeLabel": "6-digit code",
-                "authHosted.mfaEnroll.codeRejected": "That code is incorrect. We've shown a new QR code: scan it and try again.",
+                "authHosted.mfaEnroll.codeRejected": "That code is incorrect. Check your app and try again.",
+                "authHosted.mfaEnroll.enterCurrentCode": "Enter the code your app shows now.",
                 "authHosted.mfaEnroll.expired": "This setup has expired. Sign in again to start over.",
                 "authHosted.mfaEnroll.manualKey": "Or enter the key manually",
                 "authHosted.mfaEnroll.methods.totp.detail": "Scan a QR code with your app",
                 "authHosted.mfaEnroll.methods.totp.openDetail": "Open your app, or copy the key into it",
                 "authHosted.mfaEnroll.methods.totp.title": "Use an authenticator app",
-                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, screen lock, or a security key",
+                "authHosted.mfaEnroll.methods.webauthn.detail": "Your face, fingerprint, or screen lock",
                 "authHosted.mfaEnroll.methods.webauthn.title": "Use a security key or passkey",
                 "authHosted.mfaEnroll.nameLabel": "Name this method",
                 "authHosted.mfaEnroll.noApp": "No authenticator app opened. Install one, or copy the key into the app you use.",
@@ -49134,7 +49736,6 @@
                 "authHosted.mfaEnroll.openStep": "Add",
                 "authHosted.mfaEnroll.qrLabel": "QR code for your authenticator app",
                 "authHosted.mfaEnroll.scanBody": "Open your authenticator app (1Password, Authy, Google Authenticator, and others) and scan this QR code.",
-                "authHosted.mfaEnroll.scanNewCode": "Scan the new QR code, then enter the code it shows.",
                 "authHosted.mfaEnroll.scanStep": "Scan",
                 "authHosted.mfaEnroll.subtitle": "Your administrator requires a second factor to sign in.",
                 "authHosted.mfaEnroll.tabsLabel": "Ways to set up",
@@ -49168,6 +49769,7 @@
                 "authHosted.recoveryCodes.title": "Save your recovery codes",
                 "authHosted.recoveryCodes.warning": "You won't see these again. Each code works once. Store them somewhere safe, such as a password manager.",
                 "authHosted.refusals.accountDeactivated": "This account has been turned off. Contact support for help.",
+                "authHosted.refusals.appSignInRefused": "Your account can't sign in to {{app}}. Ask the people who run it for access.",
                 "authHosted.refusals.captchaFailed": "The security check failed. Try again.",
                 "authHosted.refusals.codeInvalid": "That code is wrong or has expired.",
                 "authHosted.refusals.emailCodeInvalid": "The email code is incorrect or has expired.",

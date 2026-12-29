@@ -179,6 +179,22 @@ export interface TokenVerifierOptions {
   allowPreAuthTokens?: boolean;
 
   /**
+   * Accept tokens issued to an outside app: an OAuth client registered as
+   * another company's app (`app_kind: "third_party"`). Defaults to `false`,
+   * and an API of yours should leave it false.
+   *
+   * Such a token is signed with the same Environment keys as your own app's
+   * and names the person who signed in, but it was issued to the other
+   * company, to read that person's details at `/oauth/userinfo`. Canopy's own
+   * API refuses it everywhere else. Accepting one lets that company call your
+   * API as the person.
+   *
+   * `audience` still applies when this is `true`. It is for the outside app's
+   * own code, which verifies the tokens issued to it.
+   */
+  allowThirdPartyAppTokens?: boolean;
+
+  /**
    * Deadline for a single JWKS read, in milliseconds. Defaults to 5s.
    *
    * Without one, an issuer that accepts a connection and then never answers
@@ -272,6 +288,8 @@ export interface CanopyTokenClaims {
   environment_slug?: string;
   /** Present only on a pre-auth token — see `allowPreAuthTokens`. */
   token_type?: "preauth";
+  /** Present only on an outside app's token: see `allowThirdPartyAppTokens`. */
+  app_kind?: "third_party";
   console_access?: "granted" | "none";
   /** Emitted only when the `permissions` OAuth scope was granted. */
   permissions?: string[];
@@ -568,6 +586,7 @@ export class TokenVerifier {
   private readonly jwksTimeoutMs: number;
   private readonly clockToleranceSec: number;
   private readonly allowPreAuthTokens: boolean;
+  private readonly allowThirdPartyAppTokens: boolean;
   private readonly allowedTypes: ReadonlySet<string>;
   private readonly fetchImpl: typeof globalThis.fetch;
 
@@ -599,6 +618,7 @@ export class TokenVerifier {
     this.clockToleranceSec =
       options.clockToleranceSec ?? DEFAULT_CLOCK_TOLERANCE_SEC;
     this.allowPreAuthTokens = options.allowPreAuthTokens ?? false;
+    this.allowThirdPartyAppTokens = options.allowThirdPartyAppTokens ?? false;
     this.allowedTypes = new Set(options.allowedTypes ?? ["identity"]);
 
     const boundFetch = options.fetch ?? globalThis.fetch;
@@ -792,6 +812,16 @@ export class TokenVerifier {
       throw new CanopyTokenError(
         "token.not_yet_valid",
         "Token is not valid yet.",
+      );
+    }
+
+    // Before the audience, whose messages say which option admits a token:
+    // naming an outside app's client id there is the mistake this refuses.
+    if (claims.app_kind === "third_party" && !this.allowThirdPartyAppTokens) {
+      throw new CanopyTokenError(
+        "token.third_party_app_not_allowed",
+        "This token was issued to an outside app (`app_kind` is `third_party`), to read the person's details from Canopy and not to call your API. " +
+          "Set `allowThirdPartyAppTokens: true` only in the outside app's own code.",
       );
     }
 
