@@ -30,6 +30,8 @@ import { RequirePermission } from "./require-permission.decorator.js";
 
 const ISSUER = "https://auth.test.example";
 const API_AUDIENCE = "https://api.example.com";
+const OWN_CLIENT = "client_own";
+const OUTSIDE_APP = "outside_app";
 
 interface Signer {
   jwk: Record<string, unknown>;
@@ -189,6 +191,9 @@ class TestController {
       fetch: fakeFetch,
       verify: {
         issuer: ISSUER,
+        // The outside app's client beside the app's own: the mistake the
+        // verifier has to catch, since the audience check lets it through.
+        audience: [OWN_CLIENT, OUTSIDE_APP],
         serviceAudience: API_AUDIENCE,
         fetch: fakeFetch,
       },
@@ -230,6 +235,7 @@ function claims(overrides: Record<string, unknown> = {}) {
     sub: "idn_e2e",
     type: "identity",
     iss: ISSUER,
+    aud: OWN_CLIENT,
     exp: Math.floor(Date.now() / 1000) + 900,
     ...overrides,
   };
@@ -290,6 +296,18 @@ describe("CanopyTokenGuard and CanopyGuard on one route", () => {
 
     const response = await call(
       await signer.sign(claims({ token_type: "preauth" })),
+    );
+
+    expect(response.status).toBe(401);
+    expect(evaluatedIdentity).toBeUndefined();
+  });
+
+  it("401s on an outside app's token, though its client is in the audience", async () => {
+    allowed = true;
+    evaluatedIdentity = undefined;
+
+    const response = await call(
+      await signer.sign(claims({ aud: OUTSIDE_APP, app_kind: "third_party" })),
     );
 
     expect(response.status).toBe(401);

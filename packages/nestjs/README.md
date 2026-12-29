@@ -212,7 +212,10 @@ quarterly(@Req() request: CanopyTokenRequest<{ plan?: "free" | "pro" }>) {
 
 Only identity tokens are accepted, the people who sign in to your application.
 A token Canopy signed for one of its own administrators or staff answers `401`
-unless you add its type to `verify.allowedTypes`.
+unless you add its type to `verify.allowedTypes`. So does a token issued to an
+outside app (an OAuth client registered as another company's app), even when
+its `client_id` is in `verify.audience`: such a token is for reading the
+person's details from Canopy, not for calling your API.
 
 A machine client's token (`type: "service"`, from the `client_credentials`
 grant) answers `401` too, except on a route or controller that admits it. Its

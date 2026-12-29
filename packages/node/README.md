@@ -141,6 +141,14 @@ staff (`platform`) and some API key flows (`api_key`) with the same keys and
 issuer, so they are refused with `token.type_not_allowed` unless you name them:
 `new TokenVerifier({ ..., allowedTypes: ["identity", "user"] })`.
 
+A token issued to an **outside app** (an OAuth client registered as another
+company's app, `app_kind: "third_party"`) names the person too, and is signed
+with the same Environment keys as your own app's. It is for reading that
+person's details from Canopy, not for calling your API, so it is refused with
+`token.third_party_app_not_allowed`, even when the app's `client_id` is in
+`audience`. If you are writing the outside app itself and verify the tokens
+issued to it, set `allowThirdPartyAppTokens: true`.
+
 A **machine client** (an OAuth client registered with `client_kind: machine`)
 obtains tokens for itself with the `client_credentials` grant. Its token's
 `type` is `service`, its `sub` and `client_id` are the client's `client_id`,

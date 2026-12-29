@@ -27,6 +27,8 @@
   "ApiOrganizationsController_createOrganization",
   "ApiOrganizationsController_regenerateSsoRecoveryCodes",
   "ApiPublishableKeysController_create",
+  "ApiSamlAppsController_create",
+  "ApiSamlSigningCertificatesController_create",
   "ApiScimTokensController_create",
   "ApiScimTokensController_rotate",
   "ApiSigningKeysController_rotate",
