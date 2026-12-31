@@ -1,5 +1,12 @@
 # @canopy-io/nestjs
 
+## 0.13.1
+
+### Patch Changes
+
+- Updated dependencies [494df3c]
+  - @canopy-io/node@0.35.0
+
 ## 0.13.0
 
 ### Minor Changes
