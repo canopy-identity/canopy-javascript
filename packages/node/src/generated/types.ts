@@ -3793,7 +3793,7 @@ export interface paths {
         put?: never;
         /**
          * Add a custom auth domain
-         * @description Adds a custom auth domain (e.g. auth.yourapp.com) to this Environment so its hosted sign-in, OIDC discovery, identity-auth API and hosted pages can be served first-party from the customer's own host, with the domain as the issuer of the tokens minted there. Parks it pending with a TXT-challenge token; the customer publishes the DNS records, then calls verify.
+         * @description Adds a custom auth domain (e.g. auth.yourapp.com) to this Environment so its hosted sign-in, OIDC discovery, identity-auth API and hosted pages can be served first-party from the customer's own host, with the domain as the issuer of the tokens minted there. Parks it pending with a TXT-challenge token; the customer publishes the DNS records, then calls verify. Another Environment's unverified claim on the same name does not block this one; a name another Environment has verified answers `409` (`auth.domain_taken`).
          */
         post: operations["ApiAuthDomainController_add"];
         /**
@@ -3817,7 +3817,7 @@ export interface paths {
         put?: never;
         /**
          * Verify a custom auth domain's DNS
-         * @description Checks the domain's TXT challenge and CNAME, stamps it verified, and requests a TLS certificate. 400 when the DNS records aren't visible yet.
+         * @description Checks the domain's TXT challenge and CNAME, stamps it verified, and requests a TLS certificate. The first Environment to verify a name holds it, and every other Environment's unverified claim on that name is removed. 400 when the DNS records aren't visible yet, 409 (`auth.domain_taken`) when another Environment verified the name first.
          */
         post: operations["ApiAuthDomainController_verify"];
         delete?: never;
@@ -4740,8 +4740,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Update the Account name or settings
-         * @description Updates the Account's display `name` and/or `settings` JSON; both fields are optional and only what is sent changes. `settings` replaces the whole object, so merge on the client to change one key. `slug` cannot change. Send the `version` you read as `If-Match` to refuse an update over a newer change (`409`, `version_mismatch`). Requires `account.manage`.
+         * Update the Account name
+         * @description Updates the Account's display `name`. `slug` and `settings` cannot change here: a body carrying either is refused with `400`. Send the `version` you read as `If-Match` to refuse an update over a newer change (`409`, `version_mismatch`). Requires `account.manage`.
          */
         patch: operations["ApiAccountController_update"];
         trace?: never;
@@ -10864,10 +10864,6 @@ export interface components {
         UpdateAccountDto: {
             /** @description Display name shown in the dashboard chrome */
             name?: string;
-            /** @description Account-level configuration (branding hints, SSO settings, etc.). Replaces the full settings object — merge on the client side if you only want to change one key. */
-            settings?: {
-                [key: string]: unknown;
-            };
         };
         AgentOwnerDto: {
             /** Format: uuid */
@@ -43385,7 +43381,7 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorResponseDto"];
                 };
             };
-            /** @description The domain is already configured elsewhere */
+            /** @description This Environment already has a custom auth domain, or another Environment has verified this one (`auth.domain_taken`) */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -43396,7 +43392,7 @@ export interface operations {
                      *       "error": {
                      *         "statusCode": 409,
                      *         "code": "request.conflict",
-                     *         "message": "The domain is already configured elsewhere",
+                     *         "message": "This Environment already has a custom auth domain, or another Environment has verified this one (`auth.domain_taken`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-domain",
                      *         "method": "POST"
@@ -43611,6 +43607,27 @@ export interface operations {
                      *         "statusCode": 404,
                      *         "code": "request.not_found",
                      *         "message": "No custom auth domain is configured",
+                     *         "timestamp": "2026-04-20T12:00:00.000Z",
+                     *         "path": "/api/v1/auth-domain/verify",
+                     *         "method": "POST"
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ErrorResponseDto"];
+                };
+            };
+            /** @description Another Environment has already verified this domain (`auth.domain_taken`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "error": {
+                     *         "statusCode": 409,
+                     *         "code": "request.conflict",
+                     *         "message": "Another Environment has already verified this domain (`auth.domain_taken`)",
                      *         "timestamp": "2026-04-20T12:00:00.000Z",
                      *         "path": "/api/v1/auth-domain/verify",
                      *         "method": "POST"
